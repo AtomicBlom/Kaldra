@@ -298,7 +298,15 @@ public interface IEngine : IEngineClipSpace, IDisposable
 	/// </summary>
 	ReadOnlySpan<byte> Read(ResourceHandle handle);
 
-	/// <summary>Capture the next presented frame to a PNG at <paramref name="path"/> (debug/validation). Synchronous on that frame.</summary>
+	/// <summary>
+	/// Capture the next presented frame to <paramref name="path"/> (debug/validation). Synchronous on that frame.
+	/// <para>
+	/// A path ending in <c>.exr</c> writes a half-float OpenEXR file: linear, Rec. 709 primaries, 1.0 at 80 nits (scRGB), so
+	/// an HDR frame keeps its highlights and an SDR frame is decoded from sRGB to the same scale. Any other path writes an
+	/// 8-bit PNG, which an HDR frame can't be written to: that request is dropped with a warning.
+	/// </para>
+	/// </summary>
+	/// <param name="path">The file to write; its extension picks the format.</param>
 	void RequestCapture(string path);
 
 	/// <summary>

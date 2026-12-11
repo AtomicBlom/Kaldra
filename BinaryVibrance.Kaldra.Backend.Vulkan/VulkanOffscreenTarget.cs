@@ -7,9 +7,10 @@ namespace BinaryVibrance.Kaldra.Backend.Vulkan;
 /// <see cref="BinaryVibrance.Kaldra.Core.Hosting.Surface.Offscreen"/> engines (CI screenshot regression, off-screen tooling,
 /// software-rasterizer runs). Sized to the windowed swapchain's usual image count so the same per-frame-slot
 /// bookkeeping applies; each image carries <see cref="ImageUsageFlags.ColorAttachmentBit"/> (rendered into) and
-/// <see cref="ImageUsageFlags.TransferSrcBit"/> (so <c>RequestCapture</c> can copy it out), in the SDR
-/// <see cref="Silk.NET.Vulkan.Format.B8G8R8A8Srgb"/> format — there is no display surface to negotiate an HDR
-/// colour space against.
+/// <see cref="ImageUsageFlags.TransferSrcBit"/> (so <c>RequestCapture</c> can copy it out). It is SDR
+/// (<see cref="Silk.NET.Vulkan.Format.B8G8R8A8Srgb"/>) unless the engine asked for HDR output, when it is the half-float
+/// scRGB an HDR swapchain presents (<see cref="Silk.NET.Vulkan.Format.R16G16B16A16Sfloat"/>): with no display to refuse it,
+/// an offscreen target grants what is asked, so HDR output can be rendered and captured on a machine with no HDR monitor.
 /// </summary>
 internal sealed unsafe class VulkanOffscreenTarget : IVulkanPresentTarget
 {
@@ -17,18 +18,21 @@ internal sealed unsafe class VulkanOffscreenTarget : IVulkanPresentTarget
 	private readonly int _imageCount;
 	private readonly List<DeviceMemory> _memories = [];
 
-	public Format ImageFormat { get; } = Format.B8G8R8A8Srgb;
-	public ColorSpaceKHR ColorSpace { get; } = ColorSpaceKHR.SpaceSrgbNonlinearKhr;
+	public Format ImageFormat { get; }
+	public ColorSpaceKHR ColorSpace { get; }
 	public Extent2D Extent { get; private set; }
 	public Image[] Images { get; private set; } = [];
 	public ImageView[] ImageViews { get; private set; } = [];
 	public uint ImageCount => (uint)Images.Length;
-	public bool HdrActive => false;
+	public bool HdrActive { get; }
 
-	public VulkanOffscreenTarget(VulkanContext ctx, Extent2D extent, int imageCount)
+	public VulkanOffscreenTarget(VulkanContext ctx, Extent2D extent, int imageCount, bool hdr)
 	{
 		_ctx = ctx;
 		_imageCount = imageCount;
+		ImageFormat = hdr ? Format.R16G16B16A16Sfloat : Format.B8G8R8A8Srgb;
+		ColorSpace = hdr ? ColorSpaceKHR.SpaceExtendedSrgbLinearExt : ColorSpaceKHR.SpaceSrgbNonlinearKhr;
+		HdrActive = hdr;
 		Create(extent);
 	}
 

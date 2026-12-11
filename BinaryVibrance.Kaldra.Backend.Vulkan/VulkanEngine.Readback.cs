@@ -85,29 +85,28 @@ internal sealed unsafe partial class VulkanEngine
 		return (buffer, allocation);
 	}
 
-	// PNG capture only handles an 8-bit RGBA/BGRA present target (the formats WriteCapture decodes); an HDR
-	// swapchain format (FP16 / 10-bit packed) is not capturable to PNG here.
-	private bool CaptureSupported() =>
-		_presentTarget.ImageFormat is VkFormat.B8G8R8A8Srgb or VkFormat.B8G8R8A8Unorm or VkFormat.R8G8B8A8Srgb or VkFormat.R8G8B8A8Unorm;
+	// How the present target copies out for a capture: the 8-bit SDR formats, or the half-float scRGB of an HDR target.
+	// Anything else (a 10-bit packed format) is not one CaptureWriter can read, and is refused rather than misread.
+	private CaptureLayout? CaptureLayoutOf() => _presentTarget.ImageFormat switch
+	{
+		VkFormat.B8G8R8A8Srgb or VkFormat.B8G8R8A8Unorm => CaptureLayout.Bgra8,
+		VkFormat.R8G8B8A8Srgb or VkFormat.R8G8B8A8Unorm => CaptureLayout.Rgba8,
+		VkFormat.R16G16B16A16Sfloat => CaptureLayout.Rgba16Float,
+		_ => null,
+	};
 
-	private void WriteCapture(Allocation allocation, ulong size, uint width, uint height, string path)
+	private void WriteCapture(Allocation allocation, ulong size, uint width, uint height, CaptureLayout layout, string path)
 	{
 		var mapped = (void*)allocation.Map();
-		var src = new ReadOnlySpan<byte>(mapped, (int)size);
-
-		// The present target is typically B8G8R8A8; PNG wants RGBA, so swap R/B for those formats.
-		var swizzle = _presentTarget.ImageFormat is VkFormat.B8G8R8A8Srgb or VkFormat.B8G8R8A8Unorm;
-		var rgba = new byte[(int)size];
-		for (var i = 0; i < (int)(width * height); i++)
+		try
 		{
-			var o = i * 4;
-			rgba[o] = swizzle ? src[o + 2] : src[o];
-			rgba[o + 1] = src[o + 1];
-			rgba[o + 2] = swizzle ? src[o] : src[o + 2];
-			rgba[o + 3] = src[o + 3];
+			// The copy is tightly packed: one row of pixels after another.
+			var pixels = new ReadOnlySpan<byte>(mapped, (int)size);
+			CaptureWriter.Write(path, layout, (int)width, (int)height, pixels, (int)width * CaptureWriter.BytesPerPixel(layout));
 		}
-		allocation.Unmap();
-
-		PngWriter.WriteRgba(path, (int)width, (int)height, rgba);
+		finally
+		{
+			allocation.Unmap();
+		}
 	}
 }

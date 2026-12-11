@@ -58,8 +58,9 @@ internal sealed unsafe partial class VulkanEngine
 
 		_vk.ResetFences(_ctx.Device, 1, in _inFlight[_currentFrame]);
 
-		var capturePath = TakeCapturePath(CaptureSupported(), _presentTarget.ImageFormat);
-		var captureSize = (ulong)_presentTarget.Extent.Width * _presentTarget.Extent.Height * 4;
+		var captureLayout = CaptureLayoutOf();
+		var capturePath = TakeCapturePath(captureLayout, _presentTarget.ImageFormat);
+		var captureSize = (ulong)_presentTarget.Extent.Width * _presentTarget.Extent.Height * (ulong)CaptureWriter.BytesPerPixel(captureLayout ?? CaptureLayout.Rgba8);
 		Buffer captureBuffer = default;
 		Allocation? captureAllocation = null;
 		if (capturePath is not null)
@@ -109,7 +110,7 @@ internal sealed unsafe partial class VulkanEngine
 		if (capturePath is not null)
 		{
 			_vk.WaitForFences(_ctx.Device, 1, in _inFlight[_currentFrame], true, ulong.MaxValue);
-			WriteCapture(captureAllocation!, captureSize, _presentTarget.Extent.Width, _presentTarget.Extent.Height, capturePath);
+			WriteCapture(captureAllocation!, captureSize, _presentTarget.Extent.Width, _presentTarget.Extent.Height, captureLayout!.Value, capturePath);
 			_vk.DestroyBuffer(_ctx.Device, captureBuffer, null);
 			captureAllocation!.Dispose();
 			CapturePath = null;

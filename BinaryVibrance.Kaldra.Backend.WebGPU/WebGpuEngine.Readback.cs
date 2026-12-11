@@ -74,36 +74,11 @@ internal sealed partial class WebGpuEngine
 
 	private void DeliverCapture(byte[] padded)
 	{
-		var stride = _captureWidth * 4;
-		var rgba = new byte[stride * _captureHeight];
-		var swapRedBlue = _surface.BackbufferFormat == Format.Bgra8Srgb;
-		for (var y = 0; y < _captureHeight; y++)
-		{
-			var src = y * _captureBytesPerRow;
-			var dst = y * stride;
-			for (var x = 0; x < _captureWidth; x++)
-			{
-				var s = src + x * 4;
-				var d = dst + x * 4;
-				if (swapRedBlue)
-				{
-					rgba[d] = padded[s + 2];
-					rgba[d + 1] = padded[s + 1];
-					rgba[d + 2] = padded[s];
-				}
-				else
-				{
-					rgba[d] = padded[s];
-					rgba[d + 1] = padded[s + 1];
-					rgba[d + 2] = padded[s + 2];
-				}
-				rgba[d + 3] = padded[s + 3]; // preserve the backbuffer alpha (matches the desktop capture — a cleared-to-transparent region reads back transparent, not forced opaque)
-			}
-		}
-
-		using var png = new MemoryStream();
-		PngWriter.WriteRgba(png, _captureWidth, _captureHeight, rgba);
-		var bytes = png.ToArray();
+		// The canvas is always an 8-bit SDR format; an .exr path writes it decoded to linear, like the desktop capture.
+		var layout = _surface.BackbufferFormat == Format.Bgra8Srgb ? CaptureLayout.Bgra8 : CaptureLayout.Rgba8;
+		using var file = new MemoryStream();
+		CaptureWriter.Write(file, CaptureWriter.IsExr(_capturePath), layout, _captureWidth, _captureHeight, padded, _captureBytesPerRow);
+		var bytes = file.ToArray();
 		if (_settings.CaptureViaPost)
 			WebGpuInterop.PostCapture(_capturePath, bytes);
 		else
