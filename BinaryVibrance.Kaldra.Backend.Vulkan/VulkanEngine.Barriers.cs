@@ -97,7 +97,9 @@ internal sealed unsafe partial class VulkanEngine
 			srcAccess = AccessFlags2.MemoryReadBit | AccessFlags2.MemoryWriteBit;
 		}
 
-		var range = new ImageSubresourceRange(image.Aspect, 0, 1, 0, 1);
+		// Every layer moves together: a cube's faces share one layout, so one face's pass and a later sample of the whole
+		// cube need no per-face bookkeeping.
+		var range = new ImageSubresourceRange(image.Aspect, 0, 1, 0, image.Layers);
 		QueueImageBarrier(image.Image, range, src.Layout, dst.Layout, srcStage, srcAccess, dst.Stage, dst.Access);
 	}
 

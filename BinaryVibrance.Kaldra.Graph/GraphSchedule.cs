@@ -195,6 +195,7 @@ public sealed class GraphSchedule
 		}
 
 		ValidateMultisampled(graph, errors);
+		ValidateCubeFaces(graph, errors);
 
 		if (errors.Count > 0)
 			throw new GraphValidationException(string.Join(Environment.NewLine, errors));
@@ -259,6 +260,45 @@ public sealed class GraphSchedule
 				"Sample it into the backbuffer instead."));
 	}
 
+	// A cube is written a face at a time but read whole, so "written before it is read" has to hold per face: a pass that
+	// samples the cube reads all six, and one that tests a face reads that face. A face no earlier pass wrote holds
+	// undefined depth (each face's clear happens at its own first write), so reading it would sample garbage on one backend
+	// and something else on another. A cube with no face written at all is already reported as read before any write.
+	private static void ValidateCubeFaces(RenderGraph graph, List<string> errors)
+	{
+		const int allFaces = (1 << 6) - 1;
+		var written = new Dictionary<int, int>(); // cube id -> bit per face written so far, in program order
+
+		foreach (var pass in graph.Passes)
+		{
+			foreach (var access in pass.Accesses)
+			{
+				var cube = access.Resource;
+				if (!cube.IsCube)
+					continue;
+				var faces = written.GetValueOrDefault(cube.Id);
+				if (faces == 0)
+					continue;
+				if (access.Kind == AccessKind.Sample && faces != allFaces)
+				{
+					var missing = Enumerable.Range(0, 6).Where(f => (faces & (1 << f)) == 0).Select(f => ((CubeFace)f).ToString());
+					errors.Add(
+						$"Pass '{pass.Name}' samples cube '{cube.Name}', but no earlier pass writes its {string.Join(", ", missing)} " +
+						"face(s), which would be sampled undefined. Write every face before the pass that samples the cube.");
+				}
+				else if (access.Kind == AccessKind.ReadDepth && (faces & (1 << access.Layer)) == 0)
+				{
+					errors.Add(
+						$"Pass '{pass.Name}' tests against face {(CubeFace)access.Layer} of cube '{cube.Name}', which no earlier pass writes.");
+				}
+			}
+
+			foreach (var access in pass.Accesses)
+				if (access.Resource.IsCube && access.Kind == AccessKind.WriteDepth)
+					written[access.Resource.Id] = written.GetValueOrDefault(access.Resource.Id) | (1 << access.Layer);
+		}
+	}
+
 	// The three things every backend needs to be true of a raster pass's attachments before it can begin a render
 	// scope for it, checked here because the backends checked them inconsistently or not at all.
 	private static void ValidateAttachments(GraphPass pass, List<string> errors)
@@ -279,6 +319,7 @@ public sealed class GraphSchedule
 		var mixedExtents = false;
 		var colorAttachments = 0;
 		var attachments = 0;
+		ResourceHandle? attachedCube = null;
 
 		foreach (var access in pass.Accesses)
 		{
@@ -289,6 +330,20 @@ public sealed class GraphSchedule
 				colorAttachments++;
 
 			var other = access.Resource;
+
+			// A pass renders into one layer of a cube: two faces of one cube (or one face written and another tested)
+			// would be two depth attachments, which no pass has, and folding them into one would drop a face.
+			if (other.IsCube)
+			{
+				if (attachedCube is not null && ReferenceEquals(attachedCube, other))
+				{
+					errors.Add(
+						$"Pass '{pass.Name}' attaches more than one face of cube '{other.Name}'. A pass renders into one face; " +
+						"give each face a pass of its own.");
+				}
+				attachedCube = other;
+			}
+
 			if (anchor is null)
 			{
 				anchor = other;

@@ -51,6 +51,16 @@ public sealed class PassBuilder
 	/// <summary>Depth test, no write.</summary>
 	public PassBuilder ReadsDepth(DepthHandle depth) => Add(AccessKind.ReadDepth, depth);
 
+	/// <summary>
+	/// Depth write into one face of a cube target: the pass renders into that face alone, through the view-projection it
+	/// draws with (one per face — see <see cref="Geometry.CubeFaceProjection"/>). The first pass to write each face clears
+	/// it. A pass attaches at most one face of a given cube.
+	/// </summary>
+	public PassBuilder WritesDepth(DepthCubeFace face) => Add(AccessKind.WriteDepth, face.Cube, (int)face.Face);
+
+	/// <summary>Depth test against one face of a cube target, no write. That face must have been written by an earlier pass.</summary>
+	public PassBuilder ReadsDepth(DepthCubeFace face) => Add(AccessKind.ReadDepth, face.Cube, (int)face.Face);
+
 	/// <summary>General read-modify-write of read-write storage resources — storage images or buffers (<see cref="IStorageHandle"/>; used by compute).</summary>
 	public PassBuilder ReadWrites(params ReadOnlySpan<IStorageHandle> resources)
 	{
@@ -148,9 +158,9 @@ public sealed class PassBuilder
 		return this;
 	}
 
-	private PassBuilder Add(AccessKind kind, ResourceHandle resource)
+	private PassBuilder Add(AccessKind kind, ResourceHandle resource, int layer = 0)
 	{
-		_accesses.Add(new ResourceAccess(resource, kind));
+		_accesses.Add(new ResourceAccess(resource, kind, layer));
 		return this;
 	}
 

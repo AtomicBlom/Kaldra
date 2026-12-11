@@ -86,6 +86,34 @@ public sealed class Domain
 		(DepthHandle)_graph.AddResource(name, format, ResourceKind.Depth, this, scale: 1f, clearDepth: clearDepth, noClear: noClear);
 
 	/// <summary>
+	/// Declare a cube depth target in this domain: six square depth faces, each <see cref="Width"/> pixels a side, in one
+	/// image — the omnidirectional shadow map a point light renders. Six passes each render one face
+	/// (<c>.WritesDepth(cube.Face(CubeFace.PositiveX))</c> and so on, each through its own view-projection from
+	/// <see cref="Geometry.CubeFaceProjection"/>), and a later pass samples the whole cube by direction
+	/// (<c>.Samples(cube)</c>; a Slang <c>SamplerCube</c>, or <c>SamplerCubeShadow</c> for a comparison).
+	/// <para>
+	/// Each face is cleared to <paramref name="clearDepth"/> on its own first write — 1, or 0 for reversed-Z, which needs
+	/// a reversed projection and a <see cref="DepthCompare.GreaterOrEqual"/> test as <see cref="Depth"/> describes.
+	/// <paramref name="noClear"/> skips those clears, which is only correct when each face's first pass covers all of it.
+	/// </para>
+	/// </summary>
+	/// <exception cref="NotSupportedException">The domain follows the swapchain (a cube's faces must be a fixed size), is
+	/// not square, or is multisampled (a sampled depth target has no resolve).</exception>
+	/// <exception cref="ArgumentException"><paramref name="format"/> is not a depth format.</exception>
+	public DepthCubeHandle DepthCube(string name, Format format, float clearDepth = 1f, bool noClear = false)
+	{
+		if (IsBackbuffer || RelativeScale > 0f)
+			throw new NotSupportedException($"Cube target '{name}' is declared on domain '{Name}', which follows the swapchain. A cube's faces are a fixed size: declare it on a fixed-size square domain, g.Domain(name, size, size).");
+		if (Width != Height)
+			throw new NotSupportedException($"Cube target '{name}' is declared on domain '{Name}' ({Width}x{Height}). A cube's faces are square: declare it on a domain whose width and height are equal.");
+		if (Samples > 1)
+			throw new NotSupportedException($"Cube target '{name}' is declared on multisampled domain '{Name}' ({Samples}x). A cube is sampled, and a multisampled depth target has no resolve: declare it on a single-sample domain.");
+		if (format != Format.Depth32F)
+			throw new ArgumentException($"Cube target '{name}' is declared as {format}; a cube depth target needs a depth format ({Format.Depth32F}).", nameof(format));
+		return (DepthCubeHandle)_graph.AddResource(name, format, ResourceKind.Depth, this, scale: 1f, clearDepth: clearDepth, noClear: noClear, cube: true);
+	}
+
+	/// <summary>
 	/// Declare a <see cref="ResourceKind.Persistent"/> target sized to this domain — contents survive across
 	/// frames and its memory is never aliased. Use a tiny domain (e.g. 1×1) for a scalar
 	/// history like the auto-exposure value. (<see cref="GraphBuilder.Persistent"/> is the screen-sized

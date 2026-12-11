@@ -45,6 +45,11 @@ internal sealed unsafe class VulkanTransientResources : IDisposable
 		public ImageUsageFlags Usage;
 		public SampleCountFlags Samples;
 
+		// A cube target is one image of six layers: View is the cube view a shader samples by direction, and each face
+		// has a 2D view of its own layer for a pass to render into (FaceViews, one per CubeFace). 1 and null otherwise.
+		public uint Layers;
+		public ImageView[]? FaceViews;
+
 		// A multisampled colour target that a pass samples is resolved into a single-sample image of its own where the
 		// graph takes it from being drawn to being sampled (VulkanEngine.Barriers); a sampler reads that image
 		public bool Resolves;
@@ -54,6 +59,9 @@ internal sealed unsafe class VulkanTransientResources : IDisposable
 
 		/// <summary>The view a shader samples: the resolve's, for a multisampled target, else the image's own.</summary>
 		public readonly ImageView SampledView => Resolves ? ResolveView : View;
+
+		/// <summary>The view a pass renders into: the given face's, for a cube target, else the image's own.</summary>
+		public readonly ImageView AttachmentView(int layer) => FaceViews is null ? View : FaceViews[layer];
 	}
 
 	// One VMA block shared by a bucket's members (per frame slot). The members alias it — never live at once.
@@ -129,7 +137,8 @@ internal sealed unsafe class VulkanTransientResources : IDisposable
 		var aspect = resource.Kind == ResourceKind.Depth ? ImageAspectFlags.DepthBit : ImageAspectFlags.ColorBit;
 		ref var image = ref _images[slot][resource.Id];
 		image.Aspect = aspect;
-		image.Samples = SampleFlags(resource.Domain.Samples); // 1x for the backbuffer + most domains
+		image.Samples = SampleFlags(resource.Domain.Samples);
+		image.Layers = (uint)resource.Layers; // 6 for a cube target, 1 for everything else (the backbuffer included) // 1x for the backbuffer + most domains
 
 		if (resource.IsBackbuffer)
 		{
@@ -435,18 +444,20 @@ internal sealed unsafe class VulkanTransientResources : IDisposable
 		_ => SampleCountFlags.Count1Bit,
 	};
 
-	// Raw image creation (no memory bound yet — the bucket binds it). Sets the image handle and extent.
+	// Raw image creation (no memory bound yet — the bucket binds it). Sets the image handle and extent. A cube target is
+	// six layers, created cube-compatible so one view can sample all six by direction.
 	private void CreateImage(ref ResourceImage image, Extent2D extent)
 	{
 		image.Extent = extent;
 		ImageCreateInfo info = new()
 		{
 			SType = StructureType.ImageCreateInfo,
+			Flags = image.Layers == 6 ? ImageCreateFlags.CreateCubeCompatibleBit : 0,
 			ImageType = ImageType.Type2D,
 			Format = image.Format,
 			Extent = new Extent3D(extent.Width, extent.Height, 1),
 			MipLevels = 1,
-			ArrayLayers = 1,
+			ArrayLayers = image.Layers,
 			Samples = image.Samples,
 			Tiling = ImageTiling.Optimal,
 			Usage = image.Usage,
@@ -456,17 +467,36 @@ internal sealed unsafe class VulkanTransientResources : IDisposable
 		_vk.CreateImage(_ctx.Device, in info, null, out image.Image).Check("vkCreateImage");
 	}
 
+	// The image's view. A cube target gets a cube view over all six layers, for a shader to sample by direction, and a 2D
+	// view per layer, for the pass rendering that face — a cube view can't be a render target.
 	private void CreateView(ref ResourceImage image)
 	{
+		var cube = image.Layers == 6;
 		ImageViewCreateInfo viewInfo = new()
 		{
 			SType = StructureType.ImageViewCreateInfo,
 			Image = image.Image,
-			ViewType = ImageViewType.Type2D,
+			ViewType = cube ? ImageViewType.TypeCube : ImageViewType.Type2D,
 			Format = image.Format,
-			SubresourceRange = new ImageSubresourceRange(image.Aspect, 0, 1, 0, 1),
+			SubresourceRange = new ImageSubresourceRange(image.Aspect, 0, 1, 0, image.Layers),
 		};
 		_vk.CreateImageView(_ctx.Device, in viewInfo, null, out image.View).Check("vkCreateImageView");
+		if (!cube)
+			return;
+
+		image.FaceViews = new ImageView[6];
+		for (uint face = 0; face < 6; face++)
+		{
+			ImageViewCreateInfo faceInfo = new()
+			{
+				SType = StructureType.ImageViewCreateInfo,
+				Image = image.Image,
+				ViewType = ImageViewType.Type2D,
+				Format = image.Format,
+				SubresourceRange = new ImageSubresourceRange(image.Aspect, 0, 1, face, 1),
+			};
+			_vk.CreateImageView(_ctx.Device, in faceInfo, null, out image.FaceViews[face]).Check("vkCreateImageView");
+		}
 	}
 
 	// The single-sample image a multisampled target resolves into, the same size and format: its own memory, since it
@@ -510,6 +540,13 @@ internal sealed unsafe class VulkanTransientResources : IDisposable
 			_vk.DestroyImage(_ctx.Device, image.Resolve, null);
 		image.ResolveAllocation?.Dispose();
 		(image.ResolveView, image.Resolve, image.ResolveAllocation) = (default, default, null);
+		if (image.FaceViews is { } faces)
+		{
+			foreach (var face in faces)
+				if (face.Handle != 0)
+					_vk.DestroyImageView(_ctx.Device, face, null);
+			image.FaceViews = null;
+		}
 		if (image.View.Handle != 0)
 			_vk.DestroyImageView(_ctx.Device, image.View, null);
 		if (image.Image.Handle != 0)

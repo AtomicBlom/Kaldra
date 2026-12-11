@@ -19,7 +19,7 @@ You declare *what* each render pass reads and writes; Kaldra derives ordering, b
 - **DirectX 12** — PSOs, fences, placed-resource aliasing, signed offline DXIL.
 - An automated parity test plus golden-image regression keep the two backends pixel-identical.
 
-**Lighting & shadows** — deferred G-buffer + multi-light lighting; forward alpha-blend transparency; single shadow map **and** cascaded shadow maps (per-pixel cascade selection); SSAO + blur; tangent-space normal mapping.
+**Lighting & shadows** — deferred G-buffer + multi-light lighting; forward alpha-blend transparency; single shadow map **and** cascaded shadow maps (per-pixel cascade selection); omnidirectional (point-light) shadows through cube depth targets — `Domain.DepthCube`, rendered a face per pass and sampled whole by direction (`SamplerCube` or `SamplerCubeShadow`), with `CubeFaceProjection` building the six face matrices and the depth a shader compares against; SSAO + blur; tangent-space normal mapping.
 
 **Post & HDR** — bloom pyramid (Karis-averaged downsample, tent upsample); auto-exposure (cross-frame `Persistent` + compute) + tonemap; HDR (scRGB) display output, captured with `IEngine.RequestCapture("frame.exr")` to a half-float OpenEXR file that keeps its highlights (a `.png` path writes 8-bit SDR); JFA world-space outlines + GPU→CPU cursor picking.
 
@@ -82,7 +82,7 @@ These are the whole scheduling vocabulary — you declare intent and the engine 
 | `.Writes(r)` | produce a colour target (the engine may clear it) |
 | `.Blends(r)` | read-modify-write: load the existing contents + blend (accumulate) |
 | `.Samples(r)` | bind a resource as a shader-read (sampled) input |
-| `.WritesDepth(d)` / `.ReadsDepth(d)` | depth write / depth test without write |
+| `.WritesDepth(d)` / `.ReadsDepth(d)` | depth write / depth test without write — `d` may be one face of a cube target, `cube.Face(CubeFace.PositiveX)` |
 | `.ReadWrites(r)` | storage read-modify-write (compute) |
 | `.ReadsVertex(b)` | read a buffer as a vertex / instance stream |
 | `.ReadsIndirect(b)` | read a buffer as draw arguments (counts the GPU wrote, not the CPU) |
@@ -102,6 +102,29 @@ engine.Write(viewProj, camera.ViewProjection);   // the camera helper folds in t
 ```
 
 (`Camera`, `Frustum`, and `Scene` are app-side helpers in `BinaryVibrance.Kaldra.Concepts` — convenience, not part of the engine.)
+
+### Render a cube depth target (a point light's shadow)
+
+A cube target is six square faces in one image. Each face is rendered by a pass of its own, through a view-projection of its own; a later pass samples the whole cube by direction. The graph clears each face at its first write and refuses a pass that samples the cube before every face is written.
+
+```csharp
+var cube  = g.Domain("lantern", 512, 512).DepthCube("lantern.depth", Format.Depth32F);
+var faces = new ConstantsHandle[6];
+foreach (var face in Enum.GetValues<CubeFace>())
+{
+    var view = faces[(int)face] = g.Constants<Matrix4x4>($"lantern.{face}");
+    g.Pass($"lantern.{face}").Reads(view).WritesDepth(cube.Face(face))
+        .Draw(ctx => ctx.Draw(DrawCall.Create(walls, "lantern.depth")));   // a depth-only technique, Cull None
+}
+g.Pass("light").Samples(cube).Reads(lantern).Writes(lit).Draw(ctx => ctx.FullScreen("light", cube));
+
+// each frame: the six matrices, in the cube layout every backend samples
+var projection = new CubeFaceProjection(lanternPosition, near: 0.05f, far: 12f);
+foreach (var face in Enum.GetValues<CubeFace>())
+    engine.Write(faces[(int)face], projection.ViewProjection(face, engine.ClipSpaceCorrection));
+```
+
+In Slang, sample along the offset from the light, and compare with that point's own depth on its face — `DepthConstants.X + DepthConstants.Y / max(|d.x|, |d.y|, |d.z|)` — in a `SamplerCubeShadow` (technique `SampleCompare: DepthCompare.LessOrEqual`) or by hand from a plain `SamplerCube`. A face's view is left-handed, which mirrors a triangle's winding, so draw the faces with `CullMode.None` (or the opposite cull mode on purpose).
 
 ### Define a technique
 

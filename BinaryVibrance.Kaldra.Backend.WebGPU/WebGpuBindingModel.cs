@@ -108,6 +108,8 @@ internal sealed partial class WebGpuBindingModel
 	public const int LayoutDepthTexture = 7;
 	public const int LayoutUnfilterableTexture = 8;
 	public const int LayoutNonFilteringSampler = 9;
+	// A sampled texture entry's extra word: its view dimension (mirrors VIEW_DIMENSIONS in the shim). 0 = "2d".
+	public const int ViewDimensionCube = 1;
 
 	/// <summary>
 	/// Flatten the layout into the <c>(binding, visibility, kind, extra)</c> int quads the shim's
@@ -200,7 +202,7 @@ internal sealed partial class WebGpuBindingModel
 		// 4. The layout entries, straight from the WGSL declarations.
 		var entries = new List<WebGpuLayoutEntry>(declared.Count);
 		foreach (var (binding, decl) in declared)
-			entries.Add(new WebGpuLayoutEntry(binding, decl.ClassifyKind(name), decl.StorageTextureFormatId()));
+			entries.Add(new WebGpuLayoutEntry(binding, decl.ClassifyKind(name), decl.LayoutExtra()));
 
 		return new WebGpuBindingModel
 		{
@@ -325,6 +327,17 @@ internal sealed partial class WebGpuBindingModel
 				"r32uint" => WebGpuFormatMapping.R32Uint,
 				_ => throw new WebGpuException($"Unsupported WGSL storage-texture format '{format}'."),
 			};
+		}
+
+		// The layout entry's extra word: the format of a storage texture; the view dimension of a sampled one (a bind group
+		// layout entry must name "cube" for a `texture_cube<f32>` / `texture_depth_cube`, as its default is "2d"); 0 otherwise.
+		public int LayoutExtra()
+		{
+			if (Type.StartsWith("texture_storage_", StringComparison.Ordinal))
+				return StorageTextureFormatId();
+			if (Type.StartsWith("texture_cube", StringComparison.Ordinal) || Type == "texture_depth_cube")
+				return ViewDimensionCube;
+			return 0;
 		}
 	}
 }

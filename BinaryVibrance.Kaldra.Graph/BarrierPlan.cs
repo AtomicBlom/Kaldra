@@ -49,7 +49,7 @@ public sealed class BarrierPlan
 		TrailingLabelCloses = trailingLabelCloses;
 	}
 
-	private readonly record struct Use(ResourceHandle Resource, ResourceState State, bool IsAttachment, bool IsBlend, bool IsReadOnlyAttachment);
+	private readonly record struct Use(ResourceHandle Resource, ResourceState State, bool IsAttachment, bool IsBlend, bool IsReadOnlyAttachment, int Layer = 0);
 
 	/// <summary>Derive the barrier plan for a schedule.</summary>
 	public static BarrierPlan Derive(GraphSchedule schedule)
@@ -78,6 +78,7 @@ public sealed class BarrierPlan
 		// Second walk: track each resource's current state and emit transitions + attachment actions.
 		var currentState = new Dictionary<int, ResourceState>();
 		var seen = new HashSet<int>();
+		var seenFaces = new HashSet<(int Id, int Face)>();
 		var passBarriers = ImmutableArray.CreateBuilder<PassBarriers>(ordered.Length);
 
 		for (var idx = 0; idx < ordered.Length; idx++)
@@ -96,7 +97,9 @@ public sealed class BarrierPlan
 
 				if (use.IsAttachment)
 				{
-					var first = !seen.Contains(id);
+					// A cube's faces are attached one at a time, so each face has its own first write: the pass that first
+					// renders a face clears it, whichever faces earlier passes already rendered.
+					var first = use.Resource.IsCube ? seenFaces.Add((id, use.Layer)) : !seen.Contains(id);
 					LoadAction load;
 					Vector4? clearValue = null;
 					float? depthClear = null;
@@ -124,6 +127,16 @@ public sealed class BarrierPlan
 							depthClear = dh.ClearDepth;
 						}
 					}
+					else if (first && use.Resource is DepthCubeHandle cube)
+					{
+						if (cube.NoClear)
+							load = LoadAction.DontCare; // opt-out: the face's first depth-writing pass covers all of it
+						else
+						{
+							load = LoadAction.Clear;    // each face from the declared far plane
+							depthClear = cube.ClearDepth;
+						}
+					}
 					else if (first)
 						load = LoadAction.DontCare;     // non-colour, non-depth first write (buffers etc.)
 					else
@@ -132,7 +145,7 @@ public sealed class BarrierPlan
 					var store = use.IsReadOnlyAttachment
 						? StoreAction.DontCare
 						: (UsedAfter(usageOrders, id, scheduled.Order) || consumedAfterTheFrame ? StoreAction.Store : StoreAction.DontCare);
-					attachments.Add(new AttachmentAction(use.Resource, use.State, load, store, clearValue, depthClear));
+					attachments.Add(new AttachmentAction(use.Resource, use.State, load, store, clearValue, depthClear, use.Layer));
 				}
 
 				currentState[id] = use.State;
@@ -185,7 +198,7 @@ public sealed class BarrierPlan
 	/// </summary>
 	private static IEnumerable<Use> UsesOf(GraphPass pass)
 	{
-		var flags = new Dictionary<int, (ResourceHandle Res, bool Write, bool Blend, bool Sample, bool WriteDepth, bool ReadDepth, bool Storage, bool Vertex, bool Indirect)>();
+		var flags = new Dictionary<int, (ResourceHandle Res, bool Write, bool Blend, bool Sample, bool WriteDepth, bool ReadDepth, bool Storage, bool Vertex, bool Indirect, int Layer)>();
 		foreach (var access in pass.Accesses)
 		{
 			// An app-written parameter or storage buffer is host-coherent and needs no layout/state transition — it
@@ -199,8 +212,8 @@ public sealed class BarrierPlan
 				case AccessKind.Write: f.Write = true; break;
 				case AccessKind.Blend: f.Blend = true; break;
 				case AccessKind.Sample: f.Sample = true; break;
-				case AccessKind.WriteDepth: f.WriteDepth = true; break;
-				case AccessKind.ReadDepth: f.ReadDepth = true; break;
+				case AccessKind.WriteDepth: f.WriteDepth = true; f.Layer = access.Layer; break;
+				case AccessKind.ReadDepth: f.ReadDepth = true; f.Layer = access.Layer; break;
 				case AccessKind.ReadWrite: f.Storage = true; break;
 				case AccessKind.ReadVertex: f.Vertex = true; break;
 				case AccessKind.ReadIndirect: f.Indirect = true; break;
@@ -220,10 +233,16 @@ public sealed class BarrierPlan
 					throw new GraphValidationException(
 						$"Resource '{f.Res.Name}' is both sampled and written (.Writes/.Blends) by the same pass — an unsupported in-pass feedback hazard.");
 				}
+				// The same for a cube: a pass rendering one face while sampling the cube would read the face it writes.
+				if (f.Sample && f.Res.IsCube && (f.WriteDepth || f.ReadDepth))
+				{
+					throw new GraphValidationException(
+						$"Cube '{f.Res.Name}' is both sampled and attached (.WritesDepth/.ReadsDepth on a face) by the same pass — the cube is in one layout at a time. Sample it in a later pass.");
+				}
 				if (f.WriteDepth)
-					return new Use(f.Res, ResourceState.DepthAttachment, IsAttachment: true, IsBlend: false, IsReadOnlyAttachment: false);
+					return new Use(f.Res, ResourceState.DepthAttachment, IsAttachment: true, IsBlend: false, IsReadOnlyAttachment: false, f.Layer);
 				if (f.ReadDepth)
-					return new Use(f.Res, ResourceState.DepthReadOnly, IsAttachment: true, IsBlend: false, IsReadOnlyAttachment: true);
+					return new Use(f.Res, ResourceState.DepthReadOnly, IsAttachment: true, IsBlend: false, IsReadOnlyAttachment: true, f.Layer);
 				if (f.Storage)
 					return new Use(f.Res, ResourceState.Storage, IsAttachment: false, IsBlend: false, IsReadOnlyAttachment: false);
 				if (f.Vertex)
@@ -247,7 +266,9 @@ public sealed class BarrierPlan
 			foreach (var t in pass.Transitions)
 				sb.AppendLine($"      barrier  {t.Resource.Name}: {t.From} -> {t.To}");
 			foreach (var a in pass.Attachments)
-				sb.AppendLine($"      attach   {a.Resource.Name} ({a.State})  load={a.Load} store={a.Store}");
+				sb.AppendLine(a.Resource.IsCube
+					? $"      attach   {a.Resource.Name}[{(CubeFace)a.Layer}] ({a.State})  load={a.Load} store={a.Store}"
+					: $"      attach   {a.Resource.Name} ({a.State})  load={a.Load} store={a.Store}");
 		}
 		foreach (var t in ReadbackTransitions)
 			sb.AppendLine($"  readback barrier  {t.Resource.Name}: {t.From} -> {t.To}");

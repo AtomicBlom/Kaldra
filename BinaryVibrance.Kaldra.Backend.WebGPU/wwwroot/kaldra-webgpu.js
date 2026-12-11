@@ -35,6 +35,10 @@ const BGL_UNIFORM = 0, BGL_SAMPLED_TEXTURE = 1, BGL_FILTERING_SAMPLER = 2, BGL_S
 	BGL_STORAGE_BUFFER_RW = 4, BGL_STORAGE_TEXTURE = 5, BGL_COMPARISON_SAMPLER = 6, BGL_DEPTH_TEXTURE = 7,
 	BGL_UNFILTERABLE_TEXTURE = 8, BGL_NON_FILTERING_SAMPLER = 9;
 
+// Texture view dimensions (mirror WebGpuBindingModel.ViewDimensionCube and WebGpuTransientResources): a sampled
+// texture entry's extra word, and a layer view's dimension.
+const VIEW_DIMENSIONS = ["2d", "cube"];
+
 // Command opcodes (must match WebGpuCommandWriter).
 const OP_END = 0, OP_BEGIN_RENDER_PASS = 1, OP_END_PASS = 2, OP_SET_RENDER_PIPELINE = 3,
 	OP_SET_BIND_GROUP = 4, OP_SET_VERTEX_BUFFER = 5, OP_SET_INDEX_BUFFER = 6, OP_DRAW = 7,
@@ -192,6 +196,30 @@ export function createTextureView(handle, textureHandle, formatId, baseMip, mipC
 	});
 }
 
+// A texture of several array layers (a cube target is six). Single-sample, single-mip.
+export function createLayeredTexture(handle, width, height, layers, formatId, usage, label) {
+	tables[T_TEXTURES][handle] = device.createTexture({
+		size: { width, height, depthOrArrayLayers: layers },
+		format: FORMATS[formatId],
+		usage,
+		label,
+	});
+}
+
+// A view over some of a layered texture's layers: the whole cube (dimension "cube", six layers) for a shader to
+// sample by direction, or one layer as "2d" for a render pass to draw into.
+export function createLayerView(handle, textureHandle, formatId, dimensionId, baseLayer, layerCount, label) {
+	tables[T_VIEWS][handle] = tables[T_TEXTURES][textureHandle].createView({
+		format: FORMATS[formatId],
+		dimension: VIEW_DIMENSIONS[dimensionId],
+		baseMipLevel: 0,
+		mipLevelCount: 1,
+		baseArrayLayer: baseLayer,
+		arrayLayerCount: layerCount,
+		label,
+	});
+}
+
 export function writeBuffer(bufferHandle, dstOffset, bytes) {
 	const u8 = bytes.slice();
 	queue.writeBuffer(tables[T_BUFFERS][bufferHandle], dstOffset, u8, 0, u8.byteLength);
@@ -233,16 +261,16 @@ export function createBindGroupLayout(handle, entries) {
 			// Every uniform binding is dynamic-offset: graph constants bind at offset 0, per-draw/push blocks ride
 			// the uniform ring, so a bind group stays valid across draws while only the offset changes.
 			case BGL_UNIFORM: entry.buffer = { type: "uniform", hasDynamicOffset: true }; break;
-			case BGL_SAMPLED_TEXTURE: entry.texture = { sampleType: "float" }; break;
+			case BGL_SAMPLED_TEXTURE: entry.texture = { sampleType: "float", viewDimension: VIEW_DIMENSIONS[extra] }; break;
 			case BGL_FILTERING_SAMPLER: entry.sampler = { type: "filtering" }; break;
 			case BGL_STORAGE_BUFFER_RO: entry.buffer = { type: "read-only-storage" }; break;
 			case BGL_STORAGE_BUFFER_RW: entry.buffer = { type: "storage" }; break;
 			case BGL_STORAGE_TEXTURE: entry.storageTexture = { access: "read-write", format: FORMATS[extra] }; break;
 			case BGL_COMPARISON_SAMPLER: entry.sampler = { type: "comparison" }; break;
-			case BGL_DEPTH_TEXTURE: entry.texture = { sampleType: "depth" }; break;
+			case BGL_DEPTH_TEXTURE: entry.texture = { sampleType: "depth", viewDimension: VIEW_DIMENSIONS[extra] }; break;
 			// A non-filtering technique's textures bind as unfilterable-float (accepts depth AND colour formats — a
 			// depth32float shadow map has no filterable-float sample type) paired with a non-filtering sampler.
-			case BGL_UNFILTERABLE_TEXTURE: entry.texture = { sampleType: "unfilterable-float" }; break;
+			case BGL_UNFILTERABLE_TEXTURE: entry.texture = { sampleType: "unfilterable-float", viewDimension: VIEW_DIMENSIONS[extra] }; break;
 			case BGL_NON_FILTERING_SAMPLER: entry.sampler = { type: "non-filtering" }; break;
 			default: throw new Error(`createBindGroupLayout: unknown kind ${kind}`);
 		}

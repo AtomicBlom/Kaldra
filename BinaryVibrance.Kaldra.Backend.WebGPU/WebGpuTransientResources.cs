@@ -32,6 +32,10 @@ internal sealed class WebGpuTransientResources : IDisposable
 		public bool SwapchainSized;
 		public int Usage;
 
+		// A cube target is one texture of six layers: ViewHandle is the cube view a shader samples by direction, and
+		// each face has a 2D view of its own layer for a render pass to draw into (one per CubeFace). Null otherwise.
+		public int[]? FaceViews;
+
 		// A multisampled colour target that a pass samples is resolved into a single-sample texture of its own where
 		// the graph takes it from being drawn to being sampled (WebGpuEngine.EmitTransitions); a sampler reads that one
 		public int ResolveTexture;
@@ -112,6 +116,12 @@ internal sealed class WebGpuTransientResources : IDisposable
 
 	private void CreateTexture(ResourceHandle resource, ref ResourceTexture tex)
 	{
+		if (resource.IsCube)
+		{
+			CreateCubeTexture(resource, ref tex);
+			return;
+		}
+
 		var (w, h) = resource.Resolve(_swapWidth, _swapHeight);
 		tex.Width = w;
 		tex.Height = h;
@@ -135,6 +145,30 @@ internal sealed class WebGpuTransientResources : IDisposable
 		WebGpuInterop.CreateTextureView(tex.ResolveView, tex.ResolveTexture, formatId, baseMip: 0, mipCount: 1, resource.Name + ".resolve");
 	}
 
+	// A cube target: one six-layer texture, a cube view over all six for sampling (VIEW_DIMENSIONS "cube" in the shim),
+	// and a "2d" view of each layer for the pass drawing that face — a render pass attachment must be a single layer.
+	private void CreateCubeTexture(ResourceHandle resource, ref ResourceTexture tex)
+	{
+		var (w, h) = resource.Resolve(_swapWidth, _swapHeight);
+		tex.Width = w;
+		tex.Height = h;
+		tex.TextureHandle = _handles.Allocate(WebGpuHandleAllocator.Textures);
+		var formatId = WebGpuFormatMapping.ToWebGpu(resource.Format);
+		WebGpuInterop.CreateLayeredTexture(tex.TextureHandle, w, h, resource.Layers, formatId, tex.Usage, resource.Name);
+		tex.ViewHandle = _handles.Allocate(WebGpuHandleAllocator.Views);
+		WebGpuInterop.CreateLayerView(tex.ViewHandle, tex.TextureHandle, formatId, CubeDimension, baseLayer: 0, layerCount: resource.Layers, resource.Name);
+		tex.FaceViews = new int[resource.Layers];
+		for (var face = 0; face < resource.Layers; face++)
+		{
+			tex.FaceViews[face] = _handles.Allocate(WebGpuHandleAllocator.Views);
+			WebGpuInterop.CreateLayerView(tex.FaceViews[face], tex.TextureHandle, formatId, FlatDimension, baseLayer: face, layerCount: 1, $"{resource.Name}[{(CubeFace)face}]");
+		}
+	}
+
+	// Dimension ids for WebGpuInterop.CreateLayerView (VIEW_DIMENSIONS in the shim).
+	private const int FlatDimension = 0;
+	private const int CubeDimension = WebGpuBindingModel.ViewDimensionCube;
+
 	private int CreateBuffer(int byteSize, int usage, string label)
 	{
 		var handle = _handles.Allocate(WebGpuHandleAllocator.Buffers);
@@ -147,6 +181,18 @@ internal sealed class WebGpuTransientResources : IDisposable
 
 	/// <summary>The view a shader samples: the resolve's, for a multisampled target, else the texture's own.</summary>
 	public int SampledViewHandle(int id) => _textures[id].Resolves ? _textures[id].ResolveView : _textures[id].ViewHandle;
+
+	/// <summary>The view a render pass draws into: face <paramref name="layer"/>'s, for a cube target, else <see cref="ViewHandle"/>.</summary>
+	public int AttachmentViewHandle(int id, int layer) => _textures[id].FaceViews is { } faces ? faces[layer] : _textures[id].ViewHandle;
+
+	private void ReleaseFaceViews(ref ResourceTexture tex)
+	{
+		if (tex.FaceViews is not { } faces)
+			return;
+		foreach (var view in faces)
+			_handles.Release(WebGpuHandleAllocator.Views, view);
+		tex.FaceViews = null;
+	}
 
 	/// <summary>The backing texture handle (or -1 for the backbuffer).</summary>
 	public int TextureHandle(int id) => _textures[id].TextureHandle;
@@ -183,6 +229,7 @@ internal sealed class WebGpuTransientResources : IDisposable
 			_handles.Release(WebGpuHandleAllocator.Views, tex.ViewHandle);
 			_handles.Release(WebGpuHandleAllocator.Textures, tex.TextureHandle);
 			ReleaseResolve(ref tex);
+			ReleaseFaceViews(ref tex);
 			CreateTexture(resource, ref tex);
 		}
 	}
@@ -205,6 +252,7 @@ internal sealed class WebGpuTransientResources : IDisposable
 			if (tex.TextureHandle >= 0)
 				_handles.Release(WebGpuHandleAllocator.Textures, tex.TextureHandle);
 			ReleaseResolve(ref tex);
+			ReleaseFaceViews(ref tex);
 		}
 		foreach (var buffer in _buffers)
 			if (buffer >= 0)
