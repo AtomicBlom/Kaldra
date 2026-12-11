@@ -14,4 +14,5 @@ namespace BinaryVibrance.Kaldra.Graph;
 /// <param name="Store">Whether to keep the contents on end.</param>
 /// <param name="ClearValue">The colour to clear a colour target to when <see cref="Load"/> is <see cref="LoadAction.Clear"/>; null for a depth attachment or a non-clearing load.</param>
 /// <param name="DepthClear">The depth to clear a depth target to when <see cref="Load"/> is <see cref="LoadAction.Clear"/> — 1 conventionally, 0 for reversed-Z; null for a colour attachment or a non-clearing load. Exactly one of this and <see cref="ClearValue"/> is ever set.</param>
-public readonly record struct AttachmentAction(ResourceHandle Resource, ResourceState State, LoadAction Load, StoreAction Store, Vector4? ClearValue = null, float? DepthClear = null);
+/// <param name="Layer">The array layer the pass renders into: a cube target's face (<see cref="CubeFace"/>), 0 for every other attachment. The backend binds a view of that layer alone, and the load and store apply to it alone.</param>
+public readonly record struct AttachmentAction(ResourceHandle Resource, ResourceState State, LoadAction Load, StoreAction Store, Vector4? ClearValue = null, float? DepthClear = null, int Layer = 0);

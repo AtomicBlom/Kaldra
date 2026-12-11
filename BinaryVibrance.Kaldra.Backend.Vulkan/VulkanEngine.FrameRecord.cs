@@ -294,7 +294,7 @@ internal sealed unsafe partial class VulkanEngine
 				depth = new RenderingAttachmentInfo
 				{
 					SType = StructureType.RenderingAttachmentInfo,
-					ImageView = image.View,
+					ImageView = image.AttachmentView(attachment.Layer),
 					ImageLayout = VulkanStateMapping.For(attachment.State).Layout,
 					LoadOp = ToLoadOp(attachment.Load),
 					StoreOp = ToStoreOp(attachment.Store),

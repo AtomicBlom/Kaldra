@@ -120,22 +120,34 @@ internal sealed unsafe partial class DirectX12RenderContext
 		_cmd.SetGraphicsRootDescriptorTable((uint)baked.TableParam, gpu);
 	}
 
-	// Create a Texture2D SRV for a transient (or persistent) resource at <paramref name="dest"/>. Samples through
-	// the SRV-compatible format: R32_FLOAT for a depth target (a shadow map), whose resource is TYPELESS and whose
-	// DSV format (D32_FLOAT) is not SRV-creatable; == the colour format otherwise. Shared by the raster sampling
-	// path and the compute-sampling path (the auto-exposure reduction reads the lit scene).
+	// Create an SRV for a transient (or persistent) resource at <paramref name="dest"/>: a TextureCube over a cube
+	// target's six slices, a Texture2D otherwise. Samples through the SRV-compatible format: R32_FLOAT for a depth
+	// target (a shadow map), whose resource is TYPELESS and whose DSV format (D32_FLOAT) is not SRV-creatable; == the
+	// colour format otherwise. Shared by the raster sampling path and the compute-sampling path (the auto-exposure
+	// reduction reads the lit scene).
 	private void WriteSrv(int id, CpuDescriptorHandle dest)
 	{
 		var srv = new ShaderResourceViewDesc
 		{
 			Format = _transients!.SrvFormat(_slot, id),
-			ViewDimension = SrvDimension.Texture2D,
 			Shader4ComponentMapping = DefaultShader4ComponentMapping,
-			Anonymous = new ShaderResourceViewDescUnion
-			{
-				Texture2D = new Tex2DSrv { MostDetailedMip = 0, MipLevels = 1, PlaneSlice = 0, ResourceMinLODClamp = 0f }
-			}
 		};
+		if (_transients.IsCube(_slot, id))
+		{
+			srv.ViewDimension = SrvDimension.Texturecube;
+			srv.Anonymous = new ShaderResourceViewDescUnion
+			{
+				TextureCube = new TexcubeSrv { MostDetailedMip = 0, MipLevels = 1, ResourceMinLODClamp = 0f },
+			};
+		}
+		else
+		{
+			srv.ViewDimension = SrvDimension.Texture2D;
+			srv.Anonymous = new ShaderResourceViewDescUnion
+			{
+				Texture2D = new Tex2DSrv { MostDetailedMip = 0, MipLevels = 1, PlaneSlice = 0, ResourceMinLODClamp = 0f },
+			};
+		}
 		_ctx.Device.CreateShaderResourceView(_transients.SampledResource(_slot, id), &srv, dest);
 	}
 

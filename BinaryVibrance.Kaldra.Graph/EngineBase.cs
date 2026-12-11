@@ -540,7 +540,8 @@ public abstract class EngineBase : IEngine
 			{
 				var resolvable = resource.Domain.Samples == 1
 					|| (resource.Kind == ResourceKind.Color && resource.Format is not (Format.R32F or Format.R32Uint));
-				if (resource.Kind is ResourceKind.Color or ResourceKind.Depth && resolvable)
+				// A cube is left out too: the viewer draws a resource through a 2D sampler, and a cube samples by direction.
+				if (resource.Kind is ResourceKind.Color or ResourceKind.Depth && resolvable && !resource.IsCube)
 					_inspectable.Add(new InspectableResource(resource.Id, resource.Name, resource.Kind, resource.Format));
 			}
 			executed = graph.WithDebugSampling(_inspectable.ConvertAll(r => r.Id));

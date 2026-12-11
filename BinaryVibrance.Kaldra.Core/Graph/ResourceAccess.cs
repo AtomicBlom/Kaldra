@@ -6,4 +6,8 @@ namespace BinaryVibrance.Kaldra.Core.Graph;
 /// </summary>
 /// <param name="Resource">The resource touched.</param>
 /// <param name="Kind">How it is touched.</param>
-public readonly record struct ResourceAccess(ResourceHandle Resource, AccessKind Kind);
+/// <param name="Layer">
+/// The array layer a depth attachment renders into or tests against — a cube target's face
+/// (<see cref="DepthCubeFace"/>), 0 for every other resource. A sample reads every layer, whatever this says.
+/// </param>
+public readonly record struct ResourceAccess(ResourceHandle Resource, AccessKind Kind, int Layer = 0);

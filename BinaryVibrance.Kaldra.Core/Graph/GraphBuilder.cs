@@ -382,7 +382,7 @@ public sealed class GraphBuilder
 		return (StorageBufferHandle)AddResource(name, Format.Rgba8Unorm, ResourceKind.Storage, BackbufferDomainForPersistent(), scale: 1f, byteSize: count * stride, growable: growable, stride: stride, elementCount: count);
 	}
 
-	internal ResourceHandle AddResource(string name, Format format, ResourceKind kind, Domain domain, float scale, int count = 1, int byteSize = 0, bool growable = false, Vector4? clearValue = null, bool noClear = false, int stride = 0, int elementCount = 0, float clearDepth = 1f)
+	internal ResourceHandle AddResource(string name, Format format, ResourceKind kind, Domain domain, float scale, int count = 1, int byteSize = 0, bool growable = false, Vector4? clearValue = null, bool noClear = false, int stride = 0, int elementCount = 0, float clearDepth = 1f, bool cube = false)
 	{
 		// Both APIs define the depth clear over the [0,1] depth range; anything else is undefined rather than a
 		// deeper far plane. Catch the reversed-Z typo (clearDepth: -1) at declaration instead of at bake.
@@ -398,6 +398,7 @@ public sealed class GraphBuilder
 		var id = _resources.Count;
 		ResourceHandle handle = kind switch
 		{
+			ResourceKind.Depth when cube => new DepthCubeHandle(id, name, format, domain, clearDepth, noClear),
 			ResourceKind.Depth => new DepthHandle(id, name, format, domain, scale, clearDepth, noClear),
 			ResourceKind.Buffer => new BufferHandle(id, name, format, domain, byteSize, stride, elementCount),
 			ResourceKind.Constants => new ConstantsHandle(id, name, domain, byteSize),

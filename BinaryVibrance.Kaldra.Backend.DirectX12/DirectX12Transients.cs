@@ -28,11 +28,12 @@ internal sealed unsafe class DirectX12Transients : IDisposable
 	public struct Target
 	{
 		public ComPtr<ID3D12Resource> Resource;
-		public CpuDescriptorHandle View; // RTV for a colour target, DSV for a depth target
+		public CpuDescriptorHandle View; // RTV for a colour target, DSV for a depth target (a cube's first face; the other five follow it)
 		public DxgiFormat Format;        // the RTV/DSV (and PSO) format — D32_FLOAT for depth, the typed colour format otherwise
 		public DxgiFormat SrvFormat;     // the format to sample it through — R32_FLOAT for depth, == Format for colour
 		public ResourceStates State;
 		public bool IsDepth;
+		public bool IsCube;              // six array slices, sampled through a TextureCube SRV
 
 		// A multisampled colour target that a pass samples is resolved into a single-sample resource of its own where
 		// the graph takes it from being drawn to being sampled (DirectX12Engine.Barriers); a sampler reads that one
@@ -56,6 +57,7 @@ internal sealed unsafe class DirectX12Transients : IDisposable
 	private ComPtr<ID3D12DescriptorHeap> _rtvHeap;
 	private readonly HashSet<int> _sampled; // the resources some pass samples: a multisampled one of them is resolved
 	private ComPtr<ID3D12DescriptorHeap> _dsvHeap;
+	private readonly uint _dsvInc; // the DSV heap's stride: a cube's face DSVs sit this far apart
 
 	// `previous` is the instance this one replaces on a window resize (null when building a graph's resources from
 	// scratch). Any Persistent resource whose size does NOT follow the swapchain is taken over from it rather than
@@ -114,7 +116,7 @@ internal sealed unsafe class DirectX12Transients : IDisposable
 			{
 				_extents[resource.Id] = Size(resource, swapWidth, swapHeight);
 				aliasable.Add(resource);
-				if (resource.Kind == ResourceKind.Depth) depthCount++; else colorCount++;
+				if (resource.Kind == ResourceKind.Depth) depthCount += resource.Layers; else colorCount++; // a DSV per cube face
 			}
 		}
 
@@ -134,6 +136,7 @@ internal sealed unsafe class DirectX12Transients : IDisposable
 		var dsvStart = default(CpuDescriptorHandle);
 		var rtvInc = ctx.Device.GetDescriptorHandleIncrementSize(DescriptorHeapType.Rtv);
 		var dsvInc = ctx.Device.GetDescriptorHandleIncrementSize(DescriptorHeapType.Dsv);
+		_dsvInc = dsvInc;
 		if (colorCount > 0)
 		{
 			var d = new DescriptorHeapDesc { Type = DescriptorHeapType.Rtv, NumDescriptors = (uint)(bufferCount * colorCount), Flags = DescriptorHeapFlags.None, NodeMask = 0 };
@@ -202,7 +205,13 @@ internal sealed unsafe class DirectX12Transients : IDisposable
 				// A depth target is created TYPELESS (so it can also be sampled); its DSV/clear use the typed depth
 				// format (D32_FLOAT) and its SRV the typed colour-compatible format (R32_FLOAT). Colour: all the same.
 				var (_, viewFormat, srvFormat) = DirectX12FormatMapping.ToDxgiViews(resource.Format);
-				var clear = BuildClear(viewFormat, (resource as ColorHandle)?.ClearValue, (resource as DepthHandle)?.ClearDepth);
+				var depthClear = resource switch
+				{
+					DepthHandle depth => depth.ClearDepth,
+					DepthCubeHandle cube => cube.ClearDepth,
+					_ => (float?)null,
+				};
+				var clear = BuildClear(viewFormat, (resource as ColorHandle)?.ClearValue, depthClear);
 				ComPtr<ID3D12Resource> texture = default;
 				SilkMarshal.ThrowHResult(ctx.Device.CreatePlacedResource(heap, 0, &desc, ResourceStates.Common, &clear, out texture));
 				ctx.SetObjectName((ID3D12Object*)texture.Handle, $"{resource.Name}#{slot}");
@@ -210,17 +219,37 @@ internal sealed unsafe class DirectX12Transients : IDisposable
 				CpuDescriptorHandle view;
 				if (isDepth)
 				{
-					view = new CpuDescriptorHandle { Ptr = dsvStart.Ptr + (nuint)(dsvCursor++ * dsvInc) };
+					view = new CpuDescriptorHandle { Ptr = dsvStart.Ptr + (nuint)(dsvCursor * dsvInc) };
 					// A typeless resource can't infer its DSV format — pass an explicit typed (D32_FLOAT) DSV desc.
-					var dsvDesc = new DepthStencilViewDesc { Format = viewFormat, ViewDimension = resource.Domain.Samples > 1 ? DsvDimension.Texture2Dms : DsvDimension.Texture2D };
-					ctx.Device.CreateDepthStencilView(texture, &dsvDesc, view);
+					if (resource.IsCube)
+					{
+						// One DSV per face, side by side in the heap, each over its own array slice: a pass renders into
+						// one face (DepthView picks it by layer), and clearing that DSV clears that face alone.
+						for (uint face = 0; face < resource.Layers; face++)
+						{
+							var faceDesc = new DepthStencilViewDesc
+							{
+								Format = viewFormat,
+								ViewDimension = DsvDimension.Texture2Darray,
+								Anonymous = new DepthStencilViewDescUnion { Texture2DArray = new Tex2DArrayDsv { MipSlice = 0, FirstArraySlice = face, ArraySize = 1 } },
+							};
+							ctx.Device.CreateDepthStencilView(texture, &faceDesc, new CpuDescriptorHandle { Ptr = view.Ptr + (nuint)(face * dsvInc) });
+						}
+						dsvCursor += (uint)resource.Layers;
+					}
+					else
+					{
+						dsvCursor++;
+						var dsvDesc = new DepthStencilViewDesc { Format = viewFormat, ViewDimension = resource.Domain.Samples > 1 ? DsvDimension.Texture2Dms : DsvDimension.Texture2D };
+						ctx.Device.CreateDepthStencilView(texture, &dsvDesc, view);
+					}
 				}
 				else
 				{
 					view = new CpuDescriptorHandle { Ptr = rtvStart.Ptr + (nuint)(rtvCursor++ * rtvInc) };
 					ctx.Device.CreateRenderTargetView(texture, (RenderTargetViewDesc*)null, view);
 				}
-				_targets[slot][resource.Id] = new Target { Resource = texture, View = view, Format = viewFormat, SrvFormat = srvFormat, State = ResourceStates.Common, IsDepth = isDepth };
+				_targets[slot][resource.Id] = new Target { Resource = texture, View = view, Format = viewFormat, SrvFormat = srvFormat, State = ResourceStates.Common, IsDepth = isDepth, IsCube = resource.IsCube };
 				if (resource.Domain.Samples > 1 && _sampled.Contains(resource.Id))
 				{
 					if (isDepth)
@@ -384,6 +413,17 @@ internal sealed unsafe class DirectX12Transients : IDisposable
 	public DxgiFormat Format(uint slot, int id) => _targets[SlotOf(slot, id)][id].Format;
 	public DxgiFormat SrvFormat(uint slot, int id) => _targets[SlotOf(slot, id)][id].SrvFormat;
 	public CpuDescriptorHandle View(uint slot, int id) => _targets[SlotOf(slot, id)][id].View;
+
+	/// <summary>The view a pass renders into: <see cref="View"/>, or for a cube target the DSV of face <paramref name="layer"/>.</summary>
+	public CpuDescriptorHandle AttachmentView(uint slot, int id, int layer)
+	{
+		ref readonly var target = ref _targets[SlotOf(slot, id)][id];
+		return target.IsCube ? new CpuDescriptorHandle { Ptr = target.View.Ptr + (nuint)((uint)layer * _dsvInc) } : target.View;
+	}
+
+	/// <summary>Whether a resource is a cube target, sampled through a TextureCube SRV.</summary>
+	public bool IsCube(uint slot, int id) => _targets[SlotOf(slot, id)][id].IsCube;
+
 	public ComPtr<ID3D12Resource> Resource(uint slot, int id) => _targets[SlotOf(slot, id)][id].Resource;
 
 	/// <summary>What a shader samples for a resource: the single-sample resolve of a multisampled target, else the resource.</summary>
@@ -422,7 +462,7 @@ internal sealed unsafe class DirectX12Transients : IDisposable
 			Alignment = 0,
 			Width = w,
 			Height = h,
-			DepthOrArraySize = 1,
+			DepthOrArraySize = (ushort)resource.Layers, // six array slices for a cube target, one per face
 			MipLevels = 1,
 			Format = format,
 			SampleDesc = new Silk.NET.DXGI.SampleDesc { Count = (uint)resource.Domain.Samples, Quality = 0 },   // the domain's multisample count

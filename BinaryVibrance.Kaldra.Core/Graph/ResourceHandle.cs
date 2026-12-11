@@ -72,6 +72,15 @@ public abstract class ResourceHandle
 	public bool IsBackbuffer => Kind == ResourceKind.Backbuffer;
 
 	/// <summary>
+	/// True for a cube target (<see cref="Domain.DepthCube"/>): one image of six square layers, one per
+	/// <see cref="CubeFace"/>. A pass renders into one face at a time and a shader samples all six as a cube, by direction.
+	/// </summary>
+	public bool IsCube { get; }
+
+	/// <summary>How many array layers back this resource's image: 6 for a cube target, 1 for every other image.</summary>
+	public int Layers => IsCube ? 6 : 1;
+
+	/// <summary>
 	/// Whether this resource's size tracks the swapchain, so a window resize has to reallocate it (and everything
 	/// sized from it) at the new extent. True in the backbuffer domain and in a backbuffer-relative one; false for a
 	/// fixed-size domain, which a resize leaves entirely alone — which is also why a <see cref="ResourceKind.Persistent"/>
@@ -84,7 +93,7 @@ public abstract class ResourceHandle
 	/// </summary>
 	public bool FollowsSwapchain => Domain.IsBackbuffer || Domain.RelativeScale > 0f;
 
-	private protected ResourceHandle(int id, string name, Format format, ResourceKind kind, Domain domain, float scale, int count, int byteSize, bool growable = false, int stride = 0, int elementCount = 0)
+	private protected ResourceHandle(int id, string name, Format format, ResourceKind kind, Domain domain, float scale, int count, int byteSize, bool growable = false, int stride = 0, int elementCount = 0, bool isCube = false)
 	{
 		Id = id;
 		Name = name;
@@ -97,6 +106,7 @@ public abstract class ResourceHandle
 		Growable = growable;
 		Stride = stride;
 		ElementCount = elementCount;
+		IsCube = isCube;
 	}
 
 	/// <summary>The pixel dimensions of this resource, resolving <see cref="Scale"/> against its domain.</summary>

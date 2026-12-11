@@ -163,7 +163,7 @@ internal sealed partial class WebGpuEngine
 			if (a.State != ResourceState.ColorAttachment)
 				// The derived clear — 1 for a conventional depth target, 0 for a reversed-Z one. Ignored unless the
 				// load op is Clear, in which case derivation always supplied a value.
-				_writer.DepthAttachment(_transients!.ViewHandle(a.Resource.Id), ToLoadOp(a.Load), ToStoreOp(a.Store), a.DepthClear ?? 1f, a.State == ResourceState.DepthReadOnly);
+				_writer.DepthAttachment(_transients!.AttachmentViewHandle(a.Resource.Id, a.Layer), ToLoadOp(a.Load), ToStoreOp(a.Store), a.DepthClear ?? 1f, a.State == ResourceState.DepthReadOnly);
 
 		_writer.SetViewport(0, 0, area.Width, area.Height);
 		_writer.SetScissor(0, 0, area.Width, area.Height);

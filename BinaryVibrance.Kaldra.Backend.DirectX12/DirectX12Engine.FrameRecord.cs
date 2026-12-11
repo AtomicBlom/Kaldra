@@ -197,7 +197,7 @@ public sealed unsafe partial class DirectX12Engine
 			}
 			else // DepthAttachment or DepthReadOnly
 			{
-				dsv = _transients!.View(index, id);
+				dsv = _transients!.AttachmentView(index, id, attachment.Layer);
 				depthFormat = _transients.Format(index, id);
 				depthReadOnly = attachment.State == ResourceState.DepthReadOnly;
 				depthClear = attachment.Load == LoadAction.Clear ? attachment.DepthClear : null;

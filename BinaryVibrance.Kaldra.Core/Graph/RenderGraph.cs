@@ -104,6 +104,7 @@ public sealed partial class RenderGraph
 			{
 				ColorHandle color => $"|clear={(color.ClearValue is { } v ? $"{v.X:R},{v.Y:R},{v.Z:R},{v.W:R}" : "none")}|noclear={color.NoClear}",
 				DepthHandle depth => $"|cleardepth={depth.ClearDepth:R}|noclear={depth.NoClear}",
+				DepthCubeHandle cube => $"|cleardepth={cube.ClearDepth:R}|noclear={cube.NoClear}|cube",
 				_ => "",
 			});
 			sb.Append('\n');
@@ -113,8 +114,8 @@ public sealed partial class RenderGraph
 		foreach (var pass in Passes)
 		{
 			sb.Append($"  {pass.Name}|{pass.Kind}|{pass.Queue}\n");
-			foreach (var access in pass.Accesses.OrderBy(a => a.Kind).ThenBy(a => a.Resource.Id))
-				sb.Append($"    {access.Kind}:{access.Resource.Id}\n");
+			foreach (var access in pass.Accesses.OrderBy(a => a.Kind).ThenBy(a => a.Resource.Id).ThenBy(a => a.Layer))
+				sb.Append(access.Resource.IsCube ? $"    {access.Kind}:{access.Resource.Id}@{access.Layer}\n" : $"    {access.Kind}:{access.Resource.Id}\n");
 		}
 
 		sb.Append($"present {PresentTarget?.Id.ToString() ?? "none"}\n");
@@ -154,6 +155,8 @@ public sealed partial class RenderGraph
 				: resource.Stride > 0 ? $"  {resource.ElementCount}x{resource.Stride}B"
 				: $"  {resource.ByteSize}B";
 			var growth = resource.Growable ? "  growable" : "";
+			if (resource.IsCube)
+				growth += "  cube";
 			sb.AppendLine($"    [{resource.Id}] {resource.Name}  {resource.Kind} {resource.Format}  @{resource.Domain.Name}{scale}{ring}{size}{growth}");
 		}
 
@@ -163,7 +166,10 @@ public sealed partial class RenderGraph
 			sb.AppendLine($"    {pass.Name}  [{pass.Kind} on {pass.Queue}]");
 			foreach (var kind in DisplayOrder)
 			{
-				var names = pass.ResourcesWith(kind).Select(r => r.Name).ToArray();
+				var names = pass.Accesses
+					.Where(a => a.Kind == kind)
+					.Select(a => a.Resource.IsCube && kind is AccessKind.WriteDepth or AccessKind.ReadDepth ? $"{a.Resource.Name}[{(CubeFace)a.Layer}]" : a.Resource.Name)
+					.ToArray();
 				if (names.Length > 0)
 					sb.AppendLine($"        {kind,-10} -> {string.Join(", ", names)}");
 			}

@@ -33,6 +33,14 @@ internal static partial class WebGpuInterop
 	[JSImport("createTextureView", Module)]
 	public static partial void CreateTextureView(int handle, int textureHandle, int formatId, int baseMip, int mipCount, string label);
 
+	/// <summary>A single-sample, single-mip texture of <paramref name="layers"/> array layers (six for a cube target).</summary>
+	[JSImport("createLayeredTexture", Module)]
+	public static partial void CreateLayeredTexture(int handle, int width, int height, int layers, int formatId, int usage, string label);
+
+	/// <summary>A view of <paramref name="layerCount"/> layers from <paramref name="baseLayer"/>: dimension 0 = "2d", 1 = "cube" (VIEW_DIMENSIONS in the shim).</summary>
+	[JSImport("createLayerView", Module)]
+	public static partial void CreateLayerView(int handle, int textureHandle, int formatId, int dimensionId, int baseLayer, int layerCount, string label);
+
 	[JSImport("createSampler", Module)]
 	public static partial void CreateSampler(int handle, bool linear, int addressMode, int compare);
 
