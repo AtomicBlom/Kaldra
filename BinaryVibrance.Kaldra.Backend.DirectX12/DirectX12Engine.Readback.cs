@@ -10,20 +10,22 @@ namespace BinaryVibrance.Kaldra.Backend.DirectX12;
 
 public sealed unsafe partial class DirectX12Engine
 {
-	// Whether the capture path can decode this present format: the 8-bit SDR swapchain formats only. The copy below
-	// unpacks at a fixed four bytes per pixel, so an HDR swapchain's half floats (eight bytes per pixel) would come out
-	// as a plausible-looking corrupt PNG rather than failing; an HDR frame is refused here instead. This is the one
-	// place that has to notice a present format the copy cannot read.
-	private bool CaptureSupported() =>
-		_presentTarget.Format is DxgiFormat.FormatR8G8B8A8Unorm or DxgiFormat.FormatB8G8R8A8Unorm
-			or DxgiFormat.FormatR8G8B8A8UnormSrgb or DxgiFormat.FormatB8G8R8A8UnormSrgb;
+	// How the present target copies out for a capture: the 8-bit SDR formats, or the half-float scRGB of an HDR target.
+	// Anything else (a 10-bit packed format) is not one CaptureWriter can read, and is refused rather than misread.
+	private CaptureLayout? CaptureLayoutOf() => _presentTarget.Format switch
+	{
+		DxgiFormat.FormatR8G8B8A8Unorm or DxgiFormat.FormatR8G8B8A8UnormSrgb => CaptureLayout.Rgba8,
+		DxgiFormat.FormatB8G8R8A8Unorm or DxgiFormat.FormatB8G8R8A8UnormSrgb => CaptureLayout.Bgra8,
+		DxgiFormat.FormatR16G16B16A16Float => CaptureLayout.Rgba16Float,
+		_ => null,
+	};
 
 	/// <summary>Record the copy of <paramref name="backbuffer"/> (already in COPY_SOURCE) into the readback buffer; returns the row pitch.</summary>
 	private uint CopyBackbufferToReadback(ComPtr<ID3D12Resource> backbuffer)
 	{
 		var width = _presentTarget.Width;
 		var height = _presentTarget.Height;
-		var rowPitch = Align(width * 4, 256); // D3D12_TEXTURE_DATA_PITCH_ALIGNMENT
+		var rowPitch = Align(width * (uint)CaptureWriter.BytesPerPixel(CaptureLayoutOf() ?? CaptureLayout.Rgba8), 256); // D3D12_TEXTURE_DATA_PITCH_ALIGNMENT
 		EnsureReadback((ulong)rowPitch * height);
 
 		var dst = new TextureCopyLocation
@@ -87,16 +89,20 @@ public sealed unsafe partial class DirectX12Engine
 	{
 		var width = (int)_presentTarget.Width;
 		var height = (int)_presentTarget.Height;
+		// TakeCapturePath only lets a capture through for a format with a layout.
+		var layout = CaptureLayoutOf()!.Value;
 
 		void* mapped;
 		SilkMarshal.ThrowHResult(_readback.Map(0, (Silk.NET.Direct3D12.Range*)null, &mapped));
-		var rgba = new byte[width * height * 4];
-		var src = (byte*)mapped;
-		for (var y = 0; y < height; y++)
-			new ReadOnlySpan<byte>(src + (long)y * rowPitch, width * 4).CopyTo(rgba.AsSpan(y * width * 4));
-		_readback.Unmap(0, (Silk.NET.Direct3D12.Range*)null);
-
-		PngWriter.WriteRgba(path, width, height, rgba);
+		try
+		{
+			var pixels = new ReadOnlySpan<byte>(mapped, checked((int)(rowPitch * (uint)height)));
+			CaptureWriter.Write(path, layout, width, height, pixels, (int)rowPitch);
+		}
+		finally
+		{
+			_readback.Unmap(0, (Silk.NET.Direct3D12.Range*)null);
+		}
 		KaldraLog.Info($"DirectX12 captured {width}x{height} -> {path}");
 	}
 

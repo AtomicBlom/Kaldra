@@ -113,31 +113,37 @@ public abstract class EngineBase : IEngine
 		_resetPipelineCachesDelegate = ResetPipelineCaches;
 	}
 
-	/// <summary>Capture the next presented frame to a PNG at <paramref name="path"/>.</summary>
+	/// <summary>
+	/// Capture the next presented frame to <paramref name="path"/>: a PNG, or a half-float OpenEXR file
+	/// when it ends in <c>.exr</c>.
+	/// </summary>
 	public void RequestCapture(string path) => CapturePath = path;
 
 	/// <summary>
-	/// The path this frame should capture to, or null — dropping the request, with a warning naming the format, when
-	/// the present target is one the capture path cannot decode.
+	/// The path this frame should capture to, or null — dropping the request, with a warning naming the format, when the
+	/// present target is one the capture cannot read, or holds more than the file the path asks for can.
 	/// <para>
-	/// PNG capture reads an 8-bit RGBA/BGRA present target. An HDR swapchain (FP16, or 10-bit packed) unpacked at four
-	/// bytes per pixel produces a plausible-looking corrupt file, which is worse than no file — so the request is
-	/// refused instead, and HDR output is verified on a display. The decision lives here so both halves of it (skip,
-	/// and say why) are the same wherever a backend asks.
+	/// A backend copies the present target out in its own format; <see cref="CaptureWriter"/> turns the copy into a file.
+	/// An 8-bit SDR target writes to either a PNG or an EXR. An HDR (half-float scRGB) target writes only to an EXR: in
+	/// a PNG its values above 1 would be clipped, which is worse than no file, so a <c>.png</c> request for one is refused
+	/// instead. The decision lives here so both halves of it (skip, and say why) are the same wherever a backend asks.
 	/// </para>
 	/// </summary>
-	/// <param name="supported">Whether this backend's present format is one its capture path can decode.</param>
+	/// <param name="layout">How this backend's present target would be copied out, or null if it can't be read at all.</param>
 	/// <param name="presentFormat">
 	/// The backend's own present-format enum, named in the message. Taken generically rather than as a string so the
 	/// name is only produced on the path that reports it — this runs every frame, and the steady loop must not allocate.
 	/// </param>
-	protected string? TakeCapturePath<TFormat>(bool supported, TFormat presentFormat) where TFormat : struct, Enum
+	protected string? TakeCapturePath<TFormat>(CaptureLayout? layout, TFormat presentFormat) where TFormat : struct, Enum
 	{
-		if (CapturePath is null)
+		if (CapturePath is not { } path)
 			return null;
-		if (supported)
-			return CapturePath;
-		KaldraLog.Warning($"capture skipped: present format {presentFormat} is not an 8-bit RGBA/BGRA format (HDR output).");
+		if (layout is not { } readable)
+			KaldraLog.Warning($"capture skipped: present format {presentFormat} is not one the capture can read.");
+		else if (!CaptureWriter.CanWrite(readable, path))
+			KaldraLog.Warning($"capture skipped: present format {presentFormat} is HDR, which an 8-bit PNG would clip; capture it to a .exr path instead.");
+		else
+			return path;
 		CapturePath = null;
 		return null;
 	}

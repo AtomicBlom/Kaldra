@@ -172,7 +172,7 @@ internal sealed unsafe partial class VulkanEngine : EngineBase, IReattachableSur
 		};
 		_windowExtent = new Extent2D((uint)width, (uint)height);
 		_presentTarget = offscreen
-			? new VulkanOffscreenTarget(_ctx, _windowExtent, MaxFramesInFlight)
+			? new VulkanOffscreenTarget(_ctx, _windowExtent, MaxFramesInFlight, settings.HdrOutput)
 			: new VulkanSwapchain(_ctx, _windowExtent, settings.VSync, settings.HdrOutput);
 
 		// One VMA allocator backs both transients and meshes. The command pool must exist before the mesh
