@@ -12,11 +12,13 @@ using BinaryVibrance.Kaldra.Graph;
 namespace BinaryVibrance.Kaldra.Tests;
 
 /// <summary>
-/// Rebuilding a pixel's world position from a depth target: <c>kaldraWorldFromDepth</c> and <c>KALDRA_UV_TO_CLIP</c> in
-/// <c>kaldra_platform.module.slang</c>, fed <see cref="Camera.InverseViewProjection"/>. The GPU test renders a tilted
-/// plane's depth, rebuilds every pixel's position from it in a fullscreen pass and in a compute pass, and holds each to
-/// where the pixel's ray meets the plane, computed on the CPU from the camera's own +Y-up NDC — so a backend whose viewport
-/// put clip space the other way up, or a macro whose uv flip disagreed with it, would put the plane upside down, metres off.
+/// Rebuilding a pixel's world position from a depth target: <c>kaldraWorldFromDepth</c> (imported from
+/// <c>kaldra_depth.module.slang</c>) and <c>KALDRA_UV_TO_CLIP</c> (in <c>kaldra_platform.module.slang</c>), fed
+/// <see cref="Camera.InverseViewProjection"/>. The GPU test renders a tilted plane's depth, rebuilds every pixel's position
+/// from it in a fullscreen pass, in a fullscreen pass whose shader names a constant buffer <c>mul</c>, and in a compute
+/// pass, and holds each to where the pixel's ray meets the plane, computed on the CPU from the camera's own +Y-up NDC — so
+/// a backend whose viewport put clip space the other way up, or a macro whose uv flip disagreed with it, would put the
+/// plane upside down, metres off.
 /// </summary>
 [NotInParallel] // one GPU engine at a time
 public class WorldFromDepthTests
@@ -103,17 +105,19 @@ public class WorldFromDepthTests
 			using var engine = backend.Create(Surface.Offscreen(Width, Height), Width, Height, new EngineSettings());
 			engine.DefineTechnique("plane.depth", new TechniqueDescriptor("cube_depth", HasVertexInput: true));
 			engine.DefineTechnique("world.fullscreen", new TechniqueDescriptor("world_from_depth"));
+			engine.DefineTechnique("world.shadowed", new TechniqueDescriptor("world_from_depth_shadowed"));
 			engine.DefineTechnique("world.compute", TechniqueDescriptor.Compute("world_from_depth_compute"));
 			var (vertices, indices) = Plane();
 			var plane = engine.CreateMesh(vertices, indices);
 
 			ConstantsHandle? viewProjection = null, inverse = null;
-			ResourceHandle? positions = null, x = null, y = null, z = null;
+			ResourceHandle? positions = null, shadowedPositions = null, x = null, y = null, z = null;
 			engine.SetGraph(RenderGraph.Define(g =>
 			{
 				var domain = g.Domain("view", Width, Height);
 				var depth = domain.Depth("depth", Format.Depth32F);
 				var rebuilt = domain.Color("positions", Format.Rgba32F);
+				var shadowed = domain.Color("positions.shadowed", Format.Rgba32F);
 				var worldX = domain.Color("world.x", Format.R32F);
 				var worldY = domain.Color("world.y", Format.R32F);
 				var worldZ = domain.Color("world.z", Format.R32F);
@@ -125,9 +129,13 @@ public class WorldFromDepthTests
 				g.Pass("depth").Reads(forward).WritesDepth(depth).Draw(ctx => ctx.Draw(DrawCall.Create(plane, "plane.depth")));
 				g.Pass("fullscreen").Samples(depth).Reads(backward).Writes(rebuilt)
 					.Draw(ctx => ctx.FullScreen("world.fullscreen", depth));
+				// The same pass through a shader whose constant buffer is named mul, hiding the built-in in that shader
+				g.Pass("shadowed").Samples(depth).Reads(backward).Writes(shadowed)
+					.Draw(ctx => ctx.FullScreen("world.shadowed", depth));
 				g.Compute("compute").Samples(depth).Reads(backward).ReadWrites(worldX, worldY, worldZ)
 					.Dispatch(ctx => ctx.Dispatch("world.compute", ((Width + 7) / 8, (Height + 7) / 8, 1), default, sampled, storage));
 				positions = g.Readback(rebuilt);
+				shadowedPositions = g.Readback(shadowed);
 				x = g.Readback(worldX);
 				y = g.Readback(worldY);
 				z = g.Readback(worldZ);
@@ -144,10 +152,12 @@ public class WorldFromDepthTests
 				engine.Render(inputs);
 
 			var fullscreen = MemoryMarshal.Cast<byte, Vector4>(engine.Read(positions!));
+			var fullscreenShadowed = MemoryMarshal.Cast<byte, Vector4>(engine.Read(shadowedPositions!));
 			var computedX = MemoryMarshal.Cast<byte, float>(engine.Read(x!));
 			var computedY = MemoryMarshal.Cast<byte, float>(engine.Read(y!));
 			var computedZ = MemoryMarshal.Cast<byte, float>(engine.Read(z!));
 			fullscreen.Length.ShouldBe(Width * Height, $"{backend.Name}: one Rgba32F texel per pixel");
+			fullscreenShadowed.Length.ShouldBe(Width * Height, $"{backend.Name}: one Rgba32F texel per pixel");
 			computedX.Length.ShouldBe(Width * Height, $"{backend.Name}: one R32F texel per pixel");
 			for (var row = 0; row < Height; row++)
 			{
@@ -161,6 +171,8 @@ public class WorldFromDepthTests
 					fullscreen[i].W.ShouldBe(depth, 1e-5f, $"{at}: the depth the fullscreen pass read");
 					Vector3.Distance(new Vector3(fullscreen[i].X, fullscreen[i].Y, fullscreen[i].Z), world)
 						.ShouldBeLessThan(tolerance, $"{at}: fullscreen rebuilt {fullscreen[i]}, the ray meets the plane at {world}");
+					Vector3.Distance(new Vector3(fullscreenShadowed[i].X, fullscreenShadowed[i].Y, fullscreenShadowed[i].Z), world)
+						.ShouldBeLessThan(tolerance, $"{at}: the shader naming a buffer mul rebuilt {fullscreenShadowed[i]}, the ray meets the plane at {world}");
 					Vector3.Distance(new Vector3(computedX[i], computedY[i], computedZ[i]), world)
 						.ShouldBeLessThan(tolerance, $"{at}: compute rebuilt ({computedX[i]}, {computedY[i]}, {computedZ[i]}), the ray meets the plane at {world}");
 				}

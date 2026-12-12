@@ -25,10 +25,12 @@
     <None Include="Sdk\Sdk.props"    Pack="true" PackagePath="Sdk\Sdk.props" />
     <None Include="Sdk\Sdk.targets"  Pack="true" PackagePath="Sdk\Sdk.targets" />
     <!-- Shader-compile machinery the Sdk files import as ..\Kaldra.Shaders.* (package root), plus the shared
-         include header (KaldraShaderIncludeDir falls back to Shaders/ when the repo's BinaryVibrance.Kaldra.Shaders path is absent). -->
+         include header and the module shaders import (KaldraShaderIncludeDir falls back to Shaders/ when the repo's
+         BinaryVibrance.Kaldra.Shaders path is absent). -->
     <None Include="Kaldra.Shaders.props"    Pack="true" PackagePath="Kaldra.Shaders.props" />
     <None Include="Kaldra.Shaders.targets"  Pack="true" PackagePath="Kaldra.Shaders.targets" />
     <None Include="..\..\BinaryVibrance.Kaldra.Shaders\Shaders\kaldra_platform.module.slang" Pack="true" PackagePath="Shaders\kaldra_platform.module.slang" />
+    <None Include="..\..\BinaryVibrance.Kaldra.Shaders\Shaders\kaldra_depth.module.slang" Pack="true" PackagePath="Shaders\kaldra_depth.module.slang" />
   </ItemGroup>
 
 </Project>

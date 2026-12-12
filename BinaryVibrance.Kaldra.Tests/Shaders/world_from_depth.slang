@@ -3,6 +3,7 @@
 // read to w, for an Rgba32F target. Entry vertexMain/fragmentMain.
 
 #include "kaldra_platform.module.slang"
+import "kaldra_depth.module.slang";
 
 struct View
 {

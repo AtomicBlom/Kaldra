@@ -36,9 +36,10 @@ public sealed class Camera(IEngineClipSpace? clipSpace = null)
 
 	/// <summary>
 	/// The inverse of <see cref="ViewProjection"/>, clip-space correction included: clip space back to world, for a shader
-	/// that rebuilds a pixel's world position from a depth target (<c>kaldraWorldFromDepth</c>, or <c>KALDRA_UV_TO_CLIP</c>,
-	/// in <c>kaldra_platform.module.slang</c>). Because it inverts the same matrix the depth was rendered through, the shader
-	/// reads the pixel's top-left-origin uv on every backend.
+	/// that rebuilds a pixel's world position from a depth target (<c>kaldraWorldFromDepth</c> in
+	/// <c>kaldra_depth.module.slang</c>, or <c>KALDRA_UV_TO_CLIP</c> in <c>kaldra_platform.module.slang</c>). Because it
+	/// inverts the same matrix the depth was rendered through, the shader reads the pixel's top-left-origin uv on every
+	/// backend.
 	/// </summary>
 	/// <exception cref="InvalidOperationException">The view-projection has no inverse (a degenerate view or projection).</exception>
 	public Matrix4x4 InverseViewProjection => Matrix4x4.Invert(ViewProjection, out var inverse)

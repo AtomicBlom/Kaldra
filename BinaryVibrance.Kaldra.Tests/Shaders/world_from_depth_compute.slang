@@ -2,7 +2,7 @@
 // depth target at its centre's uv ((pixel + 0.5) / size), and writes x, y and z to three R32F storage images: the
 // single-channel 32-bit float is what every backend can bind read-write. Entry computeMain.
 
-#include "kaldra_platform.module.slang"
+import "kaldra_depth.module.slang";
 
 struct View
 {

@@ -1,7 +1,10 @@
-#pragma once // it defines a function as well as macros, which a second include would redefine
-
 // Per-target macros, and the clip-space helpers every target shares. The same Slang source compiles to SPIR-V, DXIL,
 // and WGSL.
+//
+// Macros only. A shader #includes this file, so anything else declared here would be compiled inside that shader, where
+// the shader's own names hide the built-ins a function body calls (a ConstantBuffer named `mul` turns every mul() into a
+// call on that buffer). A function goes in a module of its own that shaders import, as kaldraWorldFromDepth does in
+// kaldra_depth.module.slang: a module resolves its names in its own scope.
 //
 // Resources name no binding, slot or register. Slang gives each target its own numbers in declaration order, written to
 // a reflection sidecar per target (<name>.json, .dxil.json, .wgsl.json), and every backend binds by what that sidecar
@@ -39,17 +42,10 @@
 // Clip-space position of a screen uv (0..1, top-left origin) at a depth read from a depth target: the inverse of
 // KALDRA_CLIP_TO_UV, for a shader that rebuilds a pixel's position from depth (deferred lighting, fog, decals). Multiply
 // it by the inverse of the view-projection the depth was rendered through (Camera.InverseViewProjection) and divide by
-// w; kaldraWorldFromDepth does both. Depth passes through: it runs 0..1 on every backend. The uv is the pixel's centre —
-// what a fullscreen pass interpolates from KALDRA_FULLSCREEN_POS, or (pixel + 0.5) / size in compute.
+// w; kaldraWorldFromDepth (kaldra_depth.module.slang) does both. Depth passes through: it runs 0..1 on every backend.
+// The uv is the pixel's centre — what a fullscreen pass interpolates from KALDRA_FULLSCREEN_POS, or (pixel + 0.5) / size
+// in compute.
 #define KALDRA_UV_TO_CLIP(uv, depth) float4((uv).x * 2.0 - 1.0, 1.0 - (uv).y * 2.0, (depth), 1.0)
-
-// World position of a screen uv (0..1, top-left origin) at a depth read from a depth target, through the inverse of the
-// view-projection that depth was rendered with (Camera.InverseViewProjection). See KALDRA_UV_TO_CLIP.
-float3 kaldraWorldFromDepth(float4x4 inverseViewProjection, float2 uv, float depth)
-{
-	float4 world = mul(inverseViewProjection, KALDRA_UV_TO_CLIP(uv, depth));
-	return world.xyz / world.w;
-}
 
 // Clip-space position for a 2D overlay/UI vertex, from its surface-pixel position (top-left origin) and the
 // pixel -> -1..1 scale + translate push (2/w, 2/h, -1, -1). The push maps pixel row 0 to -1; negating the result puts
