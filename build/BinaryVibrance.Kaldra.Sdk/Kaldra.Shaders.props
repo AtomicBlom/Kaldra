@@ -61,7 +61,8 @@
     <KaldraShaderParallelism Condition="'$(KaldraShaderParallelism)' == ''"></KaldraShaderParallelism>
 
     <!-- true: every shader compiled again, however up to date. Otherwise each compile runs only when a file it read (the
-         shader, a module it imports, slangc) is newer than what it made, or its arguments changed. -->
+         shader, a module it imports, slangc) is newer than what it made, or it is to be run by another slangc or with
+         other arguments (another include directory among them). -->
     <KaldraShaderForce Condition="'$(KaldraShaderForce)' == ''">false</KaldraShaderForce>
 
     <!-- Optional semicolon-separated list of .slang paths/globs to exclude from compilation (on top of the

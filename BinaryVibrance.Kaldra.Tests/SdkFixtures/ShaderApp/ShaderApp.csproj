@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- A project that compiles one shader through the Kaldra SDK's shader machinery, nothing else. SdkShaderTests builds it
+       (it is in no solution), giving the include directory (KaldraShaderIncludeDir) on the command line, to see what a
+       build compiles again and what it leaves. WGSL is emitted too, as text a test can read; DXIL is not, so no DXC is
+       needed. -->
+  <Import Project="..\..\..\build\BinaryVibrance.Kaldra.Sdk\Kaldra.Shaders.props" />
+
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+    <KaldraShaderSourceDir>$(MSBuildProjectDirectory)\Shaders</KaldraShaderSourceDir>
+    <KaldraShaderOutputMode>Content</KaldraShaderOutputMode>
+    <KaldraEmitWgsl>true</KaldraEmitWgsl>
+    <KaldraEmitDxil>false</KaldraEmitDxil>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Slang.Sdk" GeneratePathProperty="true" PrivateAssets="all" ExcludeAssets="compile;runtime" />
+  </ItemGroup>
+
+  <Import Project="..\..\..\build\BinaryVibrance.Kaldra.Sdk\Kaldra.Shaders.targets" />
+
+</Project>
