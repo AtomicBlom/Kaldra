@@ -68,7 +68,7 @@
   <ItemGroup Condition="'$(KaldraShaderOutputMode)' != 'None' and '$(KaldraShaderSourceDir)' != ''">
     <KaldraSlangEntry  Include="$(KaldraShaderSourceDir)\**\*.slang" Exclude="$(KaldraShaderSourceDir)\**\*.module.slang;$(KaldraShaderExclude)" />
     <KaldraSlangModule Include="$(KaldraShaderSourceDir)\**\*.module.slang" />
-    <!-- Shared includes (the kaldra_platform.module.slang header) live outside app shader dirs;
+    <!-- Shared includes and imports (kaldra_platform.module.slang, kaldra_depth.module.slang) live outside app shader dirs;
          track them as modules so editing one rebuilds every dependent shader. Duplicates (when the
          source dir IS the include dir, i.e. the engine) are harmless in an Inputs list. -->
     <KaldraSlangModule Include="$(KaldraShaderIncludeDir)\*.module.slang" Condition="Exists('$(KaldraShaderIncludeDir)')" />

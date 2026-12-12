@@ -39,11 +39,12 @@
          for a library whose shaders an Android app picks up, which it can only do from the library's own assembly. -->
     <KaldraEmbedSpirv Condition="'$(KaldraEmbedSpirv)' == ''">false</KaldraEmbedSpirv>
 
-    <!-- Directory of shared cross-project shader includes (kaldra_platform.module.slang: the per-target
-         macros: KALDRA_PUSH_CONSTANT, the fullscreen and clip-space positions). Passed to every slangc invocation via -I so app and
-         UI shader dirs resolve the same header the engine shaders use. In the repo this is BinaryVibrance.Kaldra.Shaders/Shaders;
-         shipped inside the BinaryVibrance.Kaldra.Sdk package (where that repo path doesn't exist) it's the header packed beside
-         this file under Shaders/. -->
+    <!-- Directory of shared cross-project shader files: kaldra_platform.module.slang, the header shaders #include (the
+         per-target macros: KALDRA_PUSH_CONSTANT, the fullscreen and clip-space positions), and kaldra_depth.module.slang, the
+         module shaders import for kaldraWorldFromDepth. Passed to every slangc invocation via -I so app and UI shader dirs
+         resolve the same files the engine shaders use. In the repo this is BinaryVibrance.Kaldra.Shaders/Shaders; shipped
+         inside the BinaryVibrance.Kaldra.Sdk package (where that repo path doesn't exist) it's the files packed beside this
+         file under Shaders/. -->
     <KaldraShaderIncludeDir Condition="'$(KaldraShaderIncludeDir)' == '' and Exists('$(MSBuildThisFileDirectory)..\..\BinaryVibrance.Kaldra.Shaders\Shaders')">$(MSBuildThisFileDirectory)..\..\BinaryVibrance.Kaldra.Shaders\Shaders</KaldraShaderIncludeDir>
     <KaldraShaderIncludeDir Condition="'$(KaldraShaderIncludeDir)' == ''">$(MSBuildThisFileDirectory)Shaders</KaldraShaderIncludeDir>
 

@@ -27,17 +27,23 @@ The two uv macros are the same flip from the other side: uv row 0 is NDC y = +1,
 
 > **Hand-written clip positions break.** `uv * 2 - 1` or `pixel * (2 / size) - 1`, written straight into `SV_Position`, puts row 0 at the bottom of the target and renders the image upside down, on every backend. Use the macro.
 
-One function rides with the macros, since it is the use `KALDRA_UV_TO_CLIP` exists for:
+The use `KALDRA_UV_TO_CLIP` exists for is a function, and it lives beside the header in a module of its own, `kaldra_depth.module.slang`, which a shader imports:
 
 ```slang
+import "kaldra_depth.module.slang";
+
 // World position of a pixel from the depth target it was rendered into. inverseViewProjection is
 // Camera.InverseViewProjection, the inverse of the view-projection the depth was rendered through.
 float3 kaldraWorldFromDepth(float4x4 inverseViewProjection, float2 uv, float depth);
 ```
 
+**Functions are imported, never included.** `#include` pastes a file into the shader, so a function in an included file is compiled in the shader's own scope, where the shader's names hide the built-ins the function calls: a shader with a `ConstantBuffer` named `mul` turns the function's `mul(...)` into a call on that buffer, and fails to compile. An imported module resolves its names in its own scope, and still sees the compile's defines (`KALDRA_WGSL` among them). That is why `kaldra_platform.module.slang` holds macros only. Import a module by its file name, in quotes: the unquoted `import kaldra_depth;` looks for `kaldra_depth.slang`. The `.module.slang` suffix is what keeps a shared file from being compiled as a shader of its own, and what makes editing it recompile the shaders that use it.
+
 The uv is the pixel's centre, top-left origin: what a fullscreen pass interpolates from `KALDRA_FULLSCREEN_POS`, or `(pixel + 0.5) / size` in compute. Read the depth with a nearest technique (`depthMap.Sample(uv).r`, or `SampleLevel(uv, 0)` in compute); depth runs 0..1 on every backend, so it needs no conversion.
 
 ```slang
+import "kaldra_depth.module.slang";
+
 Sampler2D depthMap;
 ConstantBuffer<View> view; // float4x4 inverseViewProjection, from Camera.InverseViewProjection
 

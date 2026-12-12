@@ -155,7 +155,7 @@ Point-sample them: a technique that reads one leaves `LinearFilter` off. WebGPU 
 
 ### Rebuild a world position from depth
 
-Deferred lighting, fog and decals need each pixel's world position, and the depth target already holds it. `Camera.InverseViewProjection` is the inverse of the corrected view-projection the depth was rendered through, and `kaldraWorldFromDepth` in `kaldra_platform.module.slang` turns a pixel's uv and depth back into the world position on every backend (uv row 0 is the top of the target, NDC y = +1 in Kaldra's Y-up clip space; the function and its `KALDRA_UV_TO_CLIP` macro do that flip).
+Deferred lighting, fog and decals need each pixel's world position, and the depth target already holds it. `Camera.InverseViewProjection` is the inverse of the corrected view-projection the depth was rendered through, and `kaldraWorldFromDepth` turns a pixel's uv and depth back into the world position on every backend (uv row 0 is the top of the target, NDC y = +1 in Kaldra's Y-up clip space; the function and its `KALDRA_UV_TO_CLIP` macro do that flip). The function is in `kaldra_depth.module.slang`, which a shader imports rather than includes, so the shader's own names can't hide the built-ins it calls.
 
 ```csharp
 var inverse = g.Constants<Matrix4x4>("view.inverse");
@@ -166,6 +166,8 @@ engine.Write(inverse, camera.InverseViewProjection);
 ```
 
 ```slang
+import "kaldra_depth.module.slang";
+
 Sampler2D depthMap;
 ConstantBuffer<View> view; // float4x4 inverseViewProjection
 
