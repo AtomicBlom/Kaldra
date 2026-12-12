@@ -9,8 +9,9 @@ namespace BinaryVibrance.Kaldra.Concepts;
 /// A 3D camera the app drives and reads a view-projection from. It owns the one piece of backend awareness an app
 /// otherwise has to get right by hand: it takes the engine's <see cref="IEngineClipSpace"/> and composes its
 /// <see cref="IEngineClipSpace.ClipSpaceCorrection"/> into <see cref="ViewProjection"/>, so the matrix it hands a
-/// shader lands in clip space on Vulkan and DirectX12 alike — the app never names a backend's NDC convention. Pass
-/// <c>null</c> for the clip space to skip the correction (a unit test, or a target that needs none).
+/// shader lands in the engine's clip space on every backend — the app never names a backend's NDC convention. Every
+/// backend's clip space is Y-up, so the correction is identity there; composing it keeps the camera right on one that
+/// differed. Pass <c>null</c> for the clip space to skip the correction (a unit test, or a view that never reaches the GPU).
 /// <para>
 /// The view is set by one of the mode helpers — <see cref="LookAt"/> (fixed target), <see cref="FreeLook"/>
 /// (FPS-style position + yaw/pitch), or <see cref="Chase"/> (third-person follow) — and the projection by
@@ -36,8 +37,8 @@ public sealed class Camera(IEngineClipSpace? clipSpace = null)
 	/// <summary>
 	/// The inverse of <see cref="ViewProjection"/>, clip-space correction included: clip space back to world, for a shader
 	/// that rebuilds a pixel's world position from a depth target (<c>kaldraWorldFromDepth</c>, or <c>KALDRA_UV_TO_CLIP</c>,
-	/// in <c>kaldra_platform.module.slang</c>). Because it undoes the same correction the depth was rendered through, the
-	/// shader reads the pixel's top-left-origin uv on every backend.
+	/// in <c>kaldra_platform.module.slang</c>). Because it inverts the same matrix the depth was rendered through, the shader
+	/// reads the pixel's top-left-origin uv on every backend.
 	/// </summary>
 	/// <exception cref="InvalidOperationException">The view-projection has no inverse (a degenerate view or projection).</exception>
 	public Matrix4x4 InverseViewProjection => Matrix4x4.Invert(ViewProjection, out var inverse)

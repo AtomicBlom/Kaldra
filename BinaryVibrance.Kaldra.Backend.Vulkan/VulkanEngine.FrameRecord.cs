@@ -317,12 +317,16 @@ internal sealed unsafe partial class VulkanEngine
 		};
 		_vk.CmdBeginRendering(cmd, in info);
 
+		// Negative-height viewport (origin at the bottom, core since Vulkan 1.1): Vulkan's own transform puts NDC y = -1
+		// at row 0, and this turns it into Kaldra's clip space, NDC y = +1 at the top as DirectX 12 and WebGPU have it.
+		// Facing is decided from the framebuffer positions the flip produces, so winding means the same on every
+		// backend. The scissor is in pixels, unflipped.
 		Viewport viewport = new()
 		{
 			X = 0,
-			Y = 0,
+			Y = area.Height,
 			Width = area.Width,
-			Height = area.Height,
+			Height = -(float)area.Height,
 			MinDepth = 0,
 			MaxDepth = 1,
 		};

@@ -155,7 +155,7 @@ Point-sample them: a technique that reads one leaves `LinearFilter` off. WebGPU 
 
 ### Rebuild a world position from depth
 
-Deferred lighting, fog and decals need each pixel's world position, and the depth target already holds it. `Camera.InverseViewProjection` is the inverse of the corrected view-projection the depth was rendered through, and `kaldraWorldFromDepth` in `kaldra_platform.module.slang` turns a pixel's uv and depth back into the world position on every backend (the backends disagree about which way NDC-Y runs; the function and its `KALDRA_UV_TO_CLIP` macro absorb that).
+Deferred lighting, fog and decals need each pixel's world position, and the depth target already holds it. `Camera.InverseViewProjection` is the inverse of the corrected view-projection the depth was rendered through, and `kaldraWorldFromDepth` in `kaldra_platform.module.slang` turns a pixel's uv and depth back into the world position on every backend (uv row 0 is the top of the target, NDC y = +1 in Kaldra's Y-up clip space; the function and its `KALDRA_UV_TO_CLIP` macro do that flip).
 
 ```csharp
 var inverse = g.Constants<Matrix4x4>("view.inverse");
@@ -250,7 +250,9 @@ engine.DefineTechnique("foliage", new TechniqueDescriptor("foliage",
 | `Address` | sampler wrap mode — `Clamp` / `Repeat` / … |
 | `HasFragmentPush` | a small inline per-pass scalar block (JFA step, exposure rate, …) |
 
-Shaders are authored in **Slang** and compiled offline by the Kaldra shader SDK to SPIR-V (Vulkan) and signed DXIL (DirectX 12).
+Shaders are authored in **Slang** and compiled offline by the Kaldra shader SDK to SPIR-V (Vulkan), signed DXIL (DirectX 12) and WGSL (WebGPU).
+
+Clip space is **Y-up** on every backend: NDC y = +1 is the top row of the target, as DirectX 12 and WebGPU define it natively and Vulkan renders it through a negative-height viewport. A camera's view-projection lands there as it is (`Camera.ViewProjection` composes `IEngineClipSpace.ClipSpaceCorrection`, identity on every backend). A shader that builds a clip position by hand — a fullscreen triangle, an overlay in pixels, a uv turned back into clip space — goes through the macros in `kaldra_platform.module.slang` (`KALDRA_FULLSCREEN_POS`, `KALDRA_OVERLAY_POS`, `KALDRA_CLIP_POS`, `KALDRA_CLIP_TO_UV`, `KALDRA_UV_TO_CLIP`), which flip between uv rows and NDC y; see [shader authoring](docs/shader-authoring.md).
 
 ### Draw, instance, skin
 

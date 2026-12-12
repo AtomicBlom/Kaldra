@@ -13,19 +13,21 @@ using Ellipse = BinaryVibrance.Vysara.Shapes.Ellipse;
 namespace BinaryVibrance.Kaldra.Tests;
 
 /// <summary>
-/// <see cref="ScreenAnchors"/> places each element where its world point projects, under both clip-space conventions;
-/// fades it out off-screen and behind the eye on its container, leaving the element's own opacity alone; and moves a
-/// hundred anchors a frame without allocating. Headless: a Vysara host and the projection maths, no GPU.
+/// <see cref="ScreenAnchors"/> places each element where its world point projects, under the clip-space correction every
+/// backend reports and under one that negates Y; fades it out off-screen and behind the eye on its container, leaving the
+/// element's own opacity alone; and moves a hundred anchors a frame without allocating. Headless: a Vysara host and the
+/// projection maths, no GPU.
 /// </summary>
 public class ScreenAnchorsTests
 {
 	private static readonly Vector2 Framebuffer = new(1280f, 720f);
 	private const double Delta = 1.0 / 60.0;
 
+	// The correction every backend reports first, then one that negates Y, which the anchors must honour too.
 	private static readonly (string Name, Matrix4x4 Correction)[] Conventions =
 	[
-		("negated Y (Vulkan, DirectX 12)", Matrix4x4.CreateScale(1f, -1f, 1f)),
-		("identity (WebGPU)", Matrix4x4.Identity),
+		("identity (every backend)", Matrix4x4.Identity),
+		("negated Y", Matrix4x4.CreateScale(1f, -1f, 1f)),
 	];
 
 	private static readonly Matrix4x4 View = Matrix4x4.CreateLookAt(new Vector3(0f, 0f, 5f), Vector3.Zero, Vector3.UnitY);
@@ -82,7 +84,7 @@ public class ScreenAnchorsTests
 			var topLeft = TopLeftOf(box);
 			topLeft.X.ShouldBe(point.X - 20f, 1e-2f, name);
 			topLeft.Y.ShouldBe(point.Y - 20f - 6f, 1e-2f, name);
-			// Up and to the right of the screen's centre on every backend.
+			// Up and to the right of the screen's centre, whichever way the correction says NDC Y runs.
 			point.X.ShouldBeGreaterThan(Framebuffer.X / 2f, name);
 			point.Y.ShouldBeLessThan(Framebuffer.Y / 2f, name);
 		}

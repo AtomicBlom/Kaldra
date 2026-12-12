@@ -9,7 +9,7 @@
 
 ## What's included
 
-- `Camera` — a view/projection helper that composes the engine's `IEngineClipSpace.ClipSpaceCorrection` so a view-projection matrix lands in clip space correctly on every backend without the app naming a backend's NDC convention. Set the view with `LookAt`/`FreeLook`/`Chase`, the projection with `Perspective`/`Orthographic`, read back `ViewProjection` each frame, and `ExtractFrustum()` for CPU-side culling.
+- `Camera` — a view/projection helper that composes the engine's `IEngineClipSpace.ClipSpaceCorrection` (identity on every backend, whose clip space is Y-up) so a view-projection matrix lands in the engine's clip space without the app naming its convention. Set the view with `LookAt`/`FreeLook`/`Chase`, the projection with `Perspective`/`Orthographic`, read back `ViewProjection` each frame, and `ExtractFrustum()` for CPU-side culling.
 - `LeasedBuffer<T>` / `BufferLease<T>` — a packed, dirty-tracked storage buffer for per-object data (transforms, material indices, ...). Each `BufferLease<T>` owns one row; disposing a lease compacts the buffer by moving its last row into the freed slot.
 
 ## Usage

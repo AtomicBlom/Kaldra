@@ -220,11 +220,8 @@ public sealed unsafe partial class DirectX12Engine
 		if (hasDepth && depthClear is { } depthClearValue)
 			_commandList.ClearDepthStencilView(dsv, ClearFlags.Depth, depthClearValue, 0, 0u, (Box2D<int>*)null);
 
-		// Negative-height viewport (origin at the bottom): turns D3D12's (1-ndc.y) NDC→screen map into Vulkan's
-		// (ndc.y+1). Paired with the Vulkan-style flipped projection (DirectX12RenderContext.ClipSpace) this renders
-		// geometry upright AND makes every fullscreen pass map uv→screen exactly like Vulkan — so the shared
-		// shaders need no per-backend Y handling (see ClipSpace). The scissor stays in pixel space (not flipped).
-		var viewport = new Viewport { TopLeftX = 0, TopLeftY = height, Width = width, Height = -(float)height, MinDepth = 0, MaxDepth = 1 };
+		// D3D12's own viewport transform is Kaldra's clip space: NDC y = +1 at row 0, the top. The scissor is in pixels.
+		var viewport = new Viewport { TopLeftX = 0, TopLeftY = 0, Width = width, Height = height, MinDepth = 0, MaxDepth = 1 };
 		var scissor = new Box2D<int>(0, 0, (int)width, (int)height);
 		_commandList.RSSetViewports(1, &viewport);
 		_commandList.RSSetScissorRects(1, &scissor);

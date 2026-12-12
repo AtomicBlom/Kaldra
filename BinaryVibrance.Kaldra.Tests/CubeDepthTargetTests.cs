@@ -190,7 +190,7 @@ public class CubeDepthTargetTests
 		foreach (var direction in directions)
 		{
 			var (face, uv) = SpecifiedTexel(direction);
-			// Identity correction: the host's +Y-up NDC, which every backend's correction maps to texel row 0 at the top
+			// Identity correction, as every backend reports: its Y-up clip space puts NDC +1 on texel row 0, the top
 			var clip = Vector4.Transform(new Vector4(light + direction * 3f, 1f), projection.ViewProjection(face, Matrix4x4.Identity));
 			var ndc = new Vector2(clip.X, clip.Y) / clip.W;
 			var projected = new Vector2(0.5f * (ndc.X + 1f), 0.5f * (1f - ndc.Y));

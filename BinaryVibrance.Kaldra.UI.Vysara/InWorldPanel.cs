@@ -33,8 +33,8 @@ public sealed class InWorldPanel
 	private readonly int _pixelHeight;
 	private readonly bool _billboard;
 	// The engine's ClipSpaceCorrection, read once at creation: the same correction the camera composed into the
-	// view-projection Tick receives, so turning a screen position into a ray can never drift out of sync with the
-	// backend's NDC Y direction the way a hardcoded assumption would.
+	// view-projection Tick receives, so turning a screen position into a ray follows the clip space the GPU renders
+	// rather than an assumed one.
 	private readonly Matrix4x4 _clipSpaceCorrection;
 
 	private InWorldPanel(UIHost host, UIView view, UIPainter painter,
@@ -198,8 +198,8 @@ public sealed class InWorldPanel
 		uiLocal = default;
 
 		// The ray under the pointer, from the near plane (NDC Z=0) to the far one (Z=1). viewProjection is
-		// clip-space-corrected, and the same correction tells the unprojection which way the backend's NDC Y runs, so
-		// screen Y=0 (top) lands on whichever NDC Y the active backend puts at the top.
+		// clip-space-corrected, and the same correction tells the unprojection which way NDC Y runs, so screen Y=0 (top)
+		// lands on the NDC Y the GPU puts at the top.
 		if (!viewProjection.TryUnprojectFromScreen(screenPos, 0f, framebufferSize, _clipSpaceCorrection, out var nearW)
 			|| !viewProjection.TryUnprojectFromScreen(screenPos, 1f, framebufferSize, _clipSpaceCorrection, out var farW))
 			return false;
