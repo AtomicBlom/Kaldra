@@ -56,6 +56,7 @@ internal sealed unsafe class DirectX12Transients : IDisposable
 	private readonly List<ComPtr<ID3D12Heap>> _heaps = []; // per-bucket-per-slot placed-resource heaps
 	private ComPtr<ID3D12DescriptorHeap> _rtvHeap;
 	private readonly HashSet<int> _sampled; // the resources some pass samples: a multisampled one of them is resolved
+	private readonly HashSet<int> _readWritten; // the colour targets some compute pass read-writes: created with UAV access
 	private ComPtr<ID3D12DescriptorHeap> _dsvHeap;
 	private readonly uint _dsvInc; // the DSV heap's stride: a cube's face DSVs sit this far apart
 
@@ -66,6 +67,7 @@ internal sealed unsafe class DirectX12Transients : IDisposable
 	{
 		var count = graph.Resources.Length;
 		_sampled = [.. graph.Passes.SelectMany(p => p.Accesses).Where(a => a.Kind == AccessKind.Sample).Select(a => a.Resource.Id)];
+		_readWritten = [.. graph.Passes.SelectMany(p => p.Accesses).Where(a => a.Kind == AccessKind.ReadWrite && a.Resource.Kind == ResourceKind.Color).Select(a => a.Resource.Id)];
 		_isTransient = new bool[count];
 		_isPersistent = new bool[count];
 		_swapchainSized = new bool[count];
@@ -456,6 +458,10 @@ internal sealed unsafe class DirectX12Transients : IDisposable
 		// D32_FLOAT resource can't be sampled); colour uses its typed format directly.
 		var (format, _, _) = DirectX12FormatMapping.ToDxgiViews(resource.Format);
 		var flags = resource.Kind == ResourceKind.Depth ? ResourceFlags.AllowDepthStencil : ResourceFlags.AllowRenderTarget;
+		// A colour target a compute pass writes as a storage image. Still a render-target texture, so it shares the
+		// RT/DS placed-resource heap category with the rest of its alias bucket.
+		if (_readWritten.Contains(resource.Id))
+			flags |= ResourceFlags.AllowUnorderedAccess;
 		return new ResourceDesc
 		{
 			Dimension = ResourceDimension.Texture2D,
@@ -470,6 +476,12 @@ internal sealed unsafe class DirectX12Transients : IDisposable
 			Flags = flags,
 		};
 	}
+
+	/// <summary>
+	/// Whether this is a colour target a compute pass read-writes: a placed render-target texture, so its memory is
+	/// undefined until a clear or discard initialises it, and a UAV write does not count as either.
+	/// </summary>
+	public bool IsReadWrittenTarget(int id) => _readWritten.Contains(id);
 
 	// Optimized clear value hint for the D3D12 resource, matched to the executor's ClearRenderTargetView /
 	// ClearDepthStencilView call so the debug layer doesn't warn. Both the hint and the clear read the declared value

@@ -19,8 +19,32 @@ One source compiles to **SPIR-V** (Vulkan), **signed DXIL** (DirectX 12), and **
 | `KALDRA_CLIP_POS(xy)` | Clip position for geometry already authored in NDC (−1..1) — the same job as above for a shader that isn't fullscreen-shaped. |
 | `KALDRA_OVERLAY_POS(px, scale, translate)` | Clip position for a 2D overlay/UI vertex in surface pixels. |
 | `KALDRA_CLIP_TO_UV(clip)` | Screen uv (0..1, top-left origin) of a clip-space position, for reprojecting a world point to sample a G-buffer there. |
+| `KALDRA_UV_TO_CLIP(uv, depth)` | Its inverse: the clip-space position of a screen uv at a depth read from a depth target, for rebuilding a pixel's position from depth. Multiply by the inverse view-projection and divide by `w`. |
 
 The four position macros all exist for one reason: **NDC-Y**. Vulkan and DirectX 12 present a Y-down NDC (DX12 via a negative-height viewport), WebGPU a Y-up one with no negative viewport. A shader that goes through the camera never notices, because `Camera.ViewProjection` composes `IEngineClipSpace.ClipSpaceCorrection`. A shader that writes clip space *directly* has no camera to carry that correction, so the convention has to be applied at the point of emission — which is what these macros do.
+
+The two uv macros split the same way from the other side: a camera's corrected view-projection puts uv row 0 at NDC y = −1 on Vulkan and DirectX 12 and at +1 on WebGPU, so turning clip space into a uv, or a uv back into clip space, flips Y on WebGPU alone.
+
+One function rides with the macros, since it is the use `KALDRA_UV_TO_CLIP` exists for:
+
+```slang
+// World position of a pixel from the depth target it was rendered into. inverseViewProjection is
+// Camera.InverseViewProjection, which undoes the same clip-space correction the depth went through.
+float3 kaldraWorldFromDepth(float4x4 inverseViewProjection, float2 uv, float depth);
+```
+
+The uv is the pixel's centre, top-left origin: what a fullscreen pass interpolates from `KALDRA_FULLSCREEN_POS`, or `(pixel + 0.5) / size` in compute. Read the depth with a nearest technique (`depthMap.Sample(uv).r`, or `SampleLevel(uv, 0)` in compute); depth runs 0..1 on every backend, so it needs no conversion.
+
+```slang
+Sampler2D depthMap;
+ConstantBuffer<View> view; // float4x4 inverseViewProjection, from Camera.InverseViewProjection
+
+float4 fragmentMain(VsOut input) : SV_Target
+{
+	float3 world = kaldraWorldFromDepth(view.inverseViewProjection, input.uv, depthMap.Sample(input.uv).r);
+	...
+}
+```
 
 > **Invariant:** `kaldra_platform.module.slang` is the only shader in the repository containing an `#ifdef KALDRA_WGSL`. If you find yourself writing one, the macro you need is missing — add it there rather than branching in place. `grep -rl KALDRA_WGSL --include=*.slang` should return exactly that one file.
 

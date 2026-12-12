@@ -138,6 +138,26 @@ g.Pass("light").Samples(positions).Writes(lit).Draw(ctx => ctx.FullScreen("light
 
 Point-sample them: a technique that reads one leaves `LinearFilter` off. WebGPU filters a 32-bit float only with `float32-filterable` (`EngineCapabilities.Float32Filterable`), and where a device lacks it, a draw or dispatch whose technique is linear and samples one throws. Draw into one with `Blend = None` (WebGPU blends one only with `float32-blendable`), sample a multisampled one never (the graph refuses it: there is no portable resolve), and write `Rg32F`/`Rgba32F` from a fragment shader rather than a compute `RWTexture2D` (WebGPU's read-write storage textures are single-channel).
 
+### Rebuild a world position from depth
+
+Deferred lighting, fog and decals need each pixel's world position, and the depth target already holds it. `Camera.InverseViewProjection` is the inverse of the corrected view-projection the depth was rendered through, and `kaldraWorldFromDepth` in `kaldra_platform.module.slang` turns a pixel's uv and depth back into the world position on every backend (the backends disagree about which way NDC-Y runs; the function and its `KALDRA_UV_TO_CLIP` macro absorb that).
+
+```csharp
+var inverse = g.Constants<Matrix4x4>("view.inverse");
+g.Pass("fog").Samples(depth).Reads(inverse).Writes(fogged).Draw(ctx => ctx.FullScreen("fog", depth)); // a nearest technique
+
+// each frame
+engine.Write(inverse, camera.InverseViewProjection);
+```
+
+```slang
+Sampler2D depthMap;
+ConstantBuffer<View> view; // float4x4 inverseViewProjection
+
+// in a fullscreen fragment: the interpolated uv. In compute: (pixel + 0.5) / size, and SampleLevel(uv, 0).
+float3 world = kaldraWorldFromDepth(view.inverseViewProjection, input.uv, depthMap.Sample(input.uv).r);
+```
+
 ### Define a technique
 
 A technique names its shader *logically* (each backend resolves its own SPIR-V/DXIL) and states its pipeline intent (blend, cull, vertex layout). The descriptor binding counts are reflected from the shader, so you never hand-count them:
