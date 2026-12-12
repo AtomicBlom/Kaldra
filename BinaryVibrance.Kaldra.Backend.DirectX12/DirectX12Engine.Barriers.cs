@@ -152,7 +152,13 @@ public sealed unsafe partial class DirectX12Engine
 
 		var current = transients.State(index, id);
 		if (current == target)
+		{
+			// Read-written again with no use between (two compute passes, or this frame's first after the last frame's):
+			// no state changes, but the new accesses have to wait for the earlier ones, an atomic add for the one before
+			if (target == ResourceStates.UnorderedAccess)
+				QueueUavBarrier(transients.Resource(index, id));
 			return;
+		}
 		QueueTransition(transients.Resource(index, id), current, target);
 		transients.SetState(index, id, target);
 	}
@@ -172,6 +178,21 @@ public sealed unsafe partial class DirectX12Engine
 			{
 				Aliasing = new ResourceAliasingBarrier { PResourceBefore = (ID3D12Resource*)null, PResourceAfter = after.Handle }
 			}
+		};
+	}
+
+	// A D3D12 UAV barrier: every unordered access to <paramref name="resource"/> recorded before it completes before any
+	// recorded after it starts. Queued with the transitions, so a pass's barriers still go out together.
+	private void QueueUavBarrier(ComPtr<ID3D12Resource> resource)
+	{
+		if (_transitionBarrierCount == _transitionBarriers.Length)
+			Array.Resize(ref _transitionBarriers, _transitionBarriers.Length * 2);
+
+		_transitionBarriers[_transitionBarrierCount++] = new ResourceBarrier
+		{
+			Type = ResourceBarrierType.Uav,
+			Flags = ResourceBarrierFlags.None,
+			Anonymous = new ResourceBarrierUnion { UAV = new ResourceUavBarrier { PResource = resource.Handle } }
 		};
 	}
 

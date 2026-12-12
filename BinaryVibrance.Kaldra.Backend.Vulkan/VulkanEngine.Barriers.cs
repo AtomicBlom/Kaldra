@@ -60,9 +60,18 @@ internal sealed unsafe partial class VulkanEngine
 
 		// Buffers have no layout — queue a buffer memory barrier scoped by the from/to stage+access. This is the
 		// compute(StorageWrite) → vertex-input(VertexAttributeRead) hand-off for GPU particles.
+		// A persistent buffer starts the frame in the state the last frame left it in (the plan, derived per frame, says
+		// Undefined), so its first barrier waits on that frame's last use of it, as a persistent image's does below.
 		if (_bufferIds.Contains(id))
 		{
-			QueueBufferBarrier(_transients!.GetBuffer(_currentFrame, id), VulkanStateMapping.For(transition.From), VulkanStateMapping.For(transition.To));
+			var from = transition.From;
+			if (_persistentIds.Contains(id))
+			{
+				if (from == ResourceState.Undefined && _persistentState.TryGetValue(id, out var left))
+					from = left;
+				_persistentState[id] = transition.To;
+			}
+			QueueBufferBarrier(_transients!.GetBuffer(_currentFrame, id), VulkanStateMapping.ForBuffer(from), VulkanStateMapping.ForBuffer(transition.To));
 			return;
 		}
 

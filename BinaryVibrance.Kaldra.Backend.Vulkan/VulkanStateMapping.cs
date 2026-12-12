@@ -80,4 +80,17 @@ internal static class VulkanStateMapping
 
 		_ => throw new VulkanException($"No Vulkan scope mapping for resource state {state}."),
 	};
+
+	/// <summary>
+	/// Map a logical resource state to the scope of a buffer barrier. As <see cref="For"/>, except that a buffer in
+	/// <see cref="GraphState.ShaderRead"/> is read as a structured buffer (<c>.Reads</c> of a GPU buffer) rather than
+	/// sampled, so its access is a storage read, from the vertex stage as well as the fragment and compute ones. The
+	/// layout is meaningless for a buffer and ignored.
+	/// </summary>
+	public static Scope ForBuffer(GraphState state) => state == GraphState.ShaderRead
+		? new(
+			ImageLayout.Undefined,
+			PipelineStageFlags2.VertexShaderBit | PipelineStageFlags2.FragmentShaderBit | PipelineStageFlags2.ComputeShaderBit,
+			AccessFlags2.ShaderStorageReadBit)
+		: For(state);
 }

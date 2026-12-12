@@ -287,8 +287,13 @@ internal sealed unsafe class VulkanTransientResources : IDisposable
 		}
 	}
 
-	/// <summary>The backing host-visible storage buffer for a <see cref="ResourceKind.Storage"/> resource in the given slot.</summary>
-	public Buffer GetStorageBuffer(int frameSlot, int id) => _storageBuffers[frameSlot][id];
+	/// <summary>
+	/// The buffer a technique's read-only storage slot binds for a resource the pass <c>.Reads</c>, in the given slot: the
+	/// host-visible storage buffer of a <see cref="ResourceKind.Storage"/> resource, or the device-local buffer of a
+	/// <see cref="ResourceKind.Buffer"/> one that a compute pass wrote.
+	/// </summary>
+	public Buffer GetStorageBuffer(int frameSlot, int id) =>
+		_graph.Resources[id].Kind == ResourceKind.Buffer ? _buffers[frameSlot][id] : _storageBuffers[frameSlot][id];
 
 	/// <summary>Copy <paramref name="data"/> (the CPU shadow) into a storage buffer's slot at frame start, before recording.</summary>
 	public void WriteStorage(int frameSlot, int id, ReadOnlySpan<byte> data)
@@ -349,7 +354,8 @@ internal sealed unsafe class VulkanTransientResources : IDisposable
 
 	// One device-local buffer per Buffer resource per frame slot (multi-buffered: a frame's compute writes it
 	// while an earlier frame's draw may still read its own slot's copy). Usage covers storage (compute write)
-	// + vertex (draw read) — the GPU particle path.
+	// + vertex (draw read) — the GPU particle path. A persistent buffer is one buffer every slot shares, since its
+	// contents have to reach the next frame; transfer-destination too, for the fill that zeroes it (ZeroPersistentBuffers).
 	private void AllocateBuffers(int framesInFlight)
 	{
 		foreach (var resource in _graph.Resources)
@@ -360,15 +366,51 @@ internal sealed unsafe class VulkanTransientResources : IDisposable
 			{
 				SType = StructureType.BufferCreateInfo,
 				Size = (ulong)resource.ByteSize,
-				Usage = BufferUsageFlags.StorageBufferBit | BufferUsageFlags.VertexBufferBit,
+				Usage = BufferUsageFlags.StorageBufferBit | BufferUsageFlags.VertexBufferBit
+					| (resource.Persists ? BufferUsageFlags.TransferDstBit : 0),
 				SharingMode = SharingMode.Exclusive,
 			};
-			for (var slot = 0; slot < framesInFlight; slot++)
+			var copies = resource.Persists ? 1 : framesInFlight;
+			for (var slot = 0; slot < copies; slot++)
 			{
 				_buffers[slot][resource.Id] = _allocator.CreateBuffer(in info, new AllocationCreateInfo { Usage = MemoryUsage.GPU_Only }, out var allocation);
 				_bufferAllocations.Add(allocation);
-				_ctx.SetObjectName(ObjectType.Buffer, _buffers[slot][resource.Id].Handle, $"{resource.Name}#{slot}");
+				_ctx.SetObjectName(ObjectType.Buffer, _buffers[slot][resource.Id].Handle, resource.Persists ? $"{resource.Name}#persistent" : $"{resource.Name}#{slot}");
 			}
+			for (var slot = copies; slot < framesInFlight; slot++)
+				_buffers[slot][resource.Id] = _buffers[0][resource.Id];
+		}
+	}
+
+	/// <summary>
+	/// Record the fill that zeroes every persistent buffer into <paramref name="cmd"/>, each followed by a barrier from the
+	/// fill to any later access. Device-local memory starts with whatever it held, and a persistent buffer promises zero.
+	/// The barrier's second scope covers commands in later submissions to the same queue, so recording this into the
+	/// upload batch, submitted before the next frame, orders the fill before that frame's first use without a wait.
+	/// </summary>
+	public void ZeroPersistentBuffers(CommandBuffer cmd)
+	{
+		foreach (var resource in _graph.Resources)
+		{
+			if (resource.Kind != ResourceKind.Buffer || !resource.Persists)
+				continue;
+			var buffer = _buffers[0][resource.Id];
+			_vk.CmdFillBuffer(cmd, buffer, 0, Vk.WholeSize, 0);
+			BufferMemoryBarrier2 barrier = new()
+			{
+				SType = StructureType.BufferMemoryBarrier2,
+				SrcStageMask = PipelineStageFlags2.AllTransferBit, // a fill is a transfer command for synchronisation
+				SrcAccessMask = AccessFlags2.TransferWriteBit,
+				DstStageMask = PipelineStageFlags2.AllCommandsBit,
+				DstAccessMask = AccessFlags2.MemoryReadBit | AccessFlags2.MemoryWriteBit,
+				SrcQueueFamilyIndex = Vk.QueueFamilyIgnored,
+				DstQueueFamilyIndex = Vk.QueueFamilyIgnored,
+				Buffer = buffer,
+				Offset = 0,
+				Size = Vk.WholeSize,
+			};
+			DependencyInfo dependency = new() { SType = StructureType.DependencyInfo, BufferMemoryBarrierCount = 1, PBufferMemoryBarriers = &barrier };
+			_vk.CmdPipelineBarrier2(cmd, in dependency);
 		}
 	}
 
@@ -638,11 +680,12 @@ internal sealed unsafe class VulkanTransientResources : IDisposable
 				_vk.DestroyImage(_ctx.Device, image, null);
 			allocation.Dispose();
 		}
-		// Storage/vertex buffers: destroy each VkBuffer, then return its allocation to VMA.
-		foreach (var slot in _buffers)
-			foreach (var buffer in slot)
-				if (buffer.Handle != 0)
-					_vk.DestroyBuffer(_ctx.Device, buffer, null);
+		// Storage/vertex buffers: destroy each VkBuffer, then return its allocation to VMA. A persistent one is the same
+		// VkBuffer in every slot, so it is destroyed from slot 0 alone.
+		for (var slot = 0; slot < _buffers.Length; slot++)
+			for (var id = 0; id < _buffers[slot].Length; id++)
+				if (_buffers[slot][id].Handle != 0 && (slot == 0 || !_graph.Resources[id].Persists))
+					_vk.DestroyBuffer(_ctx.Device, _buffers[slot][id], null);
 		foreach (var allocation in _bufferAllocations)
 			allocation.Dispose();
 		// Parameter buffers: one VkBuffer + allocation per slot per Constants resource.

@@ -15,8 +15,8 @@ namespace BinaryVibrance.Kaldra.Core.Graph;
 /// </summary>
 public sealed class BufferHandle : ResourceHandle, IStorageHandle
 {
-	internal BufferHandle(int id, string name, Format format, Domain domain, int byteSize, int stride = 0, int elementCount = 0)
-		: base(id, name, format, ResourceKind.Buffer, domain, scale: 1f, count: 1, byteSize: byteSize, stride: stride, elementCount: elementCount) { }
+	internal BufferHandle(int id, string name, Format format, Domain domain, int byteSize, int stride = 0, int elementCount = 0, bool persists = false)
+		: base(id, name, format, ResourceKind.Buffer, domain, scale: 1f, count: 1, byteSize: byteSize, stride: stride, elementCount: elementCount, persists: persists) { }
 
 	/// <summary>
 	/// Verify that a technique's per-instance stream advances by the same number of bytes this buffer's elements

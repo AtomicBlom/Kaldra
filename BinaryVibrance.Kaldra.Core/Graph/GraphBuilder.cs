@@ -340,17 +340,35 @@ public sealed class GraphBuilder
 		return ElementBuffer(name, count, layout.Stride);
 	}
 
-	// The shared body of the two element-wise Buffer overloads: size the allocation from count x stride and keep both
+	/// <summary>
+	/// Declare a GPU storage buffer of <paramref name="count"/> elements of <typeparamref name="T"/> whose contents carry
+	/// from one frame to the next (<see cref="ResourceHandle.Persists"/>) — what a compute pass accumulates into with
+	/// atomics across frames: a count, a running minimum or maximum, a flag set once, per tile or per cell. One allocation
+	/// shared by every frame in flight (a <see cref="Buffer{T}(string,int)"/> has one per frame), zeroed when created and
+	/// never reset by the engine after that, a window resize included; a pass that wants it cleared clears it itself.
+	/// <para>
+	/// A compute pass <c>.ReadWrites</c> it and binds it as an <c>RWStructuredBuffer&lt;Atomic&lt;uint&gt;&gt;</c> (or
+	/// <c>&lt;Atomic&lt;int&gt;&gt;</c>), whose <c>add</c>, <c>min</c>, <c>max</c>, <c>exchange</c> and
+	/// <c>compareExchange</c> are atomic on every backend; a later pass, compute or raster, reads it through
+	/// <see cref="PassBuilder.Reads(BufferHandle)"/> as a <c>StructuredBuffer&lt;uint&gt;</c>. The engine derives the
+	/// barriers between them, and between the last use in one frame and the first in the next.
+	/// </para>
+	/// </summary>
+	/// <typeparam name="T">The element: 32-bit (<c>uint</c> or <c>int</c>) for the atomics every backend has; its layout must match the shader's element.</typeparam>
+	public BufferHandle PersistentBuffer<T>(string name, int count) where T : unmanaged =>
+		ElementBuffer(name, count, Unsafe.SizeOf<T>(), persists: true);
+
+	// The shared body of the element-wise Buffer overloads: size the allocation from count x stride and keep both
 	// on the handle. The multiply widens to long first so an implausibly large declaration fails loud instead of
 	// wrapping to a negative (or small positive) byte size that would allocate a buffer nothing fits in.
-	private BufferHandle ElementBuffer(string name, int count, int stride)
+	private BufferHandle ElementBuffer(string name, int count, int stride, bool persists = false)
 	{
 		if (count <= 0)
 			throw new ArgumentOutOfRangeException(nameof(count), $"Buffer '{name}' needs a positive element count.");
 		var byteSize = (long)count * stride;
 		if (byteSize > int.MaxValue)
 			throw new ArgumentOutOfRangeException(nameof(count), $"Buffer '{name}' would need {byteSize} bytes ({count} elements x {stride} bytes), which overflows its 32-bit byte size.");
-		return (BufferHandle)AddResource(name, Format.Rgba8Unorm, ResourceKind.Buffer, BackbufferDomainForPersistent(), scale: 1f, byteSize: (int)byteSize, stride: stride, elementCount: count);
+		return (BufferHandle)AddResource(name, Format.Rgba8Unorm, ResourceKind.Buffer, BackbufferDomainForPersistent(), scale: 1f, byteSize: (int)byteSize, stride: stride, elementCount: count, persists: persists);
 	}
 
 	/// <summary>
@@ -382,7 +400,7 @@ public sealed class GraphBuilder
 		return (StorageBufferHandle)AddResource(name, Format.Rgba8Unorm, ResourceKind.Storage, BackbufferDomainForPersistent(), scale: 1f, byteSize: count * stride, growable: growable, stride: stride, elementCount: count);
 	}
 
-	internal ResourceHandle AddResource(string name, Format format, ResourceKind kind, Domain domain, float scale, int count = 1, int byteSize = 0, bool growable = false, Vector4? clearValue = null, bool noClear = false, int stride = 0, int elementCount = 0, float clearDepth = 1f, bool cube = false)
+	internal ResourceHandle AddResource(string name, Format format, ResourceKind kind, Domain domain, float scale, int count = 1, int byteSize = 0, bool growable = false, Vector4? clearValue = null, bool noClear = false, int stride = 0, int elementCount = 0, float clearDepth = 1f, bool cube = false, bool persists = false)
 	{
 		// Both APIs define the depth clear over the [0,1] depth range; anything else is undefined rather than a
 		// deeper far plane. Catch the reversed-Z typo (clearDepth: -1) at declaration instead of at bake.
@@ -400,7 +418,7 @@ public sealed class GraphBuilder
 		{
 			ResourceKind.Depth when cube => new DepthCubeHandle(id, name, format, domain, clearDepth, noClear),
 			ResourceKind.Depth => new DepthHandle(id, name, format, domain, scale, clearDepth, noClear),
-			ResourceKind.Buffer => new BufferHandle(id, name, format, domain, byteSize, stride, elementCount),
+			ResourceKind.Buffer => new BufferHandle(id, name, format, domain, byteSize, stride, elementCount, persists),
 			ResourceKind.Constants => new ConstantsHandle(id, name, domain, byteSize),
 			ResourceKind.Storage => new StorageBufferHandle(id, name, domain, byteSize, growable, stride, elementCount),
 			// Color / Persistent / Backbuffer are all colour-like images; the lifetime/role lives in Kind.

@@ -203,7 +203,8 @@ public sealed class BarrierPlan
 		{
 			// An app-written parameter or storage buffer is host-coherent and needs no layout/state transition — it
 			// never produces a Use, so it stays out of barrier derivation entirely (the bind is handled at record time).
-			if (access.Kind is AccessKind.ReadUniform or AccessKind.ReadStorage)
+			// A GPU buffer read the same way is another matter: a compute pass wrote it, so the read is a ShaderRead.
+			if (access.Kind is AccessKind.ReadUniform || (access.Kind == AccessKind.ReadStorage && access.Resource.Kind != ResourceKind.Buffer))
 				continue;
 			var f = flags.GetValueOrDefault(access.Resource.Id);
 			f.Res = access.Resource;
@@ -217,6 +218,7 @@ public sealed class BarrierPlan
 				case AccessKind.ReadWrite: f.Storage = true; break;
 				case AccessKind.ReadVertex: f.Vertex = true; break;
 				case AccessKind.ReadIndirect: f.Indirect = true; break;
+				case AccessKind.ReadStorage: break; // a GPU buffer's: ShaderRead, the fallback below, unless the pass also read-writes it
 			}
 			flags[access.Resource.Id] = f;
 		}

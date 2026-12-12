@@ -23,6 +23,8 @@ You declare *what* each render pass reads and writes; Kaldra derives ordering, b
 
 **Post & HDR** — bloom pyramid (Karis-averaged downsample, tent upsample); auto-exposure (cross-frame `Persistent` + compute) + tonemap; HDR (scRGB) display output, captured with `IEngine.RequestCapture("frame.exr")` to a half-float OpenEXR file that keeps its highlights (a `.png` path writes 8-bit SDR); JFA world-space outlines + GPU→CPU cursor picking.
 
+**Compute & precision helpers** — persistent GPU buffers that compute passes update with atomics across frames and later passes read (`g.PersistentBuffer`, `.Reads(buffer)`); depth comparison in compute, 2D and cube (`TechniqueDescriptor.Compute(…, sampleCompare:)`); dispatching over a target's live size (`ctx.Dispatch(technique, over, groupSize, …)`); world positions rebuilt from depth the same way on every backend (`kaldraWorldFromDepth`, `Camera.InverseViewProjection`); full-precision `Rg32F`/`Rgba32F` targets.
+
 **Assets & materials** — image decode (StbImageSharp) with gamma-correct CPU-generated mips, including cube and `Rgba16F` HDR sources; glTF loading (SharpGLTF) that walks the node graph, bakes world transforms, and imports skins + animation clips; a `Material` multi-texture binding abstraction that fills a technique's reflected sampler slots. Meshes and textures can be released when the app is done with them: the handle dies at once and the GPU memory is freed once no frame in flight can read it.
 
 **Geometry & instancing** — explicit packed vertex layouts (`MeshStandard`/`MeshSkinned`/`Overlay`/`Transform`); CPU-uploaded **and** GPU-compute-filled instancing; an optional `Scene` draw-list with CPU frustum culling.
@@ -170,6 +172,27 @@ ConstantBuffer<View> view; // float4x4 inverseViewProjection
 // in a fullscreen fragment: the interpolated uv. In compute: (pixel + 0.5) / size, and SampleLevel(uv, 0).
 float3 world = kaldraWorldFromDepth(view.inverseViewProjection, input.uv, depthMap.Sample(input.uv).r);
 ```
+
+### Accumulate across frames with atomics
+
+A compute pass that counts, keeps a running minimum or maximum, or sets a flag once, per tile or per cell, scatters its writes: many threads to one element. `g.PersistentBuffer<uint>(name, count)` declares a buffer for that, one allocation every frame in flight shares, zeroed when it is created and never reset by the engine after that (a window resize included). A compute pass `.ReadWrites` it and updates it with atomics; a later pass, raster or compute, `.Reads` it as a read-only structured buffer. The engine derives the barriers between them, and from the last use in one frame to the first in the next.
+
+```csharp
+var seen = g.PersistentBuffer<uint>("seen", tileCount);
+g.Compute("look").Samples(depth).ReadWrites(seen)
+    .Dispatch(ctx => ctx.Dispatch("look", over: depth, groupSize: (8, 8), default, depthOnly, seenOnly));
+g.Pass("light").Samples(albedo).Reads(seen).Writes(lit).Draw(ctx => ctx.FullScreen("light", albedo));
+```
+
+```slang
+RWStructuredBuffer<Atomic<uint>> seen; // in "look"
+seen[tile].max(brightness);            // add, min, max, exchange, compareExchange: each returns the value before
+
+StructuredBuffer<uint> seen;           // in "light"
+uint remembered = seen[tile];
+```
+
+The atomics are on a buffer rather than a texture because WGSL has atomics only on `storage` and `workgroup` variables, never on a storage texture. Keep to 32-bit `uint` or `int` elements, which every backend has atomics for. On WebGPU `compareExchange` becomes WGSL's `atomicCompareExchangeWeak`, which may leave the element unchanged even when it returns the expected value; where that matters, `load()` it again and retry. A `g.Buffer` written by one pass reads the same way in a later one, within its frame.
 
 ### Dispatch over a target's size
 
