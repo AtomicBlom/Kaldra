@@ -66,6 +66,16 @@ public interface IRenderContext
 	void Dispatch(string technique, (uint X, uint Y, uint Z) groups, ReadOnlySpan<float> push, ReadOnlySpan<ResourceHandle> sampled, ReadOnlySpan<ResourceHandle> storage);
 
 	/// <summary>
+	/// The size in pixels of an image resource this frame — a colour, depth or persistent target (a cube target's: one
+	/// face's), or the backbuffer — as the backend allocated it, so a target sized from the screen reports the window's
+	/// size after a resize rather than at the graph's build. What <c>ctx.Dispatch(technique, over, groupSize, …)</c>
+	/// (<see cref="RenderContextDispatch"/>) derives its group counts from. Read it in the pass body, never in the graph's
+	/// build, which would freeze it.
+	/// </summary>
+	/// <exception cref="ArgumentException">The resource is a buffer, which has no pixel size.</exception>
+	(int Width, int Height) SizeOf(ResourceHandle resource);
+
+	/// <summary>
 	/// Submit a single raster draw command described by <paramref name="call"/>. Handles every combination of
 	/// geometry source (mesh / skinned override / procedural), instancing (none / CPU span / GPU buffer),
 	/// material, view, and extra inputs (uniforms or sampled graph resources). The common case is terse:

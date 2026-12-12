@@ -213,6 +213,16 @@ internal sealed partial class WebGpuRenderContext(WebGpuEngine engine, RecordVal
 
 	public Texture? ResolveInspectable(int resourceId) => null;
 
+	/// <inheritdoc />
+	public (int Width, int Height) SizeOf(ResourceHandle resource)
+	{
+		ArgumentNullException.ThrowIfNull(resource);
+		if (resource.Kind is not (ResourceKind.Color or ResourceKind.Depth or ResourceKind.Persistent or ResourceKind.Backbuffer))
+			throw new ArgumentException($"SizeOf: '{resource.Name}' is a {resource.Kind} resource, which has no pixel size; only an image does.", nameof(resource));
+		ref var texture = ref _engine.Transients.Texture(resource.Id);
+		return (texture.Width, texture.Height);
+	}
+
 	public void Dispose()
 	{
 		ClearBaked();

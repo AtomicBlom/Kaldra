@@ -171,6 +171,32 @@ ConstantBuffer<View> view; // float4x4 inverseViewProjection
 float3 world = kaldraWorldFromDepth(view.inverseViewProjection, input.uv, depthMap.Sample(input.uv).r);
 ```
 
+### Dispatch over a target's size
+
+A compute pass over a screen-sized target has to cover the target at whatever size the window is this frame. `ctx.Dispatch(technique, over, groupSize, …)` counts the groups from the image's current size (`ctx.SizeOf(handle)`), rounded up, and one group deep per layer (six for a cube, so `SV_DispatchThreadID.z` is the face). It follows the target through a resize; a group count worked out in the graph's build would not.
+
+```csharp
+g.Compute("fog").Samples(depth).ReadWrites(fog)
+    .Dispatch(ctx => ctx.Dispatch("fog", over: fog, groupSize: (8, 8), default, depthOnly, fogOnly));
+```
+
+```slang
+RWTexture2D<float> fog;
+
+[shader("compute")]
+[numthreads(8, 8, 1)] // as groupSize
+void computeMain(uint3 id : SV_DispatchThreadID)
+{
+	uint width, height;
+	fog.GetDimensions(width, height);
+	if (id.x >= width || id.y >= height)
+		return; // the last row and column of groups overhang a size that isn't a multiple of 8
+	// ...
+}
+```
+
+`over` only sets the extent and binds nothing: pass the target in `storage` or `sampled` as well if the shader uses it. A buffer has no pixel size, and dispatching over one throws.
+
 ### Define a technique
 
 A technique names its shader *logically* (each backend resolves its own SPIR-V/DXIL) and states its pipeline intent (blend, cull, vertex layout). The descriptor binding counts are reflected from the shader, so you never hand-count them:
