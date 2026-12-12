@@ -371,6 +371,16 @@ internal sealed unsafe partial class VulkanRenderContext : IRenderContext, IDisp
 		return new Texture(resourceId + InspectableResource.DebugTextureBase, (int)image.Extent.Width, (int)image.Extent.Height);
 	}
 
+	/// <inheritdoc />
+	public (int Width, int Height) SizeOf(ResourceHandle resource)
+	{
+		ArgumentNullException.ThrowIfNull(resource);
+		if (resource.Kind is not (ResourceKind.Color or ResourceKind.Depth or ResourceKind.Persistent or ResourceKind.Backbuffer))
+			throw new ArgumentException($"SizeOf: '{resource.Name}' is a {resource.Kind} resource, which has no pixel size; only an image does.", nameof(resource));
+		ref var image = ref _resources.Get(_frameSlot, resource.Id);
+		return ((int)image.Extent.Width, (int)image.Extent.Height);
+	}
+
 	// The technique's shape (samples an input? reads a vertex buffer?) comes from its registered template;
 	// the attachment formats are the current pass's. So one template used in passes with different targets
 	// caches distinct pipelines, and the call site only needs the name. The local cache keeps the per-draw

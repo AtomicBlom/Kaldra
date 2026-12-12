@@ -48,9 +48,10 @@ public enum AccessKind
 	ReadUniform,
 
 	/// <summary>
-	/// An app-writable storage buffer read as a read-only structured buffer (SSBO). (<c>.Reads</c> of a
-	/// <see cref="StorageBufferHandle"/>.) Host-written and host-coherent, so it derives no barrier — the edge
-	/// only binds the buffer to the technique's storage-buffer slot and keeps the resource alive.
+	/// A storage buffer read as a read-only structured buffer (SSBO). (<c>.Reads</c> of a <see cref="StorageBufferHandle"/>
+	/// or a <see cref="BufferHandle"/>.) An app-written one is host-coherent, so it derives no barrier — the edge only binds
+	/// the buffer to the technique's storage-buffer slot and keeps the resource alive. A GPU buffer is written by a compute
+	/// pass, so the read derives the barrier that makes those writes visible to it.
 	/// </summary>
 	ReadStorage,
 }

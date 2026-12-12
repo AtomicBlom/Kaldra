@@ -81,19 +81,28 @@ public abstract class ResourceHandle
 	public int Layers => IsCube ? 6 : 1;
 
 	/// <summary>
+	/// Whether the contents carry from one frame to the next: true for a <see cref="ResourceKind.Persistent"/> image, and
+	/// for a buffer declared with <see cref="GraphBuilder.PersistentBuffer{T}"/> — one allocation every frame in flight
+	/// shares, zeroed when it is created (a new graph or a new engine) and never reset by the engine after that, a window
+	/// resize included. False for every transient, whose contents are gone by the next frame.
+	/// </summary>
+	public bool Persists { get; }
+
+	/// <summary>
 	/// Whether this resource's size tracks the swapchain, so a window resize has to reallocate it (and everything
 	/// sized from it) at the new extent. True in the backbuffer domain and in a backbuffer-relative one; false for a
 	/// fixed-size domain, which a resize leaves entirely alone — which is also why a <see cref="ResourceKind.Persistent"/>
-	/// target on a fixed domain keeps its cross-frame contents across a resize while a screen-sized one cannot.
+	/// target on a fixed domain keeps its cross-frame contents across a resize while a screen-sized one cannot. False for
+	/// a persistent buffer too: it is sized in elements, not pixels, so a resize has no reason to touch its contents.
 	/// <para>
 	/// Stated once here rather than re-derived per backend: every place that has to decide what a resize rebuilds —
 	/// transient images, persistent history, readback staging, on either backend — reads this, so the two backends
 	/// cannot drift into resizing different sets of things.
 	/// </para>
 	/// </summary>
-	public bool FollowsSwapchain => Domain.IsBackbuffer || Domain.RelativeScale > 0f;
+	public bool FollowsSwapchain => !(Kind == ResourceKind.Buffer && Persists) && (Domain.IsBackbuffer || Domain.RelativeScale > 0f);
 
-	private protected ResourceHandle(int id, string name, Format format, ResourceKind kind, Domain domain, float scale, int count, int byteSize, bool growable = false, int stride = 0, int elementCount = 0, bool isCube = false)
+	private protected ResourceHandle(int id, string name, Format format, ResourceKind kind, Domain domain, float scale, int count, int byteSize, bool growable = false, int stride = 0, int elementCount = 0, bool isCube = false, bool persists = false)
 	{
 		Id = id;
 		Name = name;
@@ -107,6 +116,7 @@ public abstract class ResourceHandle
 		Stride = stride;
 		ElementCount = elementCount;
 		IsCube = isCube;
+		Persists = kind == ResourceKind.Persistent || persists;
 	}
 
 	/// <summary>The pixel dimensions of this resource, resolving <see cref="Scale"/> against its domain.</summary>

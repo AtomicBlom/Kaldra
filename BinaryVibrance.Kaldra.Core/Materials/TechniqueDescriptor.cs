@@ -25,7 +25,7 @@ namespace BinaryVibrance.Kaldra.Core.Materials;
 /// <param name="FragmentEntry">Fragment entry-point name — or, for a compute technique, the single compute entry point.</param>
 /// <param name="HasVertexInput">True if the technique reads a <see cref="Vertex"/> stream (a mesh technique) rather than fabricating a fullscreen triangle.</param>
 /// <param name="Blend">The blend equation — pairs with a pass that <c>.Blends</c> its target (alpha-over for transparency, additive for bloom).</param>
-/// <param name="LinearFilter">Sample inputs with a linear (rather than nearest) filter — smooth filtering for bloom's down/upsample; nearest elsewhere keeps the pixel grid crisp.</param>
+/// <param name="LinearFilter">Sample inputs with a linear (rather than nearest) filter — smooth filtering for bloom's down/upsample; nearest elsewhere keeps the pixel grid crisp. A linear technique can't sample a 32-bit float target (<see cref="Format.R32F"/>, <see cref="Format.Rg32F"/>, <see cref="Format.Rgba32F"/>) on a device without <see cref="EngineCapabilities.Float32Filterable"/>: the draw throws, so a technique that reads one is nearest.</param>
 /// <param name="HasFragmentPush">True if the shader's fragment (or compute) stage reads a small inline scalar block (up to sixteen floats) — the per-pass scalar channel (JFA step, hovered id, exposure rate, a light-space matrix).</param>
 /// <param name="IsCompute">True for a compute technique: one compute entry point (in <see cref="FragmentEntry"/>, the slot it rides — <see cref="Compute"/> is the way to build one), dispatched rather than drawn.</param>
 /// <param name="Address">How the technique's sampler treats out-of-range texture coordinates — <see cref="SamplerAddress.Clamp"/> (the default, used by every fullscreen/post pass) or <see cref="SamplerAddress.Repeat"/> for material techniques that tile a texture across geometry.</param>
@@ -68,8 +68,14 @@ public readonly record struct TechniqueDescriptor(
 	/// <param name="shader">Logical shader name; the backend resolves it to bytecode + reflection.</param>
 	/// <param name="entry">The compute entry-point name as declared in the shader source.</param>
 	/// <param name="hasFragmentPush">True if the compute stage reads the inline scalar block (up to sixteen floats).</param>
-	public static TechniqueDescriptor Compute(string shader, string entry = DefaultComputeEntry, bool hasFragmentPush = false) =>
-		new(shader, VertexEntry: entry, FragmentEntry: entry, IsCompute: true, HasFragmentPush: hasFragmentPush);
+	/// <param name="sampleCompare">
+	/// The function a texture the shader reads by comparison compares by, as <see cref="SampleCompare"/> for a draw: a
+	/// <c>Sampler2DShadow</c> or <c>SamplerCubeShadow</c> read with <c>SampleCmpLevelZero</c> (compute has no derivatives,
+	/// so not <c>SampleCmp</c>) — a shadow map or a cube depth target tested from compute. Name it exactly when the shader
+	/// compares.
+	/// </param>
+	public static TechniqueDescriptor Compute(string shader, string entry = DefaultComputeEntry, bool hasFragmentPush = false, DepthCompare? sampleCompare = null) =>
+		new(shader, VertexEntry: entry, FragmentEntry: entry, IsCompute: true, HasFragmentPush: hasFragmentPush, SampleCompare: sampleCompare);
 
 	/// <summary>
 	/// The compute entry-point name for a technique built by <see cref="Compute"/> — an alias for

@@ -474,6 +474,8 @@ public abstract class EngineBase : IEngine
 		// continuing to cover them is a worse trade than a handful of integer comparisons on a path that already
 		// re-derives the whole plan.
 		GraphCapabilities.Validate(graph, Capabilities);
+		// Set here rather than at construction: a backend answers Capabilities once its device exists, after this base.
+		Validation.Float32Filterable = Capabilities.Float32Filterable;
 
 		var key = BakeKey(graph);
 
@@ -539,7 +541,7 @@ public abstract class EngineBase : IEngine
 			foreach (var resource in graph.Resources)
 			{
 				var resolvable = resource.Domain.Samples == 1
-					|| (resource.Kind == ResourceKind.Color && resource.Format is not (Format.R32F or Format.R32Uint));
+					|| (resource.Kind == ResourceKind.Color && !resource.Format.IsFloat32 && resource.Format != Format.R32Uint);
 				// A cube is left out too: the viewer draws a resource through a 2D sampler, and a cube samples by direction.
 				if (resource.Kind is ResourceKind.Color or ResourceKind.Depth && resolvable && !resource.IsCube)
 					_inspectable.Add(new InspectableResource(resource.Id, resource.Name, resource.Kind, resource.Format));

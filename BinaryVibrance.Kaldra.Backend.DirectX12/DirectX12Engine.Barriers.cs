@@ -30,10 +30,13 @@ public sealed unsafe partial class DirectX12Engine
 		_aliasingBarrierCount = 0;
 		_transitionBarrierCount = 0;
 		_resolveCount = 0;
+		_discardCount = 0;
 		foreach (var transition in transitions)
 			QueueGraphTransition(index, transition);
 		FlushBarriers(_aliasingBarriers, ref _aliasingBarrierCount);
 		FlushTransitions();
+		if (_discardCount > 0)
+			DiscardFirstWrites(index);
 		if (_resolveCount > 0)
 			Resolve(index);
 	}
@@ -58,6 +61,26 @@ public sealed unsafe partial class DirectX12Engine
 			transients.SetState(index, id, ResourceStates.RenderTarget);
 		}
 		_resolveCount = 0;
+		FlushTransitions();
+	}
+
+	// The read-written colour targets this batch writes first (their ids), held in the render-target state until discarded
+	private int[] _discardIds = new int[8];
+	private int _discardCount;
+
+	// Each target queued for a first compute write discarded, which initialises its memory as undefined contents, then
+	// handed to the UAV state the write needs
+	private void DiscardFirstWrites(uint index)
+	{
+		var transients = _transients!;
+		for (var k = 0; k < _discardCount; k++)
+		{
+			var id = _discardIds[k];
+			_commandList.DiscardResource(transients.Resource(index, id), (DiscardRegion*)null);
+			QueueTransition(transients.Resource(index, id), ResourceStates.RenderTarget, ResourceStates.UnorderedAccess);
+			transients.SetState(index, id, ResourceStates.UnorderedAccess);
+		}
+		_discardCount = 0;
 		FlushTransitions();
 	}
 
@@ -114,9 +137,28 @@ public sealed unsafe partial class DirectX12Engine
 				throw new NotSupportedException($"DirectX12: '{transition.Resource.Name}' is multisampled and is resolved only to be sampled; the graph takes it from {transition.From}.");
 		}
 
+		// A colour target whose first use this frame is a compute write: D3D12 wants a placed render-target texture
+		// initialised by a clear or discard first, and discards one only in the render-target state, so it goes there
+		// now and on to the UAV state once DiscardFirstWrites has discarded it.
+		if (transition.From == ResourceState.Undefined && target == ResourceStates.UnorderedAccess && transients.IsReadWrittenTarget(id))
+		{
+			QueueTo(transients.Resource(index, id), transients.State(index, id), ResourceStates.RenderTarget);
+			transients.SetState(index, id, ResourceStates.RenderTarget);
+			if (_discardCount == _discardIds.Length)
+				Array.Resize(ref _discardIds, _discardIds.Length * 2);
+			_discardIds[_discardCount++] = id;
+			return;
+		}
+
 		var current = transients.State(index, id);
 		if (current == target)
+		{
+			// Read-written again with no use between (two compute passes, or this frame's first after the last frame's):
+			// no state changes, but the new accesses have to wait for the earlier ones, an atomic add for the one before
+			if (target == ResourceStates.UnorderedAccess)
+				QueueUavBarrier(transients.Resource(index, id));
 			return;
+		}
 		QueueTransition(transients.Resource(index, id), current, target);
 		transients.SetState(index, id, target);
 	}
@@ -136,6 +178,21 @@ public sealed unsafe partial class DirectX12Engine
 			{
 				Aliasing = new ResourceAliasingBarrier { PResourceBefore = (ID3D12Resource*)null, PResourceAfter = after.Handle }
 			}
+		};
+	}
+
+	// A D3D12 UAV barrier: every unordered access to <paramref name="resource"/> recorded before it completes before any
+	// recorded after it starts. Queued with the transitions, so a pass's barriers still go out together.
+	private void QueueUavBarrier(ComPtr<ID3D12Resource> resource)
+	{
+		if (_transitionBarrierCount == _transitionBarriers.Length)
+			Array.Resize(ref _transitionBarriers, _transitionBarriers.Length * 2);
+
+		_transitionBarriers[_transitionBarrierCount++] = new ResourceBarrier
+		{
+			Type = ResourceBarrierType.Uav,
+			Flags = ResourceBarrierFlags.None,
+			Anonymous = new ResourceBarrierUnion { UAV = new ResourceUavBarrier { PResource = resource.Handle } }
 		};
 	}
 

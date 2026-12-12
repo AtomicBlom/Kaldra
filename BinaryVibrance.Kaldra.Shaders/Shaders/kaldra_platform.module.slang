@@ -1,3 +1,5 @@
+#pragma once // it defines a function as well as macros, which a second include would redefine
+
 // Per-target macros. The same Slang source compiles to SPIR-V, DXIL, and WGSL.
 //
 // Resources name no binding, slot or register. Slang gives each target its own numbers in declaration order, written to
@@ -45,6 +47,26 @@
 #else
 #define KALDRA_CLIP_TO_UV(clip) (((clip).xy / (clip).w) * 0.5 + 0.5)
 #endif
+
+// Clip-space position of a screen uv (0..1, top-left origin) at a depth read from a depth target: the inverse of
+// KALDRA_CLIP_TO_UV, for a shader that rebuilds a pixel's position from depth (deferred lighting, fog, decals). Multiply
+// it by the inverse of the view-projection the depth was rendered through (Camera.InverseViewProjection, which carries
+// the same clip-space correction) and divide by w; kaldraWorldFromDepth does both. Same NDC-Y split as
+// KALDRA_CLIP_TO_UV, and depth needs none: it runs 0..1 on every backend. The uv is the pixel's centre — what a
+// fullscreen pass interpolates from KALDRA_FULLSCREEN_POS, or (pixel + 0.5) / size in compute.
+#ifdef KALDRA_WGSL
+#define KALDRA_UV_TO_CLIP(uv, depth) float4((uv).x * 2.0 - 1.0, 1.0 - (uv).y * 2.0, (depth), 1.0)
+#else
+#define KALDRA_UV_TO_CLIP(uv, depth) float4((uv) * 2.0 - 1.0, (depth), 1.0)
+#endif
+
+// World position of a screen uv (0..1, top-left origin) at a depth read from a depth target, through the inverse of the
+// view-projection that depth was rendered with (Camera.InverseViewProjection). See KALDRA_UV_TO_CLIP.
+float3 kaldraWorldFromDepth(float4x4 inverseViewProjection, float2 uv, float depth)
+{
+	float4 world = mul(inverseViewProjection, KALDRA_UV_TO_CLIP(uv, depth));
+	return world.xyz / world.w;
+}
 
 // Clip-space position for a 2D overlay/UI vertex, from its surface-pixel position and the pixel->clip scale +
 // translate push (2/w, 2/h, -1, -1). Like a fullscreen pass, an overlay maps to clip space directly rather than

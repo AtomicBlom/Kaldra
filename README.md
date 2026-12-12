@@ -23,6 +23,8 @@ You declare *what* each render pass reads and writes; Kaldra derives ordering, b
 
 **Post & HDR** — bloom pyramid (Karis-averaged downsample, tent upsample); auto-exposure (cross-frame `Persistent` + compute) + tonemap; HDR (scRGB) display output, captured with `IEngine.RequestCapture("frame.exr")` to a half-float OpenEXR file that keeps its highlights (a `.png` path writes 8-bit SDR); JFA world-space outlines + GPU→CPU cursor picking.
 
+**Compute & precision helpers** — persistent GPU buffers that compute passes update with atomics across frames and later passes read (`g.PersistentBuffer`, `.Reads(buffer)`); depth comparison in compute, 2D and cube (`TechniqueDescriptor.Compute(…, sampleCompare:)`); dispatching over a target's live size (`ctx.Dispatch(technique, over, groupSize, …)`); world positions rebuilt from depth the same way on every backend (`kaldraWorldFromDepth`, `Camera.InverseViewProjection`); full-precision `Rg32F`/`Rgba32F` targets.
+
 **Assets & materials** — image decode (StbImageSharp) with gamma-correct CPU-generated mips, including cube and `Rgba16F` HDR sources; glTF loading (SharpGLTF) that walks the node graph, bakes world transforms, and imports skins + animation clips; a `Material` multi-texture binding abstraction that fills a technique's reflected sampler slots. Meshes and textures can be released when the app is done with them: the handle dies at once and the GPU memory is freed once no frame in flight can read it.
 
 **Geometry & instancing** — explicit packed vertex layouts (`MeshStandard`/`MeshSkinned`/`Overlay`/`Transform`); CPU-uploaded **and** GPU-compute-filled instancing; an optional `Scene` draw-list with CPU frustum culling.
@@ -125,6 +127,98 @@ foreach (var face in Enum.GetValues<CubeFace>())
 ```
 
 In Slang, sample along the offset from the light, and compare with that point's own depth on its face — `DepthConstants.X + DepthConstants.Y / max(|d.x|, |d.y|, |d.z|)` — in a `SamplerCubeShadow` (technique `SampleCompare: DepthCompare.LessOrEqual`) or by hand from a plain `SamplerCube`. A face's view is left-handed, which mirrors a triangle's winding, so draw the faces with `CullMode.None` (or the opposite cull mode on purpose).
+
+A compute pass compares too, for a shadow test over a buffer or a fog grid rather than a screen of fragments. Name the function on the compute technique and read with `SampleCmpLevelZero` (compute has no derivatives); the same works for a 2D shadow map's `Sampler2DShadow`:
+
+```csharp
+engine.DefineTechnique("lantern.seen", TechniqueDescriptor.Compute("lantern_seen", sampleCompare: DepthCompare.LessOrEqual));
+g.Compute("seen").Samples(cube).Reads(lantern).ReadWrites(seen)
+    .Dispatch(ctx => ctx.Dispatch("lantern.seen", groups, default, cubeOnly, seenOnly));
+```
+
+```slang
+SamplerCubeShadow lanternShadow;
+float lit = lanternShadow.SampleCmpLevelZero(d, reference); // d: the offset from the light; reference as above
+```
+
+### Keep full-precision floats (`Rg32F`, `Rgba32F`)
+
+`Format.Rg32F` and `Format.Rgba32F` are two- and four-channel 32-bit float colour targets, for values `Rgba16F` rounds too far: world positions, exact accumulations, a pair of exact coordinates. Every backend renders into them, samples them and reads them back bit for bit.
+
+```csharp
+var positions = g.Screen.Color("positions", Format.Rgba32F);
+g.Pass("positions").Reads(view).Writes(positions).Draw(ctx => ctx.FullScreen("world.positions"));
+g.Pass("light").Samples(positions).Writes(lit).Draw(ctx => ctx.FullScreen("light", positions)); // a nearest technique
+```
+
+Point-sample them: a technique that reads one leaves `LinearFilter` off. WebGPU filters a 32-bit float only with `float32-filterable` (`EngineCapabilities.Float32Filterable`), and where a device lacks it, a draw or dispatch whose technique is linear and samples one throws. Draw into one with `Blend = None` (WebGPU blends one only with `float32-blendable`), sample a multisampled one never (the graph refuses it: there is no portable resolve), and write `Rg32F`/`Rgba32F` from a fragment shader rather than a compute `RWTexture2D` (WebGPU's read-write storage textures are single-channel).
+
+### Rebuild a world position from depth
+
+Deferred lighting, fog and decals need each pixel's world position, and the depth target already holds it. `Camera.InverseViewProjection` is the inverse of the corrected view-projection the depth was rendered through, and `kaldraWorldFromDepth` in `kaldra_platform.module.slang` turns a pixel's uv and depth back into the world position on every backend (the backends disagree about which way NDC-Y runs; the function and its `KALDRA_UV_TO_CLIP` macro absorb that).
+
+```csharp
+var inverse = g.Constants<Matrix4x4>("view.inverse");
+g.Pass("fog").Samples(depth).Reads(inverse).Writes(fogged).Draw(ctx => ctx.FullScreen("fog", depth)); // a nearest technique
+
+// each frame
+engine.Write(inverse, camera.InverseViewProjection);
+```
+
+```slang
+Sampler2D depthMap;
+ConstantBuffer<View> view; // float4x4 inverseViewProjection
+
+// in a fullscreen fragment: the interpolated uv. In compute: (pixel + 0.5) / size, and SampleLevel(uv, 0).
+float3 world = kaldraWorldFromDepth(view.inverseViewProjection, input.uv, depthMap.Sample(input.uv).r);
+```
+
+### Accumulate across frames with atomics
+
+A compute pass that counts, keeps a running minimum or maximum, or sets a flag once, per tile or per cell, scatters its writes: many threads to one element. `g.PersistentBuffer<uint>(name, count)` declares a buffer for that, one allocation every frame in flight shares, zeroed when it is created and never reset by the engine after that (a window resize included). A compute pass `.ReadWrites` it and updates it with atomics; a later pass, raster or compute, `.Reads` it as a read-only structured buffer. The engine derives the barriers between them, and from the last use in one frame to the first in the next.
+
+```csharp
+var seen = g.PersistentBuffer<uint>("seen", tileCount);
+g.Compute("look").Samples(depth).ReadWrites(seen)
+    .Dispatch(ctx => ctx.Dispatch("look", over: depth, groupSize: (8, 8), default, depthOnly, seenOnly));
+g.Pass("light").Samples(albedo).Reads(seen).Writes(lit).Draw(ctx => ctx.FullScreen("light", albedo));
+```
+
+```slang
+RWStructuredBuffer<Atomic<uint>> seen; // in "look"
+seen[tile].max(brightness);            // add, min, max, exchange, compareExchange: each returns the value before
+
+StructuredBuffer<uint> seen;           // in "light"
+uint remembered = seen[tile];
+```
+
+The atomics are on a buffer rather than a texture because WGSL has atomics only on `storage` and `workgroup` variables, never on a storage texture. Keep to 32-bit `uint` or `int` elements, which every backend has atomics for. On WebGPU `compareExchange` becomes WGSL's `atomicCompareExchangeWeak`, which may leave the element unchanged even when it returns the expected value; where that matters, `load()` it again and retry. A `g.Buffer` written by one pass reads the same way in a later one, within its frame.
+
+### Dispatch over a target's size
+
+A compute pass over a screen-sized target has to cover the target at whatever size the window is this frame. `ctx.Dispatch(technique, over, groupSize, …)` counts the groups from the image's current size (`ctx.SizeOf(handle)`), rounded up, and one group deep per layer (six for a cube, so `SV_DispatchThreadID.z` is the face). It follows the target through a resize; a group count worked out in the graph's build would not.
+
+```csharp
+g.Compute("fog").Samples(depth).ReadWrites(fog)
+    .Dispatch(ctx => ctx.Dispatch("fog", over: fog, groupSize: (8, 8), default, depthOnly, fogOnly));
+```
+
+```slang
+RWTexture2D<float> fog;
+
+[shader("compute")]
+[numthreads(8, 8, 1)] // as groupSize
+void computeMain(uint3 id : SV_DispatchThreadID)
+{
+	uint width, height;
+	fog.GetDimensions(width, height);
+	if (id.x >= width || id.y >= height)
+		return; // the last row and column of groups overhang a size that isn't a multiple of 8
+	// ...
+}
+```
+
+`over` only sets the extent and binds nothing: pass the target in `storage` or `sampled` as well if the shader uses it. A buffer has no pixel size, and dispatching over one throws.
 
 ### Define a technique
 

@@ -34,6 +34,17 @@ public sealed class Camera(IEngineClipSpace? clipSpace = null)
 	public Matrix4x4 ViewProjection => View * Projection * (clipSpace?.ClipSpaceCorrection ?? Matrix4x4.Identity);
 
 	/// <summary>
+	/// The inverse of <see cref="ViewProjection"/>, clip-space correction included: clip space back to world, for a shader
+	/// that rebuilds a pixel's world position from a depth target (<c>kaldraWorldFromDepth</c>, or <c>KALDRA_UV_TO_CLIP</c>,
+	/// in <c>kaldra_platform.module.slang</c>). Because it undoes the same correction the depth was rendered through, the
+	/// shader reads the pixel's top-left-origin uv on every backend.
+	/// </summary>
+	/// <exception cref="InvalidOperationException">The view-projection has no inverse (a degenerate view or projection).</exception>
+	public Matrix4x4 InverseViewProjection => Matrix4x4.Invert(ViewProjection, out var inverse)
+		? inverse
+		: throw new InvalidOperationException("Camera.InverseViewProjection: the view-projection has no inverse; check the view and projection (a zero-size orthographic volume, or near equal to far).");
+
+	/// <summary>
 	/// The six world-space frustum planes from the <em>uncorrected</em> view-projection (the clip-space correction
 	/// is a backend NDC fix; culling is world-space and convention-neutral), for optional CPU frustum culling.
 	/// </summary>

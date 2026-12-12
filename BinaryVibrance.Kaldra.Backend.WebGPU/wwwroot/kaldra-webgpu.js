@@ -18,7 +18,7 @@ const tables = Array.from({ length: 10 }, () => []);
 const FORMATS = {
 	1: "rgba8unorm-srgb", 2: "rgba8unorm", 3: "rgb10a2unorm", 4: "rgba16float",
 	5: "r16float", 6: "r32uint", 7: "rg16float", 8: "depth32float", 9: "r32float",
-	10: "bgra8unorm", 11: "bgra8unorm-srgb",
+	10: "bgra8unorm", 11: "bgra8unorm-srgb", 12: "rg32float", 13: "rgba32float",
 };
 
 const LOAD_OPS = ["clear", "load", "clear"]; // Clear, Load, DontCare→clear (WebGPU has no don't-care load)

@@ -307,6 +307,20 @@ internal sealed unsafe partial class DirectX12RenderContext : IRenderContext, ID
 		return new Texture(resourceId + InspectableResource.DebugTextureBase, (int)w, (int)h);
 	}
 
+	/// <inheritdoc />
+	public (int Width, int Height) SizeOf(ResourceHandle resource)
+	{
+		ArgumentNullException.ThrowIfNull(resource);
+		if (resource.Kind == ResourceKind.Backbuffer)
+			return ((int)_fbWidth, (int)_fbHeight); // the swapchain's, which the transients don't hold
+		if (resource.Kind is not (ResourceKind.Color or ResourceKind.Depth or ResourceKind.Persistent))
+			throw new ArgumentException($"SizeOf: '{resource.Name}' is a {resource.Kind} resource, which has no pixel size; only an image does.", nameof(resource));
+		if (_transients is null)
+			throw new InvalidOperationException("DirectX12: SizeOf needs an active graph (SetGraph).");
+		var (width, height) = _transients.Extent(resource.Id);
+		return ((int)width, (int)height);
+	}
+
 	public void Dispose()
 	{
 		_instanceUpload.Dispose();

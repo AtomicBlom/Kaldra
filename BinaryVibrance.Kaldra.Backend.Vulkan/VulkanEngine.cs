@@ -357,8 +357,8 @@ internal sealed unsafe partial class VulkanEngine : EngineBase, IReattachableSur
 		_bufferIds = [];
 		foreach (var resource in authored.Resources)
 		{
-			if (resource.Kind == ResourceKind.Persistent)
-				_persistentIds.Add(resource.Id);
+			if (resource.Persists)
+				_persistentIds.Add(resource.Id); // a Persistent image or a persistent buffer
 			if (resource.Kind == ResourceKind.Buffer)
 				_bufferIds.Add(resource.Id);
 		}
@@ -366,6 +366,7 @@ internal sealed unsafe partial class VulkanEngine : EngineBase, IReattachableSur
 		// Build transients from `executed` so the injected debug-sample edges add SampledBit to inspected resources.
 		_transients = new VulkanTransientResources(_ctx, executed, Aliases, _presentTarget.ImageFormat, _presentTarget.Extent, MaxFramesInFlight, _allocator);
 		_context.SetTransients(_transients);
+		_transients.ZeroPersistentBuffers(_uploads.Recorder()); // submitted with the uploads, ahead of the next frame
 
 		// Readback staging: one host-visible buffer per frame slot for each g.Readback target.
 		foreach (var target in authored.ReadbackTargets)

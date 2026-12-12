@@ -16,7 +16,8 @@ namespace BinaryVibrance.Kaldra.Tests;
 /// by direction — an omnidirectional shadow map. The graph tests check the derivation (a clear per face, the validation
 /// of faces written before the cube is read); the projection tests check <see cref="CubeFaceProjection"/> against the
 /// cube layout the graphics APIs specify; the GPU test renders a quad into one quadrant of every face at a distance of
-/// its own and reads it back along known directions, plainly and by comparison, on every available backend.
+/// its own and reads it back along known directions, plainly and by comparison (from a fragment pass and from a compute
+/// pass), on every available backend.
 /// </summary>
 [NotInParallel] // one GPU engine at a time
 public class CubeDepthTargetTests
@@ -303,12 +304,13 @@ public class CubeDepthTargetTests
 			engine.DefineTechnique("cube.depth", new TechniqueDescriptor("cube_depth", HasVertexInput: true));
 			engine.DefineTechnique("cube.probe", new TechniqueDescriptor("cube_probe"));
 			engine.DefineTechnique("cube.shadow", new TechniqueDescriptor("cube_shadow_probe", SampleCompare: DepthCompare.LessOrEqual));
+			engine.DefineTechnique("cube.shadow.compute", TechniqueDescriptor.Compute("cube_shadow_compute", sampleCompare: DepthCompare.LessOrEqual));
 			var (vertices, indices) = Quads();
 			var quads = engine.CreateMesh(vertices, indices);
 
 			var faceViews = new ConstantsHandle[6];
 			ConstantsHandle? probes = null;
-			ResourceHandle? stored = null, lit = null;
+			ResourceHandle? stored = null, lit = null, litInCompute = null;
 			engine.SetGraph(RenderGraph.Define(g =>
 			{
 				var cube = g.Domain("lantern", CubeSize, CubeSize).DepthCube("lantern.depth", Format.Depth32F);
@@ -326,8 +328,15 @@ public class CubeDepthTargetTests
 				var probeBlock = probes;
 				g.Pass("probe").Samples(cube).Reads(probeBlock).Writes(plain).Draw(ctx => ctx.FullScreen("cube.probe", cube));
 				g.Pass("shadow").Samples(cube).Reads(probeBlock).Writes(compared).Draw(ctx => ctx.FullScreen("cube.shadow", cube));
+				// The same comparison from compute, which has no derivatives: SampleCmpLevelZero into a storage image
+				var computed = probeDomain.Color("lit.compute", Format.R32F);
+				ResourceHandle[] cubeOnly = [cube];
+				ResourceHandle[] computedOnly = [computed];
+				g.Compute("shadow.compute").Samples(cube).Reads(probeBlock).ReadWrites(computed)
+					.Dispatch(ctx => ctx.Dispatch("cube.shadow.compute", (1, 1, 1), default, cubeOnly, computedOnly));
 				stored = g.Readback(plain);
 				lit = g.Readback(compared);
+				litInCompute = g.Readback(computed);
 				g.Pass("view").Writes(g.Backbuffer).Draw(_ => { });
 				g.Present(g.Backbuffer);
 			}));
@@ -345,6 +354,8 @@ public class CubeDepthTargetTests
 
 			var depths = MemoryMarshal.Cast<byte, float>(engine.Read(stored!));
 			var shades = engine.Read(lit!);
+			var computedShades = MemoryMarshal.Cast<byte, float>(engine.Read(litInCompute!));
+			computedShades.Length.ShouldBe(ProbeCount, $"{backend.Name}: one R32F texel per probe from compute");
 			depths.Length.ShouldBe(ProbeCount, $"{backend.Name}: one R32F texel per probe");
 			shades.Length.ShouldBe(ProbeCount * 4, $"{backend.Name}: one RGBA8 texel per probe");
 			for (var i = 0; i < ProbeCount; i++)
@@ -356,6 +367,8 @@ public class CubeDepthTargetTests
 				var shadowed = i % 5 == 1;
 				var red = shades[i * 4];
 				(shadowed ? red < 5 : red > 250).ShouldBeTrue($"{backend.Name}: probe {i} ({face}, {(i % 5)}) should be {(shadowed ? "shadowed" : "lit")}, red was {red}");
+				var fromCompute = computedShades[i];
+				(shadowed ? fromCompute < 0.02f : fromCompute > 0.98f).ShouldBeTrue($"{backend.Name}: probe {i} ({face}, {(i % 5)}) should be {(shadowed ? "shadowed" : "lit")} from compute, was {fromCompute}");
 			}
 			checkedOn.Add(backend.Name);
 		}

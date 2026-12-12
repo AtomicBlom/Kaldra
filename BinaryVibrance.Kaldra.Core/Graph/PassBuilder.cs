@@ -101,6 +101,15 @@ public sealed class PassBuilder
 	/// </summary>
 	public PassBuilder Reads(IStorageBufferHandle storage) => Add(AccessKind.ReadStorage, (ResourceHandle)storage);
 
+	/// <summary>
+	/// Read a GPU buffer (<see cref="GraphBuilder.Buffer{T}(string,int)"/>, <see cref="GraphBuilder.PersistentBuffer{T}"/>)
+	/// as the technique's read-only structured-buffer input, a <c>StructuredBuffer&lt;T&gt;</c>, in a raster or compute
+	/// pass. It takes the technique's read-only storage slots in order with any app-written storage the pass
+	/// <c>.Reads</c>. A pass that reads what a compute pass wrote runs after it, and the engine derives the barrier
+	/// between them.
+	/// </summary>
+	public PassBuilder Reads(BufferHandle buffer) => Add(AccessKind.ReadStorage, buffer);
+
 	/// <summary>Assign this pass to a queue; the graph derives the cross-queue timeline sync.</summary>
 	public PassBuilder Queue(Queue queue)
 	{

@@ -96,6 +96,10 @@ public sealed partial class RenderGraph
 			// only record how the author spelled the byte size, and hashing them would bust the cache on a purely
 			// cosmetic migration to the typed overloads.
 			sb.Append($"|grow={resource.Growable}");
+			// A persistent buffer is one shared allocation the engine never resets, a transient one an allocation per frame:
+			// different resources at the same size. (Appended only when set, so every other graph's hash is unchanged.)
+			if (resource.Kind == ResourceKind.Buffer && resource.Persists)
+				sb.Append("|persists");
 			// The clear attributes are derivation inputs, not cosmetics: they decide the derived LoadAction and the
 			// value the backend bakes into its clear (and, on DirectX12, the resource's optimized-clear hint). Two
 			// graphs differing only in clear colour must not hash equal, or a rebake gets skipped and the frame clears
@@ -157,6 +161,8 @@ public sealed partial class RenderGraph
 			var growth = resource.Growable ? "  growable" : "";
 			if (resource.IsCube)
 				growth += "  cube";
+			if (resource.Kind == ResourceKind.Buffer && resource.Persists)
+				growth += "  persists";
 			sb.AppendLine($"    [{resource.Id}] {resource.Name}  {resource.Kind} {resource.Format}  @{resource.Domain.Name}{scale}{ring}{size}{growth}");
 		}
 

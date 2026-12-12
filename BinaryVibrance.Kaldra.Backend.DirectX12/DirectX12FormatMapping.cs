@@ -22,6 +22,8 @@ internal static class DirectX12FormatMapping
 		Format.R32Uint => DxgiFormat.FormatR32Uint,
 		Format.Rg16F => DxgiFormat.FormatR16G16Float,
 		Format.Depth32F => DxgiFormat.FormatD32Float,
+		Format.Rg32F => DxgiFormat.FormatR32G32Float,
+		Format.Rgba32F => DxgiFormat.FormatR32G32B32A32Float,
 		_ => throw new ArgumentOutOfRangeException(nameof(format), format, "No DXGI format mapping."),
 	};
 

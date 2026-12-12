@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using BinaryVibrance.Kaldra.Backend.DirectX12;
 using BinaryVibrance.Kaldra.Backend.Vulkan;
 using BinaryVibrance.Kaldra.Core.Graph;
@@ -53,6 +54,54 @@ public class ComparisonSamplerTests
 			AssertHalves(engine.Read(lessOrEqual!), leftPasses: false, $"{backend.Name} LessOrEqual");
 			AssertHalves(engine.Read(greaterOrEqual!), leftPasses: true, $"{backend.Name} GreaterOrEqual");
 		}
+	}
+
+	[Test]
+	public void A_compute_technique_compares_by_its_function()
+	{
+		foreach (var backend in AvailableBackends())
+		{
+			using var engine = backend.Create(Surface.Offscreen(W, H), W, H, new EngineSettings());
+			engine.DefineTechnique("depth.ramp", new TechniqueDescriptor("depth_ramp", DepthTest: DepthCompare.Always));
+			engine.DefineTechnique("compare.le", TechniqueDescriptor.Compute("compare_probe_compute", sampleCompare: DepthCompare.LessOrEqual));
+			engine.DefineTechnique("compare.ge", TechniqueDescriptor.Compute("compare_probe_compute", sampleCompare: DepthCompare.GreaterOrEqual));
+
+			ResourceHandle? lessOrEqual = null, greaterOrEqual = null;
+			engine.SetGraph(RenderGraph.Define(g =>
+			{
+				var depth = g.Screen.Depth("ramp", Format.Depth32F);
+				var le = g.Screen.Color("le", Format.R32F);
+				var ge = g.Screen.Color("ge", Format.R32F);
+				ResourceHandle[] sampled = [depth];
+				ResourceHandle[] leOnly = [le];
+				ResourceHandle[] geOnly = [ge];
+				const uint groupsX = (W + 7) / 8, groupsY = (H + 7) / 8;
+				g.Pass("ramp").WritesDepth(depth).Draw(ctx => ctx.FullScreen("depth.ramp"));
+				g.Compute("le").Samples(depth).ReadWrites(le).Dispatch(ctx => ctx.Dispatch("compare.le", (groupsX, groupsY, 1), default, sampled, leOnly));
+				g.Compute("ge").Samples(depth).ReadWrites(ge).Dispatch(ctx => ctx.Dispatch("compare.ge", (groupsX, groupsY, 1), default, sampled, geOnly));
+				lessOrEqual = g.Readback(le);
+				greaterOrEqual = g.Readback(ge);
+				g.Pass("view").Writes(g.Backbuffer).Draw(_ => { });
+				g.Present(g.Backbuffer);
+			}));
+
+			var inputs = new FrameInputs { Time = 0, DeltaSeconds = 1.0 / 60.0 };
+			for (var frame = 0; frame < 6; frame++) // a readback is a frame or two old by design
+				engine.Render(inputs);
+
+			AssertHalves(ToRed(engine.Read(lessOrEqual!)), leftPasses: false, $"{backend.Name} compute LessOrEqual");
+			AssertHalves(ToRed(engine.Read(greaterOrEqual!)), leftPasses: true, $"{backend.Name} compute GreaterOrEqual");
+		}
+	}
+
+	// An R32F readback as the RGBA8 texels AssertHalves reads: red 255 where the comparison passed (1), 0 where it failed.
+	private static byte[] ToRed(ReadOnlySpan<byte> r32f)
+	{
+		var values = MemoryMarshal.Cast<byte, float>(r32f);
+		var rgba = new byte[values.Length * 4];
+		for (var i = 0; i < values.Length; i++)
+			rgba[i * 4] = (byte)Math.Clamp(MathF.Round(values[i] * 255f), 0f, 255f);
+		return rgba;
 	}
 
 	[Test]

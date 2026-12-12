@@ -19,8 +19,32 @@ One source compiles to **SPIR-V** (Vulkan), **signed DXIL** (DirectX 12), and **
 | `KALDRA_CLIP_POS(xy)` | Clip position for geometry already authored in NDC (−1..1) — the same job as above for a shader that isn't fullscreen-shaped. |
 | `KALDRA_OVERLAY_POS(px, scale, translate)` | Clip position for a 2D overlay/UI vertex in surface pixels. |
 | `KALDRA_CLIP_TO_UV(clip)` | Screen uv (0..1, top-left origin) of a clip-space position, for reprojecting a world point to sample a G-buffer there. |
+| `KALDRA_UV_TO_CLIP(uv, depth)` | Its inverse: the clip-space position of a screen uv at a depth read from a depth target, for rebuilding a pixel's position from depth. Multiply by the inverse view-projection and divide by `w`. |
 
 The four position macros all exist for one reason: **NDC-Y**. Vulkan and DirectX 12 present a Y-down NDC (DX12 via a negative-height viewport), WebGPU a Y-up one with no negative viewport. A shader that goes through the camera never notices, because `Camera.ViewProjection` composes `IEngineClipSpace.ClipSpaceCorrection`. A shader that writes clip space *directly* has no camera to carry that correction, so the convention has to be applied at the point of emission — which is what these macros do.
+
+The two uv macros split the same way from the other side: a camera's corrected view-projection puts uv row 0 at NDC y = −1 on Vulkan and DirectX 12 and at +1 on WebGPU, so turning clip space into a uv, or a uv back into clip space, flips Y on WebGPU alone.
+
+One function rides with the macros, since it is the use `KALDRA_UV_TO_CLIP` exists for:
+
+```slang
+// World position of a pixel from the depth target it was rendered into. inverseViewProjection is
+// Camera.InverseViewProjection, which undoes the same clip-space correction the depth went through.
+float3 kaldraWorldFromDepth(float4x4 inverseViewProjection, float2 uv, float depth);
+```
+
+The uv is the pixel's centre, top-left origin: what a fullscreen pass interpolates from `KALDRA_FULLSCREEN_POS`, or `(pixel + 0.5) / size` in compute. Read the depth with a nearest technique (`depthMap.Sample(uv).r`, or `SampleLevel(uv, 0)` in compute); depth runs 0..1 on every backend, so it needs no conversion.
+
+```slang
+Sampler2D depthMap;
+ConstantBuffer<View> view; // float4x4 inverseViewProjection, from Camera.InverseViewProjection
+
+float4 fragmentMain(VsOut input) : SV_Target
+{
+	float3 world = kaldraWorldFromDepth(view.inverseViewProjection, input.uv, depthMap.Sample(input.uv).r);
+	...
+}
+```
 
 > **Invariant:** `kaldra_platform.module.slang` is the only shader in the repository containing an `#ifdef KALDRA_WGSL`. If you find yourself writing one, the macro you need is missing — add it there rather than branching in place. `grep -rl KALDRA_WGSL --include=*.slang` should return exactly that one file.
 
@@ -80,7 +104,9 @@ A compute dispatch fills its constant buffers from the pass's `.Reads(...)` alon
 
 A compute technique reads app-written storage the same way: each read-only `StructuredBuffer<T>` it declares takes the pass's `.Reads(storage)` in declaration order, while each `RWStructuredBuffer<T>` takes the dispatch's own storage. Declare the read-write buffers first and the read-only after them. A compute technique declaring more read-only buffers than its pass reads throws at dispatch on every backend, as does a dispatch supplying a different number of read-write buffers, or of storage images, than the technique declares: a surplus would be bound nowhere, a shortfall would leave a slot unbound. The Storage Scatter demo (`storage_scatter.slang`) expands a density map written once into a field of sparks this way.
 
-A read-only `StructuredBuffer<T>` in a compute technique binds **only** the pass's `.Reads` storage (`g.Storage`). A buffer the GPU produced (`g.Buffer`, written by an earlier dispatch) reaches a dispatch only through its own storage list, which fills the `RWStructuredBuffer<T>` slots, so declare it `RWStructuredBuffer<T>` even where the shader only reads it.
+A buffer the GPU produced (`g.Buffer` or `g.PersistentBuffer`, written by an earlier dispatch) is read the same way: the pass `.Reads(buffer)` it, and the shader declares a read-only `StructuredBuffer<T>`, in a raster technique or a compute one. It takes its read-only slot in the order the pass reads it, among any `g.Storage` the pass reads, and the engine derives the barrier from the compute that wrote it. A dispatch that writes the buffer passes it in its own storage list instead, which fills the `RWStructuredBuffer<T>` slots.
+
+**Atomics.** A compute technique updates a buffer many threads write at once through `RWStructuredBuffer<Atomic<uint>>` (or `Atomic<int>`): `add`, `min`, `max`, `exchange` and `compareExchange`, each returning the value before. Slang lowers these to SPIR-V atomics, HLSL `Interlocked*` and WGSL `atomic*`, and the plain `InterlockedAdd(buffer[i], …)` spelling does not compile for WGSL, so use `Atomic<T>`. A reader may declare the same buffer `StructuredBuffer<uint>`: the layout is the same. Atomics are on buffers, not textures: WGSL has atomics only on `storage` and `workgroup` variables, never on a storage texture. Keep to 32-bit integers, the atomics every backend has. On WebGPU `compareExchange` becomes WGSL's `atomicCompareExchangeWeak`, which may leave the element unchanged even when it returns the expected value; where that matters, `load()` the element again and retry.
 
 The binding is **positional, never by name**, for draws and dispatches alike: a technique's `k`-th storage buffer (in binding order; a compute technique's `k`-th read-only one) takes the `k`-th storage buffer its pass `.Reads`. A technique that reads only some of a pass's buffers must declare them in the order the pass reads them, from its first: one declaring only the pass's second gets its first. Each slot's reflected element size is held to the size of the buffer it lands on (the `T` of `g.Storage<T>`, packed or padded to the element's std430 alignment), and a mismatch throws at the draw or dispatch naming both, which catches that mistake wherever the two element types differ in size.
 
@@ -123,7 +149,7 @@ The engine has no opinion about what the bytes mean — `GltfMaterialFactors` in
 
 Name them `vertexMain` / `fragmentMain` / `computeMain` and mark them with `[shader("vertex")]`, `[shader("fragment")]`, `[shader("compute")]`. The build detects the stages from those attributes; the SDK errors if a declared entry name isn't found.
 
-A compute technique states its entry once via `TechniqueDescriptor.Compute("shader")`. What the compiled artifact ends up calling that entry internally is the backend's problem — Vulkan resolves the real SPIR-V entry from the module, so a toolchain that renames the sole entry to `main` is handled without the author knowing.
+A compute technique states its entry once via `TechniqueDescriptor.Compute("shader")` (with `sampleCompare:` when it reads a depth target by comparison, through `SampleCmpLevelZero`, since compute has no derivatives for `SampleCmp`). What the compiled artifact ends up calling that entry internally is the backend's problem — Vulkan resolves the real SPIR-V entry from the module, so a toolchain that renames the sole entry to `main` is handled without the author knowing.
 
 **Variants.** One source compiled again with macros defined, under a name of its own, is a `KaldraSlangVariant`, not a second file that defines the macro and includes the first:
 

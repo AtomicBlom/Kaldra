@@ -56,6 +56,7 @@ internal sealed unsafe class DirectX12Transients : IDisposable
 	private readonly List<ComPtr<ID3D12Heap>> _heaps = []; // per-bucket-per-slot placed-resource heaps
 	private ComPtr<ID3D12DescriptorHeap> _rtvHeap;
 	private readonly HashSet<int> _sampled; // the resources some pass samples: a multisampled one of them is resolved
+	private readonly HashSet<int> _readWritten; // the colour targets some compute pass read-writes: created with UAV access
 	private ComPtr<ID3D12DescriptorHeap> _dsvHeap;
 	private readonly uint _dsvInc; // the DSV heap's stride: a cube's face DSVs sit this far apart
 
@@ -66,6 +67,7 @@ internal sealed unsafe class DirectX12Transients : IDisposable
 	{
 		var count = graph.Resources.Length;
 		_sampled = [.. graph.Passes.SelectMany(p => p.Accesses).Where(a => a.Kind == AccessKind.Sample).Select(a => a.Resource.Id)];
+		_readWritten = [.. graph.Passes.SelectMany(p => p.Accesses).Where(a => a.Kind == AccessKind.ReadWrite && a.Resource.Kind == ResourceKind.Color).Select(a => a.Resource.Id)];
 		_isTransient = new bool[count];
 		_isPersistent = new bool[count];
 		_swapchainSized = new bool[count];
@@ -98,6 +100,7 @@ internal sealed unsafe class DirectX12Transients : IDisposable
 			else if (resource.Kind == ResourceKind.Buffer)
 			{
 				_byteSizes[resource.Id] = (uint)resource.ByteSize;
+				_isPersistent[resource.Id] = resource.Persists; // one buffer in slot 0, as a persistent image is
 				bufferTargets.Add(resource);
 			}
 			else if (resource.Kind == ResourceKind.Constants)
@@ -156,7 +159,7 @@ internal sealed unsafe class DirectX12Transients : IDisposable
 		for (uint slot = 0; slot < bufferCount; slot++)
 			AllocateAliasedTargets(ctx, aliasPlan, aliasable, slot, rtvStart, dsvStart, rtvInc, dsvInc, ref rtvCursor, ref dsvCursor);
 
-		AllocateBuffers(ctx, bufferTargets, bufferCount);
+		AllocateBuffers(ctx, bufferTargets, bufferCount, previous);
 		AllocatePersistent(ctx, persistentTargets, previous);
 		AllocateConstants(ctx, constantTargets, bufferCount);
 		AllocateStorage(ctx, storageTargets, bufferCount);
@@ -261,13 +264,30 @@ internal sealed unsafe class DirectX12Transients : IDisposable
 		}
 	}
 
-	// One device-local UAV buffer per Buffer resource per frame slot. Buffers aren't aliased (not RT/DS), so
-	// they keep a committed allocation; a compute binds it as a root UAV, a draw as a vertex buffer.
-	private void AllocateBuffers(DirectX12Context ctx, List<ResourceHandle> bufferTargets, uint bufferCount)
+	// One committed UAV buffer per Buffer resource per frame slot. A persistent one is a single buffer in slot 0 (the
+	// accessors redirect its id there), taken over from the instance this one replaces on a resize so its contents
+	// survive; a new one starts zeroed, which D3D12 guarantees for a committed resource's heap unless it is created
+	// with D3D12_HEAP_FLAG_CREATE_NOT_ZEROED, which CreateBufferResource doesn't pass.
+	private void AllocateBuffers(DirectX12Context ctx, List<ResourceHandle> bufferTargets, uint bufferCount, DirectX12Transients? previous)
 	{
+		foreach (var resource in bufferTargets)
+		{
+			if (!resource.Persists)
+				continue;
+			if (previous?.DetachPersistent(resource.Id) is { } adopted)
+			{
+				_targets[0][resource.Id] = adopted;
+				continue;
+			}
+			var persistent = CreateBufferResource(ctx, _byteSizes[resource.Id]);
+			ctx.SetObjectName((ID3D12Object*)persistent.Handle, $"{resource.Name}#persistent");
+			_targets[0][resource.Id] = new Target { Resource = persistent, View = default, Format = DxgiFormat.FormatUnknown, SrvFormat = DxgiFormat.FormatUnknown, State = ResourceStates.Common, IsDepth = false };
+		}
 		for (uint slot = 0; slot < bufferCount; slot++)
 			foreach (var resource in bufferTargets)
 			{
+				if (resource.Persists)
+					continue;
 				var buffer = CreateBufferResource(ctx, _byteSizes[resource.Id]);
 				ctx.SetObjectName((ID3D12Object*)buffer.Handle, $"{resource.Name}#{slot}");
 				_targets[slot][resource.Id] = new Target { Resource = buffer, View = default, Format = DxgiFormat.FormatUnknown, SrvFormat = DxgiFormat.FormatUnknown, State = ResourceStates.Common, IsDepth = false };
@@ -390,9 +410,10 @@ internal sealed unsafe class DirectX12Transients : IDisposable
 		}
 	}
 
-	// Hand a Persistent resource's texture to the instance replacing this one on a resize: this instance forgets it, so
-	// its Dispose leaves it alive and the replacement owns it. Only for a persistent whose size doesn't follow the
-	// swapchain — a swapchain-sized one has to be reallocated at the new extent, and its contents are lost with it.
+	// Hand a persistent resource (a Persistent texture or a persistent buffer) to the instance replacing this one on a
+	// resize: this instance forgets it, so its Dispose leaves it alive and the replacement owns it. Only for one whose size
+	// doesn't follow the swapchain — a swapchain-sized one has to be reallocated at the new extent, and its contents are
+	// lost with it.
 	private Target? DetachPersistent(int id)
 	{
 		if (!_isPersistent[id] || _swapchainSized[id] || _targets[0][id].Resource.Handle is null)
@@ -456,6 +477,10 @@ internal sealed unsafe class DirectX12Transients : IDisposable
 		// D32_FLOAT resource can't be sampled); colour uses its typed format directly.
 		var (format, _, _) = DirectX12FormatMapping.ToDxgiViews(resource.Format);
 		var flags = resource.Kind == ResourceKind.Depth ? ResourceFlags.AllowDepthStencil : ResourceFlags.AllowRenderTarget;
+		// A colour target a compute pass writes as a storage image. Still a render-target texture, so it shares the
+		// RT/DS placed-resource heap category with the rest of its alias bucket.
+		if (_readWritten.Contains(resource.Id))
+			flags |= ResourceFlags.AllowUnorderedAccess;
 		return new ResourceDesc
 		{
 			Dimension = ResourceDimension.Texture2D,
@@ -470,6 +495,12 @@ internal sealed unsafe class DirectX12Transients : IDisposable
 			Flags = flags,
 		};
 	}
+
+	/// <summary>
+	/// Whether this is a colour target a compute pass read-writes: a placed render-target texture, so its memory is
+	/// undefined until a clear or discard initialises it, and a UAV write does not count as either.
+	/// </summary>
+	public bool IsReadWrittenTarget(int id) => _readWritten.Contains(id);
 
 	// Optimized clear value hint for the D3D12 resource, matched to the executor's ClearRenderTargetView /
 	// ClearDepthStencilView call so the debug layer doesn't warn. Both the hint and the clear read the declared value
