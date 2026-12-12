@@ -147,23 +147,24 @@
     <Error Condition="'@(KaldraSlangVariant)' != '' And '%(KaldraSlangVariant.Suffix)' == ''" Text="The variant of %(KaldraSlangVariant.Identity) has no Suffix, so it would be compiled under its entry's own name." />
   </Target>
 
-  <!-- Incremental in two steps. The target runs when ANY .slang (entry OR shared module) or the project file (the items'
-       metadata: Stages, an entry point's name) is newer than ANY output. Then KaldraRunSlang runs only the compiles that are
-       out of date by their own dependency files: editing a shared *.module.slang remakes the shaders that import it, and
-       no others. -->
-  <Target Name="KaldraCompileShaders"
-          Condition="'$(KaldraShaderOutputMode)' != 'None'"
-          DependsOnTargets="_KaldraCollectShaders"
-          Inputs="@(KaldraSlangSource);$(MSBuildProjectFullPath)"
-          Outputs="@(_KaldraShaderOutput);$(_KaldraForcedOutput)">
-    <Error Condition="'$(PkgSlang_Sdk)' == ''"
-           Text="KaldraShaderOutputMode='$(KaldraShaderOutputMode)' but Slang.Sdk is not referenced in this project. Add a Slang.Sdk PackageReference with GeneratePathProperty=&quot;true&quot;." />
-    <Error Condition="!Exists('$(SlangCompiler)')"
-           Text="slangc not found at '$(SlangCompiler)'. Is Slang.Sdk restored for RID '$(SlangRid)'? (Only win-x64 / win-arm64 are packaged.)" />
+  <!-- Every compile, gathered ahead of KaldraCompileShaders so that what each is to run can be among that target's inputs:
+       the compiler and every run's arguments are written to $(_KaldraSlangRunsFile), a line each, and the file is
+       rewritten only when one of them changes, which leaves it newer than every output. That is how a compile given
+       something other than it was gets made again, though no file it reads is newer than what it made: above all another
+       include directory, since an app pointed at another Kaldra checkout (KaldraSource) gets that checkout's, whose header
+       can be older than everything the last build made.
+
+       The file is the build's own, under its intermediate folder, not beside the shaders: the builds of a project for
+       more than one target framework share the shaders' folder, run at once, and gather different runs (an Android build
+       makes no DXIL), so one file there would be rewritten by each in turn. -->
+  <Target Name="_KaldraGatherSlangRuns" Condition="'$(KaldraShaderOutputMode)' != 'None'" DependsOnTargets="_KaldraCollectShaders">
+    <PropertyGroup>
+      <_KaldraSlangRunsFile>$(IntermediateOutputPath)$(MSBuildProjectFile).KaldraSlangRuns.cache</_KaldraSlangRunsFile>
+    </PropertyGroup>
     <MakeDir Directories="$(KaldraShaderOutDir)" />
     <!-- Every compile is gathered as a run of slangc (_KaldraSlangRun: its arguments, and what it makes) and they all run
-         at once at the end (KaldraRunSlang), each a process of its own: slangc spends most of each run starting up, so
-         one after another they took minutes. -->
+         at once in KaldraCompileShaders (KaldraRunSlang), each a process of its own: slangc spends most of each run
+         starting up, so one after another they took minutes. -->
     <ItemGroup>
       <_KaldraSlangRun Remove="@(_KaldraSlangRun)" />
       <!-- Reflection JSON beside the SPIR-V (M7-B4): the backend reads it at DefineTechnique to derive the
@@ -273,6 +274,27 @@
                      Arguments="&quot;%(_KaldraShader.FullPath)&quot; -target wgsl -DKALDRA_WGSL %(_KaldraShader.DefineArgs) -I &quot;$(KaldraShaderIncludeDir)&quot; -o &quot;$(KaldraShaderOutDir)%(_KaldraShader.ShaderName).wgsl&quot; -reflection-json &quot;$(KaldraShaderOutDir)%(_KaldraShader.ShaderName).wgsl.json&quot;" />
     </ItemGroup>
 
+    <WriteLinesToFile File="$(_KaldraSlangRunsFile)" Lines="$(SlangCompiler);@(_KaldraSlangRun->'%(Arguments)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <ItemGroup>
+      <FileWrites Include="$(_KaldraSlangRunsFile)" />
+    </ItemGroup>
+  </Target>
+
+  <!-- Incremental in two steps. The target runs when ANY .slang (entry OR shared module) is newer than ANY output, or the
+       record of what the runs are to do ($(_KaldraSlangRunsFile)) is: a compile's arguments, or the compiler, changed.
+       The project file is not an input, since all in it a compile depends on (an entry point's name, a variant's Defines,
+       Stages) reaches the compile as an argument or as an output of its own. Then KaldraRunSlang runs only the compiles
+       that are out of date by their own dependency files and commands: editing a shared *.module.slang remakes the
+       shaders that import it, and no others. -->
+  <Target Name="KaldraCompileShaders"
+          Condition="'$(KaldraShaderOutputMode)' != 'None'"
+          DependsOnTargets="_KaldraGatherSlangRuns"
+          Inputs="@(KaldraSlangSource);$(_KaldraSlangRunsFile)"
+          Outputs="@(_KaldraShaderOutput);$(_KaldraForcedOutput)">
+    <Error Condition="'$(PkgSlang_Sdk)' == ''"
+           Text="KaldraShaderOutputMode='$(KaldraShaderOutputMode)' but Slang.Sdk is not referenced in this project. Add a Slang.Sdk PackageReference with GeneratePathProperty=&quot;true&quot;." />
+    <Error Condition="!Exists('$(SlangCompiler)')"
+           Text="slangc not found at '$(SlangCompiler)'. Is Slang.Sdk restored for RID '$(SlangRid)'? (Only win-x64 / win-arm64 are packaged.)" />
     <KaldraRunSlang Compiler="$(SlangCompiler)" Runs="@(_KaldraSlangRun)" Parallelism="$(KaldraShaderParallelism)" Force="$(KaldraShaderForce)" />
   </Target>
 
@@ -280,9 +302,10 @@
        processors, unless the property KaldraShaderParallelism says otherwise; 1 runs them one after another).
 
        A run is up to date when every file it makes (Outputs) is there and newer than every file it read, as slangc
-       listed them in its dependency file (Depfile: the shader, every module it imports) and the compiler itself, and its
-       arguments are those it was last made with (kept beside the dependency file), so a changed define, stage or entry
-       point remakes it. Force (KaldraShaderForce) runs every one.
+       listed them in its dependency file (Depfile: the shader, every module it imports) and the compiler itself, and it
+       was last made by the same command, the compiler and its arguments (kept beside the dependency file), so another
+       slangc, or a changed define, stage, entry point or include directory, remakes it. Force (KaldraShaderForce) runs
+       every one.
 
        Each run's output goes through MSBuild's reading of canonical errors and warnings ("file(line): error N: ...") as
        Exec's does, a run's lines kept together; any run that fails fails the build, after every run has finished, and
@@ -330,13 +353,16 @@
             return after < 0 ? new List<string>() : words.Skip(after + 1).ToList();
         };
 
+        // The command a run is made by, kept beside its dependency file: the compiler, then its arguments
+        Func<ITaskItem, string> command = run => Compiler + "\n" + run.GetMetadata("Arguments");
+
         Func<ITaskItem, bool> stale = run =>
         {
             if (force) return true;
             string depfile = run.GetMetadata("Depfile"), args = depfile + ".args";
             var outputs = run.GetMetadata("Outputs").Split(';').Where(o => o.Trim().Length > 0).ToList();
             if (depfile.Length == 0 || outputs.Count == 0 || !File.Exists(depfile) || !File.Exists(args)) return true;
-            if (File.ReadAllText(args) != run.GetMetadata("Arguments")) return true;
+            if (File.ReadAllText(args) != command(run)) return true;
             if (outputs.Any(o => !File.Exists(o))) return true;
             DateTime made = outputs.Min(o => File.GetLastWriteTimeUtc(o));
             if (compiler > made) return true;
@@ -372,8 +398,8 @@
             var now = DateTime.UtcNow;
             foreach (var made in todo[i].GetMetadata("Outputs").Split(';'))
                 if (made.Trim().Length > 0 && File.Exists(made)) File.SetLastWriteTimeUtc(made, now);
-            // Its arguments kept only once it made its files, so a failed run runs again
-            if (depfile.Length > 0) File.WriteAllText(depfile + ".args", todo[i].GetMetadata("Arguments"));
+            // Its command kept only once it made its files, so a failed run runs again
+            if (depfile.Length > 0) File.WriteAllText(depfile + ".args", command(todo[i]));
         });
         for (int i = 0; i < todo.Length; i++)
         {

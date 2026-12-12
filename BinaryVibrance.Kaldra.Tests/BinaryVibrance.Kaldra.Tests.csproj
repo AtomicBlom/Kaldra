@@ -30,8 +30,8 @@
     <Using Include="Shouldly" />
   </ItemGroup>
 
-  <!-- Apps SdkXamlTests builds through the Kaldra SDK, each its own project (in no solution): none of their sources,
-       nor what their builds leave under them, are this project's. -->
+  <!-- Apps SdkXamlTests and SdkShaderTests build through the Kaldra SDK, each its own project (in no solution): none of
+       their sources, nor what their builds leave under them, are this project's. -->
   <ItemGroup>
     <Compile Remove="SdkFixtures\**" />
     <None Remove="SdkFixtures\**" />
