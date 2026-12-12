@@ -46,7 +46,9 @@ internal sealed unsafe partial class VulkanRenderContext
 		// pass callback this is called from. The other backends read their scope extent unguarded for the same reason,
 		// and a fallback here only made the three look like they disagreed.
 		var layerArea = _scopeArea;
-		Viewport viewport = new() { X = 0, Y = 0, Width = layerArea.Width, Height = layerArea.Height, MinDepth = 0, MaxDepth = 1 };
+		// Negative-height, like every Vulkan viewport the engine sets: NDC y = +1 at row 0 (VulkanEngine.RecordRasterPass).
+		// A layer target is the scope's size, so the same viewport serves it and the parent it is composited back into.
+		Viewport viewport = new() { X = 0, Y = layerArea.Height, Width = layerArea.Width, Height = -(float)layerArea.Height, MinDepth = 0, MaxDepth = 1 };
 		_vk.CmdSetViewport(_cmd, 0, 1, in viewport);
 
 		// The shared per-list push fills the block's first slots; each command rewrites the slot right after it with

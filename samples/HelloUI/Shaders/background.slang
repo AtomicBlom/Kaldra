@@ -17,7 +17,7 @@ VsOut vertexMain(uint vertexId : SV_VertexID)
 
 	VsOut output;
 	output.uv = uv;
-	// uv.y runs down the screen: KALDRA_CLIP_POS takes the target's NDC-Y convention into account.
+	// uv.y runs down the screen, and KALDRA_CLIP_POS turns that into Kaldra's Y-up clip space.
 	output.position = KALDRA_CLIP_POS(uv * 2.0 - 1.0);
 	return output;
 }

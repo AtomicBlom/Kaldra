@@ -13,9 +13,9 @@ namespace BinaryVibrance.Kaldra.Core.Geometry;
 /// a direction reading the face its largest component names, and within a face, texel (0,0) at the corner the
 /// direction (<see cref="Forward"/> − right + <see cref="Up"/>) points through. So each face looks along its axis with
 /// the up vector <see cref="Up"/> gives (−Z for +Y, +Z for −Y, +Y for the rest) and right = up × forward, which makes
-/// every face's view <em>left-handed</em>. Composed with the engine's <c>ClipSpaceCorrection</c> (which every backend
-/// needs to put NDC +Y on texel row 0, the way a sampled texture reads it), the same matrices are correct on every
-/// backend — <see cref="ViewProjection"/> takes the correction for that reason.
+/// every face's view <em>left-handed</em>. Every backend's clip space is Y-up, rendering NDC +Y on texel row 0 — the way a
+/// sampled texture reads it — so the same matrices are correct on every backend. <see cref="ViewProjection"/> composes the
+/// engine's <c>ClipSpaceCorrection</c> (identity on every backend) as every other view-projection does.
 /// </para>
 /// <para>
 /// <b>Winding.</b> A left-handed view mirrors a triangle's winding relative to a right-handed camera
@@ -125,8 +125,9 @@ public readonly struct CubeFaceProjection
 
 	/// <summary>
 	/// The matrix to draw <paramref name="face"/> with: <see cref="View"/> · <see cref="Projection"/> ·
-	/// <paramref name="clipSpaceCorrection"/>, the engine's <c>IEngineClipSpace.ClipSpaceCorrection</c>. The correction is
-	/// what makes the face land in the layout a sampler reads on every backend, so pass the engine's, not identity.
+	/// <paramref name="clipSpaceCorrection"/>, the engine's <c>IEngineClipSpace.ClipSpaceCorrection</c>. That correction is
+	/// identity on every backend, whose Y-up clip space already puts the face in the layout a sampler reads; pass the engine's
+	/// all the same, as every view-projection composes it.
 	/// </summary>
 	public Matrix4x4 ViewProjection(CubeFace face, Matrix4x4 clipSpaceCorrection) =>
 		View(face) * Projection * clipSpaceCorrection;

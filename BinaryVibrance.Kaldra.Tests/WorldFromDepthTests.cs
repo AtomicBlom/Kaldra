@@ -15,8 +15,8 @@ namespace BinaryVibrance.Kaldra.Tests;
 /// Rebuilding a pixel's world position from a depth target: <c>kaldraWorldFromDepth</c> and <c>KALDRA_UV_TO_CLIP</c> in
 /// <c>kaldra_platform.module.slang</c>, fed <see cref="Camera.InverseViewProjection"/>. The GPU test renders a tilted
 /// plane's depth, rebuilds every pixel's position from it in a fullscreen pass and in a compute pass, and holds each to
-/// where the pixel's ray meets the plane, computed on the CPU without the backend's clip-space correction — so a
-/// backend whose uv or NDC-Y convention disagreed with the macro would put the plane upside down, metres off.
+/// where the pixel's ray meets the plane, computed on the CPU from the camera's own +Y-up NDC — so a backend whose viewport
+/// put clip space the other way up, or a macro whose uv flip disagreed with it, would put the plane upside down, metres off.
 /// </summary>
 [NotInParallel] // one GPU engine at a time
 public class WorldFromDepthTests
@@ -24,6 +24,7 @@ public class WorldFromDepthTests
 	[Test]
 	public void The_inverse_view_projection_undoes_the_corrected_view_projection()
 	{
+		// No backend reports this correction, but it is not identity, so the inverse is seen to undo the correction too.
 		var flip = Matrix4x4.CreateScale(1f, -1f, 1f);
 		var camera = new Camera(new FixedClipSpace(flip))
 			.LookAt(new Vector3(2f, 5f, -4f), new Vector3(0.5f, 0f, 1f))

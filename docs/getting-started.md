@@ -178,8 +178,8 @@ struct VSOut { float4 pos : SV_Position; float2 uv : TEXCOORD0; }
 [shader("vertex")]
 VSOut vertexMain(uint id : SV_VertexID)
 {
-    // Fullscreen triangle from the vertex id — no mesh. KALDRA_FULLSCREEN_POS applies the NDC-Y convention this
-    // target needs; writing `uv * 2 - 1` by hand renders upside down on WebGPU.
+    // Fullscreen triangle from the vertex id — no mesh. KALDRA_FULLSCREEN_POS flips uv row 0 to the top of Kaldra's
+    // Y-up clip space; writing `uv * 2 - 1` by hand renders upside down.
     float2 uv = float2((id << 1) & 2, id & 2);
     VSOut o;
     o.pos = KALDRA_FULLSCREEN_POS(uv);
@@ -279,7 +279,7 @@ window.Render += delta =>
     elapsed += delta;
 
     // Publish the matrix the "scene" pass reads. (BinaryVibrance.Kaldra.Concepts.Camera folds in the
-    // clip-space correction so the same matrix is correct on both backends.)
+    // engine's clip-space correction, so the same code is correct on every backend.)
     engine.Write(viewProj, camera.ViewProjection);
 
     engine.Render(new FrameInputs

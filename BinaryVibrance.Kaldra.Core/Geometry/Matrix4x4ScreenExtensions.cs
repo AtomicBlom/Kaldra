@@ -7,11 +7,10 @@ namespace BinaryVibrance.Kaldra.Core.Geometry;
 /// frustum helpers. The receiver is the row-vector view-projection an app already hands its shaders
 /// (<c>clip = world · viewProjection</c>), with the engine's <c>ClipSpaceCorrection</c> composed into it.
 /// <para>
-/// That correction decides which way NDC Y runs on screen: it negates Y on a backend whose clip space puts NDC −1 at the
-/// top of the target (Vulkan, and DirectX 12 as Kaldra drives it) and is identity on one that puts +1 there (WebGPU). So
-/// every member takes the same correction, read once from <c>IEngineClipSpace.ClipSpaceCorrection</c> when the caller
-/// is created, and the same code puts a point on the same pixel on every backend. Viewport pixels run from the
-/// top-left corner, +X right and +Y down, and a pixel's centre is at +0.5.
+/// Every member takes that same correction, read once from <c>IEngineClipSpace.ClipSpaceCorrection</c> when the caller is
+/// created, because it says which way NDC Y runs on screen: identity, on every Kaldra backend, means NDC +1 is the top of
+/// the target; a correction that negates Y would mean −1 is. So the same code puts a point on the same pixel the GPU does.
+/// Viewport pixels run from the top-left corner, +X right and +Y down, and a pixel's centre is at +0.5.
 /// </para>
 /// </summary>
 public static class Matrix4x4ScreenExtensions

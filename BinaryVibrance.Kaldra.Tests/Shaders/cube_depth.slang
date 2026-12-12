@@ -1,5 +1,5 @@
 // Test support: a depth-only mesh technique for rendering one face of a cube target. Each face pass reads its own
-// view-projection (a CubeFaceProjection face composed with the engine's clip-space correction) as its one constants
+// view-projection (CubeFaceProjection.ViewProjection, the engine's clip-space correction composed in) as its one constants
 // buffer; the fragment stage writes nothing but depth. Entry vertexMain/fragmentMain.
 
 #include "kaldra_platform.module.slang"

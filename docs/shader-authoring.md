@@ -4,32 +4,34 @@ The Slang-side contract: what a shader must declare so Kaldra's backends can bin
 
 [`api-vocabulary.md`](api-vocabulary.md) documents the C# surface. This is the other half — the part written in `.slang` — and until now it lived only in backend source comments, which is a poor place for a contract app authors have to satisfy.
 
-One source compiles to **SPIR-V** (Vulkan), **signed DXIL** (DirectX 12), and **WGSL** (WebGPU). The targets number their bindings differently, so a shader numbers none of them: Slang does, per target, and each backend binds by what that target's reflection says (§2). What the targets still disagree about is quarantined in one file — `BinaryVibrance.Kaldra.Shaders/Shaders/kaldra_platform.module.slang` — behind macros.
+One source compiles to **SPIR-V** (Vulkan), **signed DXIL** (DirectX 12), and **WGSL** (WebGPU). The targets number their bindings differently, so a shader numbers none of them: Slang does, per target, and each backend binds by what that target's reflection says (§2). What the targets still disagree about is quarantined in one file — `BinaryVibrance.Kaldra.Shaders/Shaders/kaldra_platform.module.slang` — behind a macro, and the same file holds the clip-space helpers every shader that builds a clip position by hand should use.
 
 ---
 
 ## 1. The platform macros
 
-`#include "kaldra_platform.module.slang"` first, then use these instead of writing a target conditional yourself.
+`#include "kaldra_platform.module.slang"` first, then use these instead of writing a target conditional or a clip-space mapping yourself.
 
 | Macro | Purpose |
 |---|---|
 | `KALDRA_PUSH_CONSTANT` | Marks the small inline scalar block. `[[vk::push_constant]]` for SPIR-V/DXIL; lowers to an ordinary `uniform` for WGSL, which has no push constants. |
-| `KALDRA_FULLSCREEN_POS(uv)` | Clip position for a fullscreen triangle fabricated from `SV_VertexID`, given its 0..2 uv. |
-| `KALDRA_CLIP_POS(xy)` | Clip position for geometry already authored in NDC (−1..1) — the same job as above for a shader that isn't fullscreen-shaped. |
-| `KALDRA_OVERLAY_POS(px, scale, translate)` | Clip position for a 2D overlay/UI vertex in surface pixels. |
+| `KALDRA_FULLSCREEN_POS(uv)` | Clip position for a fullscreen triangle fabricated from `SV_VertexID`, given its 0..2 uv (uv row 0 at the top). |
+| `KALDRA_CLIP_POS(xy)` | Clip position for a position authored in −1..1 with y running down the target, the way a uv does (−1 the top row) — the same job as above for a shader that isn't fullscreen-shaped. |
+| `KALDRA_OVERLAY_POS(px, scale, translate)` | Clip position for a 2D overlay/UI vertex in surface pixels (top-left origin), given the pixel→−1..1 push `(2/w, 2/h, −1, −1)`. |
 | `KALDRA_CLIP_TO_UV(clip)` | Screen uv (0..1, top-left origin) of a clip-space position, for reprojecting a world point to sample a G-buffer there. |
 | `KALDRA_UV_TO_CLIP(uv, depth)` | Its inverse: the clip-space position of a screen uv at a depth read from a depth target, for rebuilding a pixel's position from depth. Multiply by the inverse view-projection and divide by `w`. |
 
-The four position macros all exist for one reason: **NDC-Y**. Vulkan and DirectX 12 present a Y-down NDC (DX12 via a negative-height viewport), WebGPU a Y-up one with no negative viewport. A shader that goes through the camera never notices, because `Camera.ViewProjection` composes `IEngineClipSpace.ClipSpaceCorrection`. A shader that writes clip space *directly* has no camera to carry that correction, so the convention has to be applied at the point of emission — which is what these macros do.
+Only `KALDRA_PUSH_CONSTANT` differs between targets. The rest are the same on every backend, and exist because of **NDC-Y**: Kaldra's clip space is **Y-up** everywhere — NDC y = +1 is the top row of the target and −1 the bottom, as DirectX 12 and WebGPU define it natively and Vulkan renders it through a negative-height viewport. Texels, pixels and uvs run the other way, row 0 first, so going between them and clip space flips Y. A shader that goes through the camera never notices: `Camera.ViewProjection` maps a right-handed, +Y-up view straight into that clip space. A shader that builds clip space *directly* — from `SV_VertexID`, from surface pixels, or from a uv — does the flip itself, and these macros are where it lives.
 
-The two uv macros split the same way from the other side: a camera's corrected view-projection puts uv row 0 at NDC y = −1 on Vulkan and DirectX 12 and at +1 on WebGPU, so turning clip space into a uv, or a uv back into clip space, flips Y on WebGPU alone.
+The two uv macros are the same flip from the other side: uv row 0 is NDC y = +1, so turning clip space into a uv, or a uv back into clip space, negates Y.
+
+> **Hand-written clip positions break.** `uv * 2 - 1` or `pixel * (2 / size) - 1`, written straight into `SV_Position`, puts row 0 at the bottom of the target and renders the image upside down, on every backend. Use the macro.
 
 One function rides with the macros, since it is the use `KALDRA_UV_TO_CLIP` exists for:
 
 ```slang
 // World position of a pixel from the depth target it was rendered into. inverseViewProjection is
-// Camera.InverseViewProjection, which undoes the same clip-space correction the depth went through.
+// Camera.InverseViewProjection, the inverse of the view-projection the depth was rendered through.
 float3 kaldraWorldFromDepth(float4x4 inverseViewProjection, float2 uv, float depth);
 ```
 

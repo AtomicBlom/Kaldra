@@ -39,9 +39,8 @@ internal sealed unsafe partial class DirectX12RenderContext
 		_cmd.IASetVertexBuffers(0, 1, &vbv);
 		_cmd.IASetIndexBuffer(&ibv);
 
-		// Negative-height viewport (origin at the bottom) so the same +Y-down clip math as the Vulkan backend applies.
-		// Use the current pass scope dimensions so DrawList targets off-screen domains at their native resolution.
-		var viewport = new Viewport { TopLeftX = 0, TopLeftY = _scopeHeight, Width = _scopeWidth, Height = -(float)_scopeHeight, MinDepth = 0, MaxDepth = 1 };
+		// The current pass scope's dimensions, so a draw list targets an off-screen domain at its native resolution.
+		var viewport = new Viewport { TopLeftX = 0, TopLeftY = 0, Width = _scopeWidth, Height = _scopeHeight, MinDepth = 0, MaxDepth = 1 };
 		_cmd.RSSetViewports(1, &viewport);
 
 		// The shared per-list push fills the block's first slots; each command rewrites the slot right after it with

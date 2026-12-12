@@ -1,6 +1,6 @@
 // Dear ImGui render shader (the imgui_impl_vulkan equivalent). The ImGuiRenderer feeds it ImDrawVert
 // vertices (pixel-space position, uv, packed RGBA8 colour) and a scale+translate vertex push that maps
-// ImGui's pixel coordinates to clip space. The fragment multiplies the vertex colour by the font-atlas
+// ImGui's pixel coordinates to -1..1, which KALDRA_OVERLAY_POS turns into clip space. The fragment multiplies the vertex colour by the font-atlas
 // texture. Alpha-blended over the final image as the screen-space HUD (Planning.md §6/§9: the HUD is native
 // resolution, on top, untouched by bloom/pixelation).
 
@@ -36,7 +36,7 @@ struct VsOut
 VsOut vertexMain(VsIn input)
 {
 	VsOut output;
-	output.position = float4(input.position * pc.scale + pc.translate, 0.0, 1.0);
+	output.position = KALDRA_OVERLAY_POS(input.position, pc.scale, pc.translate);
 	output.uv = input.uv;
 	output.colour = input.colour;
 	return output;

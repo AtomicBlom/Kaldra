@@ -1,6 +1,7 @@
 // Kaldra game-UI render shader — the twin of imgui.slang for the XAML UI engine. The backend feeds it
 // OverlayVertex vertices (surface-pixel position, uv, premultiplied RGBA16F colour, per-prim params) and a
-// scale+translate vertex push that maps surface pixels to clip space (the ImGui push).
+// scale+translate vertex push that maps surface pixels to -1..1 (the ImGui push), which KALDRA_OVERLAY_POS turns into
+// clip space.
 // One module, one fragment that switches on a flat `uint kind` (the UIPrimKind the DrawCommand carried):
 //   Fill        — solid quad (no SDF, no texture).
 //   RoundedRect — analytic rounded-box SDF in local rect space, one-pixel edge coverage.
@@ -43,8 +44,8 @@ static const float MIN_GRADIENT = 1e-6;
 
 struct PushConstants
 {
-	float2 scale;          // surface-pixel -> clip scale (2/w, -2/h style; the backend supplies the sign)
-	float2 translate;      // surface-pixel -> clip translate
+	float2 scale;          // surface-pixel -> -1..1 scale (2/w, 2/h)
+	float2 translate;      // surface-pixel -> -1..1 translate (-1, -1)
 	float  paperWhite;     // HDR: linear scale = UIPaperWhiteNits / 80; 1.0 on SDR
 	uint   isHdr;          // 1 when the target is scRGB-HDR (apply paperWhite), else 0
 	uint   kind;           // The command's tag: its UIPrimKind in the low byte, STRAIGHT_ALPHA above. Last in the block:
@@ -79,8 +80,7 @@ struct VsOut
 VsOut vertexMain(VsIn input)
 {
 	VsOut output;
-	// Map surface pixels to clip space; WGSL flips clip Y (WebGPU has Y-up NDC + no negative viewport), desktop maps
-	// straight (Vulkan Y-down NDC / DX12 negative viewport). The desktop expansion is byte-identical to the old form.
+	// Map surface pixels (top-left origin) to clip space, pixel row 0 at the top of the target.
 	output.position = KALDRA_OVERLAY_POS(input.position, pc.scale, pc.translate);
 	output.uv = input.uv;
 	output.colour = input.colour;

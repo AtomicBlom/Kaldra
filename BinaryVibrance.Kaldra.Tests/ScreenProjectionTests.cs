@@ -5,19 +5,20 @@ using BinaryVibrance.Kaldra.Core.Geometry;
 namespace BinaryVibrance.Kaldra.Tests;
 
 /// <summary>
-/// <see cref="Matrix4x4ScreenExtensions"/> puts a world point on the same viewport pixel under both clip-space
-/// conventions Kaldra's backends use: a correction that negates Y (Vulkan and DirectX 12) and none (WebGPU). Each test
-/// composes the correction into the view-projection as an app does, and passes the same correction to the helper.
+/// <see cref="Matrix4x4ScreenExtensions"/> puts a world point on the same viewport pixel whatever clip-space correction
+/// it is given: identity, which every backend reports (its clip space is Y-up), and one that negates Y, which a clip space
+/// with NDC −1 at the top would need. Each test composes the correction into the view-projection as an app does, and
+/// passes the same correction to the helper.
 /// </summary>
 public class ScreenProjectionTests
 {
 	private static readonly Vector2 Viewport = new(1280f, 720f);
 
-	// The two conventions: (name, correction).
+	// (name, correction): the one every backend reports, and one that negates Y, which the helpers must honour too.
 	private static readonly (string Name, Matrix4x4 Correction)[] Conventions =
 	[
-		("negated Y (Vulkan, DirectX 12)", Matrix4x4.CreateScale(1f, -1f, 1f)),
-		("identity (WebGPU)", Matrix4x4.Identity),
+		("identity (every backend)", Matrix4x4.Identity),
+		("negated Y", Matrix4x4.CreateScale(1f, -1f, 1f)),
 	];
 
 	// An eye 5 units up +Z looking at the origin, +Y up, with a 60° vertical field of view.
@@ -41,7 +42,7 @@ public class ScreenProjectionTests
 				.ShouldBeTrue(name);
 			screen.X.ShouldBe(expected.X, 1e-2f, name);
 			screen.Y.ShouldBe(expected.Y, 1e-2f, name);
-			// Up on screen is towards row 0, whichever way the backend's NDC Y runs.
+			// Up on screen is towards row 0, whichever way the correction says NDC Y runs.
 			screen.Y.ShouldBeLessThan(Viewport.Y / 2f, name);
 			depth.ShouldBeInRange(0f, 1f, name);
 

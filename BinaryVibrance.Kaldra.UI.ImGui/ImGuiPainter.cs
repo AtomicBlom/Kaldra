@@ -159,8 +159,8 @@ public sealed class ImGuiPainter
 				for (var c = 0; c < list.CmdBuffer.Size; c++)
 				{
 					var pcmd = list.CmdBuffer[c];
-					// Clip rect in framebuffer pixels; the backend clamps it to the target. ImGui's +Y-down origin
-					// matches the clip space the draw-list verb sets up, so no Y-flip.
+					// Clip rect in framebuffer pixels; the backend clamps it to the target. ImGui's top-left, +Y-down
+					// origin is the framebuffer's own, so no Y-flip.
 					var x = (pcmd.ClipRect.X - clipOff.X) * clipScale.X;
 					var y = (pcmd.ClipRect.Y - clipOff.Y) * clipScale.Y;
 					var w = (pcmd.ClipRect.Z - pcmd.ClipRect.X) * clipScale.X;

@@ -392,13 +392,13 @@ build, not just against what the code says (§12), and expect to make a few such
 
 ## 10. 2D overlays and text
 
-On Vulkan and DirectX 12, clip space is **y-down** (DirectX 12 through a negative-height viewport): y = -1 is the
-top of the screen, so GL-style overlay coordinates (NDC, y up) come out upside down. WebGPU's clip space is y-up, so
-no one hand-written convention is right on all three. Lay overlays out in pixels from the top-left, the space Vysara
-lays out in, and always go through the platform macros, which flip y where the backend needs it:
-`KALDRA_OVERLAY_POS(pixel, 2.0 / viewport, float2(-1, -1))` for pixels, `KALDRA_CLIP_POS(ndc)` for a position already in
-y-down clip space, and `KALDRA_FULLSCREEN_POS(uv)` for a fullscreen triangle (all in `kaldra_platform.module.slang`).
-Overlay and UI then line up without any conversion between them, on every backend.
+Kaldra's clip space is **y-up** on every backend, as GL's is: y = +1 is the top of the screen (Vulkan renders it
+through a negative-height viewport). GL-style overlay coordinates in NDC therefore carry over unchanged. Pixels and
+uvs run the other way, from the top-left, so lay overlays out in pixels, the space Vysara lays out in, and go
+through the platform macros, which do the y flip between the two: `KALDRA_OVERLAY_POS(pixel, 2.0 / viewport,
+float2(-1, -1))` for pixels, `KALDRA_CLIP_POS(xy)` for a position in −1..1 with y running down, and
+`KALDRA_FULLSCREEN_POS(uv)` for a fullscreen triangle (all in `kaldra_platform.module.slang`). Overlay and UI then
+line up without any conversion between them, on every backend.
 
 A GL game without text can have it now. Vysara, drawn by `BinaryVibrance.Kaldra.UI.Vysara`'s `UIPainter` in a pass of its own, sets
 labels on a `Canvas` of `TextBlock`s in a few lines:

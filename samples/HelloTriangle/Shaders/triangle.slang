@@ -20,8 +20,8 @@ VsOut vertexMain(uint vertexId : SV_VertexID)
 
 	VsOut output;
 	output.color = colors[vertexId];
-	// Fabricated directly in clip space, so there is no camera carrying the backend's clip-space correction —
-	// KALDRA_CLIP_POS applies the NDC-Y convention this target needs.
+	// Fabricated with no camera, in -1..1 with y running down the screen like a uv: KALDRA_CLIP_POS turns that
+	// into Kaldra's Y-up clip space.
 	output.position = KALDRA_CLIP_POS(pos);
 	return output;
 }

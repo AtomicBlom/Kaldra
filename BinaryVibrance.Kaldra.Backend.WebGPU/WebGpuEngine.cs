@@ -82,11 +82,6 @@ internal sealed partial class WebGpuEngine : EngineBase
 		WebGpuInterop.ConfigureCanvas(_width, _height);
 	}
 
-	// WebGPU normalised-device Y points up (like DirectX12/Metal, unlike Vulkan's Y-down). The desktop backends
-	// negate clip-space Y and DirectX12 additionally flips the viewport to compensate; WebGPU has no negative-height
-	// viewport, so it takes the plain identity — its Y-up NDC already puts app-space up at the top of the screen.
-	public override System.Numerics.Matrix4x4 ClipSpaceCorrection => System.Numerics.Matrix4x4.Identity;
-
 	// Collaborators the per-frame render context reaches through the engine (all created here and stable, except
 	// the transients, which the engine rebinds on each graph swap).
 	internal WebGpuCommandWriter Writer => _writer;

@@ -46,12 +46,13 @@ public abstract class EngineBase : IEngine
 	public abstract EngineCapabilities Capabilities { get; }
 
 	/// <summary>
-	/// The engine family's clip-space convention: negate clip-space Y. Both current backends adopt it (Vulkan's
-	/// native +Y-down NDC; DirectX12 pairs it with a negative-height viewport), so the shared shaders need no
-	/// per-backend branch. A backend with a different convention overrides this; the app composes it into its
-	/// view-projection rather than hardcoding any NDC.
+	/// The engine family's clip-space convention, as the matrix an app post-multiplies onto a right-handed, +Y-up
+	/// view-projection: identity. Every backend renders clip space Y-up, NDC y = +1 at the top row of the target
+	/// (DirectX 12 and WebGPU natively, Vulkan through a negative-height viewport), so a camera's matrix lands there
+	/// unchanged and the shared shaders need no per-backend branch. A backend whose clip space differed would override
+	/// this; the app composes it into its view-projection rather than hardcoding any NDC.
 	/// </summary>
-	public virtual Matrix4x4 ClipSpaceCorrection => Matrix4x4.CreateScale(1f, -1f, 1f);
+	public virtual Matrix4x4 ClipSpaceCorrection => Matrix4x4.Identity;
 
 	/// <summary>
 	/// Enable per-pass GPU timestamp collection. Enabling is refused when the device/queue can't time
