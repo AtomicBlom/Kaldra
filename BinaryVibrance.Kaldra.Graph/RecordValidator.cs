@@ -41,6 +41,14 @@ public sealed class RecordValidator(bool enabled, TechniqueRegistry techniques, 
 	public bool Enabled { get; } = enabled;
 
 	/// <summary>
+	/// Whether the device filters 32-bit float textures linearly (<see cref="EngineCapabilities.Float32Filterable"/>), set
+	/// by the engine from its capabilities. Where it is false, a technique with <c>LinearFilter</c> that samples a 32-bit
+	/// float target (<c>Format.IsFloat32</c>, <see cref="FormatExtensions"/>) throws: WebGPU rejects the binding, and a
+	/// Vulkan device without the filter samples undefined values without a word, so the check runs with validation off too.
+	/// </summary>
+	public bool Float32Filterable { get; set; } = true;
+
+	/// <summary>
 	/// The bound used for a push into a constant buffer whose declared size reflection did not report — the portable
 	/// device floor for a uniform buffer binding (Vulkan guarantees at least this much; DirectX 12 and WebGPU allow
 	/// four times it). Deliberately a backstop against a runaway push, not a claim about the device: a real limit
@@ -60,12 +68,16 @@ public sealed class RecordValidator(bool enabled, TechniqueRegistry techniques, 
 	public void BeginPass(GraphPass pass) => _pass = pass;
 
 	/// <summary>Validate a fullscreen pass's sampled inputs against the pass's <c>.Samples</c> declarations.</summary>
-	public void FullScreen(string technique, ReadOnlySpan<ResourceHandle> inputs) =>
+	public void FullScreen(string technique, ReadOnlySpan<ResourceHandle> inputs)
+	{
+		RequireFilterable(technique, inputs);
 		RequireDeclared(technique, inputs, AccessKind.Sample, ".Samples");
+	}
 
 	/// <summary>Validate a compute dispatch's sampled inputs and read-write storage against the pass's declarations.</summary>
 	public void Dispatch(string technique, ReadOnlySpan<ResourceHandle> sampled, ReadOnlySpan<ResourceHandle> storage)
 	{
+		RequireFilterable(technique, sampled);
 		RequireDeclared(technique, sampled, AccessKind.Sample, ".Samples");
 		RequireDeclared(technique, storage, AccessKind.ReadWrite, ".ReadWrites");
 	}
@@ -73,6 +85,7 @@ public sealed class RecordValidator(bool enabled, TechniqueRegistry techniques, 
 	/// <summary>Validate a draw: its sampled inputs, its geometry source, and that it agrees with the technique's shape.</summary>
 	public void Draw(in DrawCall call)
 	{
+		RequireFilterable(call.Technique, call.Sampled);
 		if (!Enabled)
 			return;
 
@@ -163,6 +176,28 @@ public sealed class RecordValidator(bool enabled, TechniqueRegistry techniques, 
 					"cannot be on every backend. Copy it into a colour target the list can sample.");
 			}
 			RequireDeclared(technique, resource, AccessKind.Sample, ".Samples", sameName: true, always: true);
+		}
+	}
+
+	// A linear technique can't sample a 32-bit float on a device that doesn't filter one (Float32Filterable). Free where the
+	// device does, which is every desktop GPU; elsewhere one registry lookup and a scan of the sampled inputs.
+	private void RequireFilterable(string technique, ReadOnlySpan<ResourceHandle> sampled)
+	{
+		if (Float32Filterable || sampled.IsEmpty)
+			return;
+		if (techniques.Find(technique) is not { Descriptor.LinearFilter: true })
+			return;
+		for (var i = 0; i < sampled.Length; i++)
+		{
+			var resource = sampled[i];
+			if (!resource.Format.IsFloat32)
+				continue;
+			throw new PassBindingException(
+				PassName,
+				resource.Name,
+				$"technique '{technique}' samples '{resource.Name}' ({resource.Format}) with a linear filter, and this device " +
+				"cannot filter a 32-bit float texture (EngineCapabilities.Float32Filterable is false; WebGPU needs " +
+				"float32-filterable). Sample it with a technique without LinearFilter, which reads the same texels.");
 		}
 	}
 

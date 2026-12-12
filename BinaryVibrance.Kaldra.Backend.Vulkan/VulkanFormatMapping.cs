@@ -23,6 +23,8 @@ internal static class VulkanFormatMapping
 		Format.R32Uint => VkFormat.R32Uint,
 		Format.Rg16F => VkFormat.R16G16Sfloat,
 		Format.Depth32F => VkFormat.D32Sfloat,
+		Format.Rg32F => VkFormat.R32G32Sfloat,
+		Format.Rgba32F => VkFormat.R32G32B32A32Sfloat,
 		_ => throw new VulkanException($"No Vulkan format mapping for {format}."),
 	};
 }

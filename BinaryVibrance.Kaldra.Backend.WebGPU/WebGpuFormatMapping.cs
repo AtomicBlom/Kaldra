@@ -22,6 +22,8 @@ internal static class WebGpuFormatMapping
 	public const int R32Float = 9;
 	public const int Bgra8Unorm = 10;
 	public const int Bgra8UnormSrgb = 11;
+	public const int Rg32Float = 12;
+	public const int Rgba32Float = 13;
 
 	/// <summary>Map an abstract resource format to its WebGPU format id.</summary>
 	public static int ToWebGpu(Format format) => format switch
@@ -36,6 +38,8 @@ internal static class WebGpuFormatMapping
 		Format.Rg16F => Rg16Float,
 		Format.Depth32F => Depth32Float,
 		Format.R32F => R32Float,
+		Format.Rg32F => Rg32Float,
+		Format.Rgba32F => Rgba32Float,
 		_ => throw new WebGpuException($"No WebGPU format mapping for {format}."),
 	};
 

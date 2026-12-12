@@ -73,8 +73,12 @@ The complete set of attachment/target formats:
 | `R32Uint` | Single-channel 32-bit uint — exact integer object ids of any range. |
 | `Rg16F` | Two-channel float — velocity, JFA seed coordinates. |
 | `Depth32F` | 32-bit float depth. |
+| `Rg32F` | Two-channel full-precision float — a pair of exact values (a UV, a min/max). |
+| `Rgba32F` | Four-channel full-precision float — world positions, exact accumulations, anything `Rgba16F` rounds too far. |
 
-`format.BytesPerTexel` and `format.IsFilterableFloat` (`FormatExtensions`) answer the two questions every backend needs the same answer to: a readback's texel size, and whether a shader can read the format through a filtering float sampler on every backend (false for `Depth32F`, `R32Uint` and `R32F`).
+`format.BytesPerTexel`, `format.IsFilterableFloat` and `format.IsFloat32` (`FormatExtensions`) answer the questions every backend needs the same answer to: a readback's texel size, whether a shader can read the format through a filtering float sampler on every backend (false for `Depth32F`, `R32Uint` and the 32-bit floats), and whether it is a 32-bit float colour format (`R32F`, `Rg32F`, `Rgba32F`).
+
+**Point-sample a 32-bit float target.** Every backend renders into and samples `R32F`, `Rg32F` and `Rgba32F`, but filtering, blending and resolving one are optional on WebGPU (`float32-filterable`, `float32-blendable`): a technique that reads one should be nearest (no `LinearFilter`), which reads the same texels everywhere. Where `EngineCapabilities.Float32Filterable` is false, a draw or dispatch whose technique has `LinearFilter` and samples one throws `PassBindingException`, with record validation on or off; sampling a multisampled one is refused when the graph is derived. Draw into one with `Blend = None`, and write `Rg32F`/`Rgba32F` from a fragment shader rather than a compute `RWTexture2D` (WebGPU's read-write storage textures are single-channel 32-bit formats only).
 
 ### `Queue` (`BinaryVibrance.Kaldra.Core.Graph`)
 

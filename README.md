@@ -126,6 +126,18 @@ foreach (var face in Enum.GetValues<CubeFace>())
 
 In Slang, sample along the offset from the light, and compare with that point's own depth on its face — `DepthConstants.X + DepthConstants.Y / max(|d.x|, |d.y|, |d.z|)` — in a `SamplerCubeShadow` (technique `SampleCompare: DepthCompare.LessOrEqual`) or by hand from a plain `SamplerCube`. A face's view is left-handed, which mirrors a triangle's winding, so draw the faces with `CullMode.None` (or the opposite cull mode on purpose).
 
+### Keep full-precision floats (`Rg32F`, `Rgba32F`)
+
+`Format.Rg32F` and `Format.Rgba32F` are two- and four-channel 32-bit float colour targets, for values `Rgba16F` rounds too far: world positions, exact accumulations, a pair of exact coordinates. Every backend renders into them, samples them and reads them back bit for bit.
+
+```csharp
+var positions = g.Screen.Color("positions", Format.Rgba32F);
+g.Pass("positions").Reads(view).Writes(positions).Draw(ctx => ctx.FullScreen("world.positions"));
+g.Pass("light").Samples(positions).Writes(lit).Draw(ctx => ctx.FullScreen("light", positions)); // a nearest technique
+```
+
+Point-sample them: a technique that reads one leaves `LinearFilter` off. WebGPU filters a 32-bit float only with `float32-filterable` (`EngineCapabilities.Float32Filterable`), and where a device lacks it, a draw or dispatch whose technique is linear and samples one throws. Draw into one with `Blend = None` (WebGPU blends one only with `float32-blendable`), sample a multisampled one never (the graph refuses it: there is no portable resolve), and write `Rg32F`/`Rgba32F` from a fragment shader rather than a compute `RWTexture2D` (WebGPU's read-write storage textures are single-channel).
+
 ### Define a technique
 
 A technique names its shader *logically* (each backend resolves its own SPIR-V/DXIL) and states its pipeline intent (blend, cull, vertex layout). The descriptor binding counts are reflected from the shader, so you never hand-count them:

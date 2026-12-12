@@ -51,4 +51,17 @@ public enum Format
 
 	/// <summary>32-bit float depth.</summary>
 	Depth32F,
+
+	/// <summary>32-bit float, two channels. Full-precision pairs (a position's xz, a reprojected uv) where
+	/// <see cref="Rg16F"/>'s 11-bit mantissa is too coarse. Point-sample it, as <see cref="Rgba32F"/>.</summary>
+	Rg32F,
+
+	/// <summary>32-bit float RGBA. Full-precision four-channel data — a world position, an accumulation that must not
+	/// round — where <see cref="Rgba16F"/> loses too much. Point-sample it (a technique without <c>LinearFilter</c>):
+	/// WebGPU filters a 32-bit float only on a device with <c>float32-filterable</c>, and a linear technique sampling one
+	/// where <c>EngineCapabilities.Float32Filterable</c> is false throws. Draw into it with a technique whose
+	/// <c>Blend</c> is <c>None</c>: WebGPU blends a 32-bit float target only on a device with <c>float32-blendable</c>.
+	/// Writing it from compute as a <c>RWTexture2D</c> is not portable either, since WebGPU's read-write storage textures
+	/// are single-channel 32-bit formats only.</summary>
+	Rgba32F,
 }
