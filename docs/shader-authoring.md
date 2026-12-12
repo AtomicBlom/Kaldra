@@ -147,7 +147,7 @@ The engine has no opinion about what the bytes mean — `GltfMaterialFactors` in
 
 Name them `vertexMain` / `fragmentMain` / `computeMain` and mark them with `[shader("vertex")]`, `[shader("fragment")]`, `[shader("compute")]`. The build detects the stages from those attributes; the SDK errors if a declared entry name isn't found.
 
-A compute technique states its entry once via `TechniqueDescriptor.Compute("shader")`. What the compiled artifact ends up calling that entry internally is the backend's problem — Vulkan resolves the real SPIR-V entry from the module, so a toolchain that renames the sole entry to `main` is handled without the author knowing.
+A compute technique states its entry once via `TechniqueDescriptor.Compute("shader")` (with `sampleCompare:` when it reads a depth target by comparison, through `SampleCmpLevelZero`, since compute has no derivatives for `SampleCmp`). What the compiled artifact ends up calling that entry internally is the backend's problem — Vulkan resolves the real SPIR-V entry from the module, so a toolchain that renames the sole entry to `main` is handled without the author knowing.
 
 **Variants.** One source compiled again with macros defined, under a name of its own, is a `KaldraSlangVariant`, not a second file that defines the macro and includes the first:
 

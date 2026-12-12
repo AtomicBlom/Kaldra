@@ -126,6 +126,19 @@ foreach (var face in Enum.GetValues<CubeFace>())
 
 In Slang, sample along the offset from the light, and compare with that point's own depth on its face — `DepthConstants.X + DepthConstants.Y / max(|d.x|, |d.y|, |d.z|)` — in a `SamplerCubeShadow` (technique `SampleCompare: DepthCompare.LessOrEqual`) or by hand from a plain `SamplerCube`. A face's view is left-handed, which mirrors a triangle's winding, so draw the faces with `CullMode.None` (or the opposite cull mode on purpose).
 
+A compute pass compares too, for a shadow test over a buffer or a fog grid rather than a screen of fragments. Name the function on the compute technique and read with `SampleCmpLevelZero` (compute has no derivatives); the same works for a 2D shadow map's `Sampler2DShadow`:
+
+```csharp
+engine.DefineTechnique("lantern.seen", TechniqueDescriptor.Compute("lantern_seen", sampleCompare: DepthCompare.LessOrEqual));
+g.Compute("seen").Samples(cube).Reads(lantern).ReadWrites(seen)
+    .Dispatch(ctx => ctx.Dispatch("lantern.seen", groups, default, cubeOnly, seenOnly));
+```
+
+```slang
+SamplerCubeShadow lanternShadow;
+float lit = lanternShadow.SampleCmpLevelZero(d, reference); // d: the offset from the light; reference as above
+```
+
 ### Keep full-precision floats (`Rg32F`, `Rgba32F`)
 
 `Format.Rg32F` and `Format.Rgba32F` are two- and four-channel 32-bit float colour targets, for values `Rgba16F` rounds too far: world positions, exact accumulations, a pair of exact coordinates. Every backend renders into them, samples them and reads them back bit for bit.

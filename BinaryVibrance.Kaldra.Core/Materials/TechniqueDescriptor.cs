@@ -68,8 +68,14 @@ public readonly record struct TechniqueDescriptor(
 	/// <param name="shader">Logical shader name; the backend resolves it to bytecode + reflection.</param>
 	/// <param name="entry">The compute entry-point name as declared in the shader source.</param>
 	/// <param name="hasFragmentPush">True if the compute stage reads the inline scalar block (up to sixteen floats).</param>
-	public static TechniqueDescriptor Compute(string shader, string entry = DefaultComputeEntry, bool hasFragmentPush = false) =>
-		new(shader, VertexEntry: entry, FragmentEntry: entry, IsCompute: true, HasFragmentPush: hasFragmentPush);
+	/// <param name="sampleCompare">
+	/// The function a texture the shader reads by comparison compares by, as <see cref="SampleCompare"/> for a draw: a
+	/// <c>Sampler2DShadow</c> or <c>SamplerCubeShadow</c> read with <c>SampleCmpLevelZero</c> (compute has no derivatives,
+	/// so not <c>SampleCmp</c>) — a shadow map or a cube depth target tested from compute. Name it exactly when the shader
+	/// compares.
+	/// </param>
+	public static TechniqueDescriptor Compute(string shader, string entry = DefaultComputeEntry, bool hasFragmentPush = false, DepthCompare? sampleCompare = null) =>
+		new(shader, VertexEntry: entry, FragmentEntry: entry, IsCompute: true, HasFragmentPush: hasFragmentPush, SampleCompare: sampleCompare);
 
 	/// <summary>
 	/// The compute entry-point name for a technique built by <see cref="Compute"/> — an alias for

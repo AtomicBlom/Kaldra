@@ -1,3 +1,4 @@
+using BinaryVibrance.Kaldra.Core.Graph;
 using BinaryVibrance.Kaldra.Core.Materials;
 
 namespace BinaryVibrance.Kaldra.Tests;
@@ -27,6 +28,13 @@ public class TechniqueDescriptorTests
 		technique.FragmentEntry.ShouldBe("sum");
 		technique.VertexEntry.ShouldBe("sum");
 		technique.HasFragmentPush.ShouldBeTrue();
+	}
+
+	[Test]
+	public void Compute_carries_the_function_its_comparison_samplers_compare_by()
+	{
+		TechniqueDescriptor.Compute("lantern_seen", sampleCompare: DepthCompare.GreaterOrEqual).SampleCompare.ShouldBe(DepthCompare.GreaterOrEqual);
+		TechniqueDescriptor.Compute("lantern_seen").SampleCompare.ShouldBeNull();
 	}
 
 	[Test]
