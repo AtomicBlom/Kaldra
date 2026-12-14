@@ -98,6 +98,23 @@ public interface IHostControl
 	bool SetFullscreen(bool on) => false;
 
 	/// <summary>
+	/// Whether <see cref="SetPointerLocked"/> can lock the mouse pointer to the app: the desktop host can, through its
+	/// window. Defaults to false.
+	/// </summary>
+	bool CanLockPointer => false;
+
+	/// <summary>Whether the mouse pointer is locked to the app now. Defaults to false.</summary>
+	bool IsPointerLocked => false;
+
+	/// <summary>
+	/// Lock the mouse pointer to the app, or let it go. Locked, the pointer is hidden and held in the window, and its
+	/// position moves without bound by however far the mouse moves (raw motion where the platform has it), so
+	/// <c>PointerDelta</c> reads the mouse's movement for as long as it moves, as a first-person camera needs. Returns false
+	/// when the host can't (see <see cref="CanLockPointer"/>); defaults to that.
+	/// </summary>
+	bool SetPointerLocked(bool locked) => false;
+
+	/// <summary>
 	/// Open a file of the app's packaged content (its <c>KaldraContent</c> items) by its path under the content root, with
 	/// forward slashes, as <c>levels/1.json</c>: the desktop host reads the content folder beside the app, the Android host
 	/// the APK's assets. Throws <see cref="FileNotFoundException"/> for a path the app does not have. A host that packs no
