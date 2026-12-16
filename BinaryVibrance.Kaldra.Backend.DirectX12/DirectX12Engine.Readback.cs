@@ -136,7 +136,6 @@ public sealed unsafe partial class DirectX12Engine
 				Anonymous = new TextureCopyLocationUnion { SubresourceIndex = 0 }
 			};
 			_commandList.CopyTextureRegion(&dst, 0, 0, 0, &src, (Box*)null);
-			readback.Valid[index] = true;
 		}
 	}
 

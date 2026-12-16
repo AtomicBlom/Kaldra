@@ -624,13 +624,53 @@ public abstract class EngineBase : IEngine
 	/// <summary>Close the most recently opened scope — see <see cref="BeginLabel"/>.</summary>
 	protected abstract void EndLabel();
 
+	/// <summary>
+	/// Record the derived plan and hand it to the GPU, or abandon the whole frame. A backend calls this once from
+	/// <see cref="RenderFrame"/>, with its command buffer/list already open; anything that follows a submitted frame
+	/// (presenting it, writing out its capture) comes after the call.
+	/// <para>
+	/// An exception, whether a pass threw it or the recording or submission did, abandons the frame and not the engine: none
+	/// of what was recorded runs, <see cref="AbandonFrame"/> puts back what recording assumed it would, and the exception
+	/// goes on to the caller, who may catch it and render again. The frame rendered next is then recorded over this one, in
+	/// the same frame slot, as though this one had never begun.
+	/// </para>
+	/// </summary>
+	protected void RecordAndSubmitFrame()
+	{
+		try
+		{
+			RecordFrame();
+			SubmitFrame();
+		}
+		catch
+		{
+			AbandonFrame();
+			throw;
+		}
+	}
+
+	/// <summary>
+	/// Close the command stream <see cref="RecordFrame"/> recorded into and submit it. It throws only if the GPU was given
+	/// none of it: the frame is then abandoned as one a pass threw out of is.
+	/// </summary>
+	protected abstract void SubmitFrame();
+
+	/// <summary>
+	/// Drop the frame being recorded, which threw before any of it reached the GPU. A backend leaves its command stream
+	/// ready to be recorded again, releases what only this frame would have used, and puts back every record it keeps of
+	/// what the GPU holds that recording moved on: tracked resource states above all, and uploads, if they were commands in
+	/// the stream (<see cref="ForgetUploadedShadows"/>). A buffer the CPU wrote directly does hold the write, so that one
+	/// stands. Called for a frame stopped at any point, and it must not throw, which would hide the exception that
+	/// stopped it.
+	/// </summary>
+	protected abstract void AbandonFrame();
+
 	// ── The per-frame record spine, shared by every backend ──
 
 	/// <summary>
 	/// Record the derived plan for one frame: flush the app-writable buffer shadows, then walk
 	/// <see cref="BarrierPlan.Passes"/> emitting each pass's transitions, debug-label scope and timestamps around its
-	/// own recording, then the readback copies and the frame's tail. A backend calls this once from
-	/// <see cref="RenderFrame"/>, with its own command buffer/list already open, and fills in the hooks below.
+	/// own recording, then the readback copies and the frame's tail. A backend fills in the hooks below.
 	/// <para>
 	/// The value is the <em>order</em>, not the loop. Every step here has to happen in this sequence on every backend —
 	/// a pass's barriers before its timestamp because the barriers belong to the transition rather than the pass, the
@@ -640,7 +680,7 @@ public abstract class EngineBase : IEngine
 	/// only for as long as those copies stay independent.
 	/// </para>
 	/// </summary>
-	protected void RecordFrame()
+	private void RecordFrame()
 	{
 		// Bring this frame slot's copy of each app-writable buffer up to its last IEngine.Write, which is what makes that
 		// write persist: a static parameter is written once and an animated one per frame, and either way what the GPU
@@ -687,7 +727,7 @@ public abstract class EngineBase : IEngine
 		}
 		finally
 		{
-			// A pass that throws abandons the frame, not the engine: the caller may catch, release and render again.
+			// Cleared for a pass that throws too: the caller may catch, release and render again.
 			_recordingPass = null;
 		}
 

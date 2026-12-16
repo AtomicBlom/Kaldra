@@ -33,19 +33,7 @@ internal sealed partial class WebGpuEngine
 
 		// Everything the derived plan needs recording, in the order EngineBase fixes for every backend — which is also
 		// what moved this backend's readback copies ahead of its capture copy, matching the other two.
-		try
-		{
-			RecordFrame();
-			var commands = _writer.Finish();
-			WebGpuInterop.SubmitFrame(commands, _arena.Used);
-		}
-		catch
-		{
-			// The buffer uploads RecordFrame counted as caught up were only commands in this frame's stream, which is
-			// dropped unsubmitted, so the next frame must upload every buffer again.
-			ForgetUploadedShadows();
-			throw;
-		}
+		RecordAndSubmitFrame();
 
 		// Drive the async maps (started the frame after their copy submits, then polled to completion).
 		ServiceCapture();
@@ -54,6 +42,21 @@ internal sealed partial class WebGpuEngine
 		var errors = WebGpuInterop.TakeErrors();
 		if (!string.IsNullOrEmpty(errors))
 			KaldraLog.Error($"[webgpu] {errors}");
+	}
+
+	protected override void SubmitFrame()
+	{
+		var commands = _writer.Finish();
+		WebGpuInterop.SubmitFrame(commands, _arena.Used);
+	}
+
+	protected override void AbandonFrame()
+	{
+		// The buffer uploads RecordFrame counted as caught up were only commands in this frame's stream, which is dropped
+		// unsubmitted, so the next frame must upload every buffer again. The copies out of it were too.
+		ForgetUploadedShadows();
+		AbandonGraphReadbacks();
+		AbandonCapture();
 	}
 
 	// The shadows become queue-level WriteBuffer ops, which the replayer applies before every pass — so the last

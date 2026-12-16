@@ -40,6 +40,10 @@ internal sealed unsafe class DirectX12Transients : IDisposable
 		public ComPtr<ID3D12Resource> Resolve;
 		public ResourceStates ResolveState;
 		public readonly bool Resolves => Resolve.Handle is not null;
+
+		// State and ResolveState when the frame being recorded began (KeepStates)
+		public ResourceStates FrameStartState;
+		public ResourceStates FrameStartResolveState;
 	}
 
 	private readonly Target[][] _targets; // [slot][resourceId]
@@ -491,6 +495,30 @@ internal sealed unsafe class DirectX12Transients : IDisposable
 	}
 	public ResourceStates State(uint slot, int id) => At(slot, id).State;
 	public void SetState(uint slot, int id, ResourceStates state) => At(slot, id).State = state;
+
+	/// <summary>Note the state of everything a frame in <paramref name="slot"/> can use, before it is recorded, for
+	/// <see cref="RestoreStates"/>.</summary>
+	public void KeepStates(uint slot)
+	{
+		for (var id = 0; id < _isPersistent.Length; id++)
+		{
+			ref var target = ref _targets[SlotOf(slot, id)][id];
+			target.FrameStartState = target.State;
+			target.FrameStartResolveState = target.ResolveState;
+		}
+	}
+
+	/// <summary>Put back the states <see cref="KeepStates"/> noted: the frame recorded since is dropped, and none of its
+	/// transitions run.</summary>
+	public void RestoreStates(uint slot)
+	{
+		for (var id = 0; id < _isPersistent.Length; id++)
+		{
+			ref var target = ref _targets[SlotOf(slot, id)][id];
+			target.State = target.FrameStartState;
+			target.ResolveState = target.FrameStartResolveState;
+		}
+	}
 
 	private ResourceDesc BuildDesc(ResourceHandle resource)
 	{

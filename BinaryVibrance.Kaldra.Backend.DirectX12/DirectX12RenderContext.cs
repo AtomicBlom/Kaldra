@@ -133,6 +133,9 @@ internal sealed unsafe partial class DirectX12RenderContext : IRenderContext, ID
 		ForgetBindings();                 // a freshly reset command list has nothing bound
 	}
 
+	/// <summary>Drop the frame <see cref="BeginFrame"/> began, which is never submitted.</summary>
+	public void AbandonFrame() => _layerTargets.AbandonFrame(_slot);
+
 	/// <summary>
 	/// Bind <paramref name="baked"/>'s root signature and pipeline for a graphics draw, skipping whichever is already
 	/// bound. A draw list sorted by state — which is how an engine-fed list arrives — is mostly runs of draws sharing a

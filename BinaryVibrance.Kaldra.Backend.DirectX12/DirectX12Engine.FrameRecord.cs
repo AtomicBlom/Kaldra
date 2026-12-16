@@ -41,14 +41,9 @@ public sealed unsafe partial class DirectX12Engine
 
 		// Everything the derived plan needs recording, in the order EngineBase fixes for every backend.
 		var capturing = TakeCapturePath(CaptureLayoutOf(), _presentTarget.Format) is not null;
-		RecordFrame();
-
-		SilkMarshal.ThrowHResult(_commandList.Close());
-		// A mesh or texture created after the top of the frame (in a graph's prepare step) recorded its copy since the
-		// drain; it goes to the queue ahead of the frame that draws it.
-		_uploads.Flush();
-		var list = (ID3D12CommandList*)_commandList.Handle;
-		_ctx.GraphicsQueue.ExecuteCommandLists(1, &list);
+		_frameStartBackbufferState = _backbufferState[index];
+		_transients!.KeepStates(index);
+		RecordAndSubmitFrame();
 		_presentTarget.Present(_settings.VSync);
 
 		_fenceValue++;
@@ -63,6 +58,43 @@ public sealed unsafe partial class DirectX12Engine
 			CapturePath = null;
 		}
 	}
+
+	protected override void SubmitFrame()
+	{
+		SilkMarshal.ThrowHResult(_commandList.Close());
+		// A mesh or texture created after the top of the frame (in a graph's prepare step) recorded its copy since the
+		// drain; it goes to the queue ahead of the frame that draws it.
+		_uploads.Flush();
+		var list = (ID3D12CommandList*)_commandList.Handle;
+		_ctx.GraphicsQueue.ExecuteCommandLists(1, &list);
+
+		var index = RecordingIndex;
+		foreach (var readback in _readbacks)
+			readback.Valid[index] = true;
+		if (TimingActive)
+			_timingValid[index] = true;
+	}
+
+	// The slot stays current and its fence value unmoved, since nothing was presented or signalled, so the next frame
+	// records over this one. Constants and Storage copies stand, since the CPU wrote them straight into this slot's mapped
+	// buffers, and CapturePath still holds a requested capture for the next frame to take.
+	protected override void AbandonFrame()
+	{
+		// The slot's allocator cannot be reset under an open list. The result is not checked: Close reports here any error
+		// made while recording, and fails on a list SubmitFrame had already closed, and the list is closed either way.
+		_ = _commandList.Close();
+
+		// The transitions recorded never run, so everything is still in the state the last submitted frame left it in,
+		// which is the state the next frame's barriers have to name.
+		var index = RecordingIndex;
+		_backbufferState[index] = _frameStartBackbufferState;
+		_transients!.RestoreStates(index);
+		_context.AbandonFrame();
+		_ring.AbandonFrame();
+	}
+
+	// The recording slot's backbuffer state when its frame began, for AbandonFrame to put back.
+	private ResourceStates _frameStartBackbufferState;
 
 	// The slot this frame is recording into. Read by the hooks rather than threaded through them: the shared record
 	// spine deals in neutral terms, and the presentation index cannot advance mid-record (Present runs after Close).
@@ -115,7 +147,6 @@ public sealed unsafe partial class DirectX12Engine
 			return;
 		var index = RecordingIndex;
 		_commandList.ResolveQueryData(_timingHeap, QueryType.Timestamp, TimingBase, (uint)(2 * _timingPassCount), _timingReadback[index], 0);
-		_timingValid[index] = true;
 	}
 
 	// Copy the present target out before the final transitions, which then run from COPY_SOURCE because

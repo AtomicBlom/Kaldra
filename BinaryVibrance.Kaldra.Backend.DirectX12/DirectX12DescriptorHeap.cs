@@ -96,6 +96,13 @@ internal sealed unsafe class DirectX12DescriptorHeap : IDisposable
 	}
 
 	/// <summary>
+	/// Drop the frame <see cref="BeginFrame"/> began, which is never submitted. A retired heap is released by how many
+	/// frames have begun since, as each waited for an earlier one to finish; this one's slot is begun again without the GPU
+	/// having finished anything more, so it must not count.
+	/// </summary>
+	public void AbandonFrame() => _frame--;
+
+	/// <summary>
 	/// Reserve <paramref name="count"/> contiguous descriptors for the lifetime of the engine and return the index of
 	/// the range. Write the views through <see cref="PersistentCpu"/>, then publish them with
 	/// <see cref="CommitPersistent"/>. Persistent ranges survive <see cref="BeginFrame"/> and survive growth, so a
