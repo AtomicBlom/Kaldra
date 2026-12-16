@@ -152,7 +152,7 @@ internal sealed unsafe partial class VulkanEngine
 		{
 			SType = StructureType.SemaphoreSubmitInfo,
 			Semaphore = _imageAvailable[_currentFrame],
-			StageMask = PipelineStageFlags2.ColorAttachmentOutputBit,
+			StageMask = AcquireWaitStage,
 		};
 		SemaphoreSubmitInfo signalInfo = new()
 		{
@@ -410,7 +410,7 @@ internal sealed unsafe partial class VulkanEngine
 			// transition would have: the state the graph's last writer actually left the target in. Assuming
 			// ColorAttachmentOptimal is wrong the moment the terminal pass isn't a colour write (a compute
 			// post-process leaves it in General), and a wrong old layout discards the frame being captured.
-			var from = VulkanStateMapping.For(PresentFromState(present));
+			var from = PresentTargetSourceScope(PresentFromState(present));
 			var copy = VulkanStateMapping.For(ResourceState.CopySource);
 			// Queued and flushed on the spot, not batched: the copy below reads the image immediately.
 			QueueImageBarrier(image.Image, range,
