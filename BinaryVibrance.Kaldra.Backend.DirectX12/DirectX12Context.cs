@@ -69,7 +69,7 @@ internal sealed unsafe class DirectX12Context : IDisposable
 		{
 			if (D3D12.GetDebugInterface(out ComPtr<ID3D12Debug> debug) >= 0 && debug.Handle is not null)
 			{
-				debug.EnableDebugLayer();
+				DirectX12DebugLayer.Acquire(debug);
 				_debug = debug;
 				factoryFlags = 0x1; // DXGI_CREATE_FACTORY_DEBUG — surfaces DXGI-side messages too
 
@@ -295,6 +295,9 @@ internal sealed unsafe class DirectX12Context : IDisposable
 		Device.Dispose();
 		Factory.Dispose();
 		if (_debug.Handle is not null)
+		{
+			DirectX12DebugLayer.Release(_debug); // after the device, which the layer can't be turned off under
 			_debug.Dispose();
+		}
 	}
 }
