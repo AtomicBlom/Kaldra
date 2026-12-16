@@ -21,6 +21,9 @@ Reference [`BinaryVibrance.Kaldra.Sdk`](https://www.nuget.org/packages/BinaryVib
 KaldraApplication.Run(new MyApp(), args);
 ```
 
+A page has no command line, so `args` is empty. `AppArgs` is whatever is passed to `Run`, so an app that takes options can
+make them of the page's address instead.
+
 A page of your own calls the boot helper with its own canvas:
 
 ```js

@@ -61,6 +61,9 @@ public sealed partial class WebAppHost : IAppHost
 	// with none
 	private static string? _pastedText;
 
+	// What the app gave KaldraApplication.Run. The page has no command line, so it's whatever the app made of the page.
+	private static string[] _args = [];
+
 	// Told with the rest of the input, so it changes between the moves made before and after it
 	private static bool _isPointerLocked;
 
@@ -75,8 +78,9 @@ public sealed partial class WebAppHost : IAppHost
 
 	public void Run(KaldraApplication app, string[] args)
 	{
-		// Nothing to do: a browser app can't block, and the app instance is already published as
+		// Nothing to start: a browser app can't block, and the app instance is already published as
 		// KaldraApplication.Current by Run. The JS boot helper calls StartApp(canvas) to bring the device up.
+		_args = args;
 	}
 
 	/// <summary>
@@ -119,7 +123,7 @@ public sealed partial class WebAppHost : IAppHost
 		}
 
 		var app = (IHostedApplication)KaldraApplication.Current!;
-		app.SetArgs([]); // the browser host has no command-line surface; apps read options from the page/query instead
+		app.SetArgs(_args);
 		var options = app.ReadOptions();
 
 		// Bring the device up (async) before creating the engine — every later WebGPU call is synchronous, so the
