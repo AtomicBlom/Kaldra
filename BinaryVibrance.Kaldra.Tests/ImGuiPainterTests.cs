@@ -62,14 +62,18 @@ public class ImGuiPainterTests
 	// Render frames, building ImGui's draw data before each, and capture the last.
 	private static (int Width, byte[] Rgba) Capture(IEngine engine, int frames)
 	{
-		var red = ImGui.GetColorU32(new Vector4(1f, 0f, 0f, 1f));
+		// The corners go to ImGui by pointer and the colour ready-packed, because AddRectFilled and GetColorU32 take ImVec2
+		// and ImVec4 by value, which doesn't work on Windows on Arm: .NET passes them in floating-point registers, and
+		// ImGui.NET's cimgui.dll, built with MSVC, reads them from integer ones.
+		const uint red = 0xFF0000FF; // ImGui packs a colour as ABGR
+		Vector2[] corners = [new(0, 0), new(W / 2, 0), new(W / 2, H / 2), new(0, H / 2)];
 		var path = Path.Combine(Path.GetTempPath(), $"kaldra-imgui-painter-{Guid.NewGuid():N}.png");
 		try
 		{
 			for (var frame = 1; frame <= frames; frame++)
 			{
 				ImGui.NewFrame();
-				ImGui.GetForegroundDrawList().AddRectFilled(Vector2.Zero, new Vector2(W / 2, H / 2), red);
+				ImGui.GetForegroundDrawList().AddConvexPolyFilled(ref corners[0], corners.Length, red);
 				ImGui.Render();
 				if (frame == frames)
 					engine.RequestCapture(path);
