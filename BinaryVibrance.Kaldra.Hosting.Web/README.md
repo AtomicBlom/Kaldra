@@ -10,7 +10,7 @@
 ## What's included
 
 - `WebAppHost` — an `IAppHost` with two `[JSExport]`s the JS boot helper calls: `StartApp(canvasSelector)`, which brings the device up on the page's canvas (an embedder owns their own `<canvas>`), and `Frame(timestamp)`, one frame
-- `kaldra-boot.js` — a reusable boot helper (static web asset at `_content/BinaryVibrance.Kaldra.Hosting.Web/kaldra-boot.js`) both the default shell and an embedder's own page can call: `runKaldra({ canvas, threads, captureKeys })`
+- `kaldra-boot.js` — a reusable boot helper (static web asset at `_content/BinaryVibrance.Kaldra.Hosting.Web/kaldra-boot.js`) both the default shell and an embedder's own page can call: `runKaldra({ canvas, threads, captureKeys, onProgress })`
 - A default `index.html` + `main.js`, injected into the app's `wwwroot` root only when the app authored none of its own (opt out by authoring your own `wwwroot/index.html`)
 
 ## Usage
@@ -72,6 +72,43 @@ the address bar. The app is sent every key either way. To leave every key to the
 ```js
 await runKaldra({ canvas: '#kaldra-canvas', captureKeys: false });
 ```
+
+## Loading
+
+A page's `#status` element, if it has one, says how far loading has got. A page that would rather draw a bar can listen:
+
+```js
+await runKaldra({
+	canvas: '#kaldra-canvas',
+	onProgress: ({ stage, loaded, total }) => { bar.value = loaded / total; },
+});
+```
+
+`stage` is `"runtime"` while the .NET runtime and the app come, counted in files (it finds
+more to fetch as it goes, so `total` grows and a bar can step back), then `"content"` for the app's content,
+counted in bytes. An app with no content to fetch ahead has only the first.
+
+## Content
+
+The app's `KaldraContent` items are published as files in a `content` folder beside the page, and `OpenContent`,
+`ReadContent` and `ReadContentAsync` read them as on any host. A browser can only fetch files, and `OpenContent` can't wait
+for one, so the host fetches them all after the device comes up and before the app's `LoadContent`, and holds them for as long as the page is open.
+The frame loop starts after, so a page shows something of its own meanwhile (see [Loading](#loading)).
+
+Leave what's big and not needed at the start until it's wanted:
+
+```xml
+<KaldraContent Include="Content\**" Exclude="Content\music\**" />
+<KaldraContent Include="Content\music\**" Load="OnDemand" />
+```
+
+`ReadContentAsync` fetches those when it's called, each time, and the host doesn't hold them. (A path is taken from where its
+item's wildcard starts, so that second line makes `Content\music\theme.ogg` just `theme.ogg`.) Opening one with
+`OpenContent` throws.
+
+The app knows the hash of every file it was built with. It's part of the URL, so a server may let browsers cache content for
+as long as it likes, and the browser checks what comes against it, so a half-finished deploy stops with an error instead of
+loading the wrong files.
 
 ## Clipboard
 

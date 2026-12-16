@@ -5,7 +5,7 @@
 // (see WebGpuCommandWriter.cs) replayed here into a single command encoder. So the WASM↔JS boundary is
 // crossed once per frame, not once per draw.
 
-const PROTOCOL_VERSION = 2;
+const PROTOCOL_VERSION = 3;
 const MAGIC = 0x4C574742; // 'LWGB'
 
 // ── Handle tables (order must match WebGpuHandleAllocator's table ids) ──
@@ -509,6 +509,74 @@ export function getLocationSearch() { return globalThis.location?.search ?? ""; 
 // Mirrors an error's full formatted text (message + stack trace + inner exceptions) to devtools, for interactive
 // debugging — the on-page #status line carries the same text so headless captures see it too.
 export function consoleError(text) { console.error(text); }
+
+// ── Loading: how far it's got, and the app's packaged content for the host's IHostControl ──
+
+// What runKaldra's onProgress gave, if anything, to hear how far loading has got.
+let progressListener = null;
+export function setProgressListener(listener) { progressListener = listener; }
+
+// Says how far a stage of loading has got, on the status line and to the page: "runtime" counts files, "content" bytes.
+export function reportProgress(stage, loaded, total) {
+	const percent = total > 0 ? Math.floor(100 * loaded / total) : 100;
+	setStatus(`loading ${stage === "runtime" ? ".NET runtime" : stage}… ${percent}%`);
+	progressListener?.({ stage, loaded, total });
+}
+
+const contentProgress = { loaded: 0, total: 0 };
+
+// How many bytes of content the host fetches before the app loads.
+export function expectContent(size) {
+	contentProgress.loaded = 0;
+	contentProgress.total = size;
+	if (size > 0) reportProgress("content", 0, size);
+}
+
+// Files fetched and not yet taken, by the number the host gave each. A fetch can't answer C# with bytes, so they wait here
+// for takeContent to copy them straight into the array C# makes for them.
+const fetchedContent = new Map();
+
+// Fetches a file of the content folder beside the page. The hash (SHA-256, base64) is the file's the app was built with: in
+// the URL, so no cache answers with another version of it, and checked here, so a stale or half-finished deploy says so
+// instead of loading the wrong thing. (fetch can check it itself, but then gives none of the file until all of it has come,
+// and says nothing of how far it's got.)
+export async function fetchContent(id, path, hash, size, countsAsProgress) {
+	const url = new URL(`content/${path.split("/").map(encodeURIComponent).join("/")}`, document.baseURI);
+	url.searchParams.set("v", hash);
+	const bytes = new Uint8Array(size);
+	let length = 0;
+	try {
+		const response = await fetch(url);
+		if (!response.ok)
+			throw new Error(`${response.status} ${response.statusText}`);
+		const reader = response.body.getReader();
+		for (let chunk; !(chunk = await reader.read()).done;) {
+			if (length + chunk.value.length <= size)
+				bytes.set(chunk.value, length);
+			length += chunk.value.length;
+			if (length > size) {
+				reader.cancel();
+				break;
+			}
+			if (countsAsProgress)
+				reportProgress("content", contentProgress.loaded += chunk.value.length, contentProgress.total);
+		}
+	} catch (e) {
+		throw new Error(`The content at '${path}' couldn't be fetched: ${e?.message ?? e}`);
+	}
+	if (length !== size || await sha256(bytes) !== hash)
+		throw new Error(`The content at '${path}' isn't the file this app was built with. Is the site halfway through an update?`);
+	fetchedContent.set(id, bytes);
+}
+
+async function sha256(bytes) {
+	return btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))));
+}
+
+export function takeContent(id, destination) {
+	destination.set(fetchedContent.get(id));
+	fetchedContent.delete(id);
+}
 
 // ── Clipboard and files, for the host's IHostControl ──
 

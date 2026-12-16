@@ -117,9 +117,23 @@ public interface IHostControl
 	/// <summary>
 	/// Open a file of the app's packaged content (its <c>KaldraContent</c> items) by its path under the content root, with
 	/// forward slashes, as <c>levels/1.json</c>: the desktop host reads the content folder beside the app, the Android host
-	/// the APK's assets. Throws <see cref="FileNotFoundException"/> for a path the app does not have. A host that packs no
-	/// content throws <see cref="NotSupportedException"/>.
+	/// the APK's assets, and the browser host what it fetched before the app loaded (<see cref="FetchedContent"/>). Throws
+	/// <see cref="FileNotFoundException"/> for a path the app does not have. A host that packs no content throws
+	/// <see cref="NotSupportedException"/>.
 	/// </summary>
 	Stream OpenContent(string path) =>
 		throw new NotSupportedException("This host does not read packaged content.");
+
+	/// <summary>
+	/// Read a whole file of the app's packaged content without holding up the caller. Throws, in the task, as
+	/// <see cref="OpenContent"/> does. Defaults to reading what that opens on the thread pool; a host that fetches content
+	/// fetches it here.
+	/// </summary>
+	Task<byte[]> ReadContentAsync(string path) => Task.Run(() =>
+	{
+		using var stream = OpenContent(path);
+		using var bytes = new MemoryStream();
+		stream.CopyTo(bytes);
+		return bytes.ToArray();
+	});
 }

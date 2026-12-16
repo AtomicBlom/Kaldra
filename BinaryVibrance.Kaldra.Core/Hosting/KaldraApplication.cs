@@ -238,9 +238,14 @@ public abstract class KaldraApplication : IHostedApplication
 	/// <summary>
 	/// Open a file of the app's packaged content by its path under the content root: the files the project lists as
 	/// <c>KaldraContent</c>, which the Kaldra SDK packs where each host reads them (a <c>content</c> folder beside a desktop app,
-	/// an Android APK's assets). The path is relative, with forward slashes, matching the file's case exactly, as
+	/// an Android APK's assets, files beside a browser app's page). The path is relative, with forward slashes, matching the file's case exactly, as
 	/// <c>levels/1.json</c> for <c>Content\levels\1.json</c> under <c>&lt;KaldraContent Include="Content\**" /&gt;</c>.
 	/// Throws <see cref="FileNotFoundException"/> for a file the app does not have.
+	/// <para>
+	/// A browser can only fetch files, so its host fetches them all before <see cref="LoadContent"/>. List what's big and not
+	/// needed at the start with <c>Load="OnDemand"</c> and read it with <see cref="ReadContentAsync"/>, which fetches it then, on
+	/// the hosts that fetch; opening it here throws on those.
+	/// </para>
 	/// </summary>
 	protected Stream OpenContent(string path) => _host.OpenContent(ContentPath(path));
 
@@ -255,19 +260,9 @@ public abstract class KaldraApplication : IHostedApplication
 
 	/// <summary>
 	/// Read a whole file of the app's packaged content (see <see cref="OpenContent"/>) off the calling thread, for loading
-	/// while frames keep running.
+	/// while frames keep running. In the browser it fetches the file if it's listed as <c>Load="OnDemand"</c>.
 	/// </summary>
-	protected Task<byte[]> ReadContentAsync(string path)
-	{
-		var checkedPath = ContentPath(path); // a bad path fails at the call, not inside the task
-		return Task.Run(() =>
-		{
-			using var stream = _host.OpenContent(checkedPath);
-			using var bytes = new MemoryStream();
-			stream.CopyTo(bytes);
-			return bytes.ToArray();
-		});
-	}
+	protected Task<byte[]> ReadContentAsync(string path) => _host.ReadContentAsync(ContentPath(path)); // a bad path fails at the call, not inside the task
 
 	// A content path is relative and stays under the content root: forward slashes, no leading slash, no "..".
 	private static string ContentPath(string path)

@@ -60,6 +60,10 @@ public sealed partial class WebAppHost : IAppHost
 	// with none
 	private static string? _pastedText;
 
+	// The app's packaged content, there from before the app first has a host to ask for it
+	private static FetchedContent? _content;
+	private static int _fetches;
+
 	// Capture mode (?capture=<name>): a frozen 1/60 s clock and a one-shot grab at a fixed frame, so a headless
 	// browser capture is deterministic and pixel-comparable with a desktop reference.
 	private const double CaptureDelta = 1.0 / 60.0;
@@ -142,6 +146,11 @@ public sealed partial class WebAppHost : IAppHost
 		var backend = new WebGpuBackend();
 		var engine = backend.Create(surface, width, height, settings);
 		_engine = engine;
+
+		// The app may open any of its content as it loads, at once, which a browser can't fetch at once.
+		_content = new FetchedContent(ReadContentManifest(), FetchContentAsync);
+		ExpectContent(_content.AheadSize);
+		await _content.FetchAheadAsync();
 
 		app.Load(engine, Host);
 		// The host reports the initial size and safe area before the first frame, exactly like every later resize.
@@ -303,6 +312,10 @@ public sealed partial class WebAppHost : IAppHost
 			return true;
 		}
 
+		public Stream OpenContent(string path) => _content!.Open(path);
+
+		public Task<byte[]> ReadContentAsync(string path) => _content!.ReadAsync(path);
+
 		[SupportedOSPlatform("browser")]
 		public bool CanFullscreen => CanFullscreenJs();
 
@@ -318,6 +331,26 @@ public sealed partial class WebAppHost : IAppHost
 			SetFullscreenJs(on);
 			return true;
 		}
+	}
+
+	// The list of the app's KaldraContent that the Kaldra SDK builds into it, or nothing for an app with none.
+	private static string ReadContentManifest()
+	{
+		using var stream = Assembly.GetEntryAssembly()?.GetManifestResourceStream(FetchedContent.ManifestName);
+		if (stream is null)
+			return "";
+		using var reader = new StreamReader(stream);
+		return reader.ReadToEnd();
+	}
+
+	[SupportedOSPlatform("browser")]
+	private static async Task<byte[]> FetchContentAsync(FetchedContentFile file)
+	{
+		var id = Interlocked.Increment(ref _fetches);
+		await FetchContent(id, file.Path, file.Hash, file.Size, countsAsProgress: !file.IsOnDemand);
+		var bytes = new byte[file.Size];
+		TakeContent(id, bytes);
+		return bytes;
 	}
 
 	// Resolve a shader artifact (e.g. "triangle.wgsl" / "triangle.wgsl.json") from the application's own assembly,
@@ -426,6 +459,20 @@ public sealed partial class WebAppHost : IAppHost
 	[JSImport("consoleError", Module)]
 	[SupportedOSPlatform("browser")]
 	private static partial void ConsoleError(string text);
+
+	// Says how many bytes of content are to come before the app loads, for the page to show how far it's got
+	[JSImport("expectContent", Module)]
+	[SupportedOSPlatform("browser")]
+	private static partial void ExpectContent([JSMarshalAs<JSType.Number>] long size);
+
+	// Fetches a file of the app's content, which the page keeps under id until TakeContent
+	[JSImport("fetchContent", Module)]
+	[SupportedOSPlatform("browser")]
+	private static partial Task FetchContent(int id, string path, string hash, int size, bool countsAsProgress);
+
+	[JSImport("takeContent", Module)]
+	[SupportedOSPlatform("browser")]
+	private static partial void TakeContent(int id, [JSMarshalAs<JSType.MemoryView>] Span<byte> destination);
 
 	// Queue the page's DOM/Gamepad-API input and resizes for TakeHostEvents, rather than calling into C# as they come
 	[JSImport("startHostEventQueue", Module)]
