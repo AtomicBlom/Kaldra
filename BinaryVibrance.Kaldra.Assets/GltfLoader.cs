@@ -55,10 +55,15 @@ public static class GltfLoader
 		// a multiply-referenced mesh only once. A SKINNED mesh is positioned by its skin's joints, so per the
 		// glTF spec the node transform is ignored and its bind-pose geometry stays mesh-local; emit it once.
 		var emittedSkinned = new HashSet<GltfMesh>();
+		var markers = new List<ModelMarker>();
 		foreach (var node in model.LogicalNodes)
 		{
 			if (node.Mesh is not { } mesh)
+			{
+				if (node.Name is { Length: > 0 } name && !node.IsSkinJoint)
+					markers.Add(new ModelMarker(name, node.WorldMatrix));
 				continue;
+			}
 
 			if (gltfSkin is not null && node.Skin == gltfSkin)
 			{
@@ -76,6 +81,7 @@ public static class GltfLoader
 			Primitives = primitives,
 			Skeleton = skeleton,
 			Clips = skeleton is not null ? BuildClips(model, nodeToJoint) : [],
+			Markers = markers,
 		};
 
 		// Flatten one mesh into drawable primitives. For a static mesh, world != null bakes the node placement

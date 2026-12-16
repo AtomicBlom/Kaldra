@@ -17,4 +17,10 @@ public sealed class LoadedModel
 
 	/// <summary>The model's animation clips, in glTF order; empty when unrigged or unanimated.</summary>
 	public IReadOnlyList<AnimationClip> Clips { get; init; } = [];
+
+	/// <summary>
+	/// The places the model names: its nodes that hold no mesh and aren't joints, in glTF order. A modelling tool's empties
+	/// come through as these.
+	/// </summary>
+	public IReadOnlyList<ModelMarker> Markers { get; init; } = [];
 }
