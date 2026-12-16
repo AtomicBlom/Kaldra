@@ -763,10 +763,15 @@ export function startInputHandlers(onPointerMove, onGamepadButton, onGamepadAxis
 	}
 	const isTouch = e => e.pointerType === "touch" && onTouch;
 
+	// Each PointerEvent.button's bit in PointerEvent.buttons
+	const BUTTON_HELD = [1, 4, 2, 8, 16, 32];
 	target.addEventListener("pointermove", e => {
 		const [x, y] = toDevice(e);
 		if (isTouch(e)) { pendingTouches.set(e.pointerId, [x, y]); return; }
 		pendingMove = [x, y, pointerKind(e.pointerType)];
+		// pointerdown is only for the first button down and pointerup for the last one up: between them, a button pressed
+		// or let go while another is held comes as a move that names it
+		if (e.button >= 0) button(e, (e.buttons & BUTTON_HELD[e.button]) !== 0);
 	});
 	const button = (e, down) => {
 		const [x, y] = toDevice(e);
