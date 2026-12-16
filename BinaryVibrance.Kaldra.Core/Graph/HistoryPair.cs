@@ -11,6 +11,11 @@ namespace BinaryVibrance.Kaldra.Core.Graph;
 /// swapchain, so a shader must be told to ignore it then. It is only ever sampled; writing it is an error, as is
 /// sampling it in a graph where no pass writes <see cref="Current"/>.
 /// </para>
+/// <para>
+/// Until a pass writes it, <see cref="Current"/> holds the image from two frames ago, so sampling it or blending onto it
+/// (<c>.Blends</c>) before then is an error. A compute pass that <c>.ReadWrites</c> it first can't be caught that way,
+/// since that is also how it writes: its shader must not read a texel of <see cref="Current"/> it hasn't written.
+/// </para>
 /// </summary>
 /// <param name="Previous">What was written into <paramref name="Current"/> last frame.</param>
 /// <param name="Current">This frame's image: written by a raster pass (<c>.Writes</c>) or a compute pass

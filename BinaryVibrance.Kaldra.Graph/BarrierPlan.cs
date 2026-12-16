@@ -141,7 +141,8 @@ public sealed class BarrierPlan
 						load = LoadAction.DontCare;     // non-colour, non-depth first write (buffers etc.)
 					else
 						load = LoadAction.Load;         // write over an already-populated target
-														// What persists is read by a later frame, which this frame's usage walk can't see
+
+					// What persists is read by a later frame, which this frame's usage walk can't see
 					var consumedAfterTheFrame = id == presentId || readbackIds.Contains(id) || use.Resource.Persists;
 					var store = use.IsReadOnlyAttachment
 						? StoreAction.DontCare

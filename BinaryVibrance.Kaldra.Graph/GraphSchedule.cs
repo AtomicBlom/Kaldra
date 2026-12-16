@@ -118,6 +118,11 @@ public sealed class GraphSchedule
 				if (access.Resource is ColorHandle { LastFrameOf: { } current } && access.Kind.Writes())
 					errors.Add($"Pass '{passes[i].Name}' writes '{access.Resource.Name}', which holds last frame's '{current.Name}' and can only be sampled. Write '{current.Name}' instead.");
 
+				// A blend keeps what is there, and until a pass writes this frame's image that is the frame before last's
+				if (access.Kind == AccessKind.Blend && histories.TryGetValue(access.Resource.Id, out var lastFrame)
+					&& state.GetValueOrDefault(access.Resource.Id) is not { LastWriter: >= 0 })
+					errors.Add($"Pass '{passes[i].Name}' blends onto '{access.Resource.Name}' before any pass writes it this frame, which would accumulate onto the image from two frames ago. Write it first (.Writes), sampling '{lastFrame.Name}' to carry last frame's over.");
+
 				if (access.Kind.Reads())
 					reads[access.Resource.Id] = access.Resource;
 				if (access.Kind.Writes())

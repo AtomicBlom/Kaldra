@@ -83,6 +83,27 @@ public class HistoryPairTests
 		}).ShouldContain("Sample 'light.previous'");
 
 	[Test]
+	public void Blending_onto_this_frames_image_before_it_is_written_is_refused() =>
+		Refused(g =>
+		{
+			var (previous, current) = g.History("light", Format.Rgba16F);
+			g.Pass("blend").Samples(previous).Blends(current).Draw(_ => { });
+		}).ShouldContain("blends onto 'light' before any pass writes it");
+
+	[Test]
+	public void Blending_onto_this_frames_image_once_it_is_written_keeps_what_was_written()
+	{
+		var plan = BarrierPlan.Derive(GraphSchedule.Derive(RenderGraph.Define(g =>
+		{
+			var (previous, current) = g.History("light", Format.Rgba16F);
+			g.Pass("carry").Samples(previous).Writes(current).Draw(_ => { });
+			g.Pass("add").Blends(current).Draw(_ => { });
+		})));
+
+		plan.Passes.Select(p => p.Attachments.Single().Load).ShouldBe([LoadAction.Clear, LoadAction.Load]);
+	}
+
+	[Test]
 	public void Sampling_last_frames_image_when_nothing_writes_this_frames_is_refused() =>
 		Refused(g =>
 		{

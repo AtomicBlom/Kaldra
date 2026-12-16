@@ -84,6 +84,8 @@ for (var i = 0; i < iterations; i++)
 }
 ```
 
+That works within a frame. From one frame to the next it can't: the graph is built once and cached, so its handles are the same every frame. An image a pass samples as it was last frame while writing this frame's (temporal accumulation, temporal antialiasing) is a `g.History`: a `Previous` and a `Current` handle whose two images the engine trades after each frame. The graph still follows the handles; only the images behind them move.
+
 ## Fail loud, never silently degrade
 
 A backend mapping switch throws on a value it doesn't map rather than guessing. An API that over-promises throws at derive time rather than quietly doing the wrong thing. A device missing a required feature is rejected at engine creation, not worked around. The design would rather stop with a clear error than ship a subtly wrong frame.
