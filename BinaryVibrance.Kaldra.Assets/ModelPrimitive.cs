@@ -17,6 +17,12 @@ public sealed class ModelPrimitive
 	public ModelMaterial? Material { get; init; }
 
 	/// <summary>
+	/// The material's colour and other scalars, there even where it has no textures and <see cref="Material"/> is null: a
+	/// model coloured by plain materials has only these. The glTF defaults where the primitive has no material.
+	/// </summary>
+	public ModelMaterial Factors { get; init; } = new();
+
+	/// <summary>
 	/// The same geometry in the skinned layout (<see cref="SkinnedVertex"/> — position/normal/uv/tangent + bone
 	/// indices + weights) when the primitive's node carries a skin; null for a static primitive. The
 	/// <see cref="Vertices"/> field always holds the bind-pose geometry too, so a consumer can ignore skinning.
