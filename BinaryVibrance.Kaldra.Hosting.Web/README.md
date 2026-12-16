@@ -120,6 +120,17 @@ same frame as its keydown, so an app that reads the clipboard when it sees Ctrl+
 true once the page has the text, as the desktop's does once the clipboard has it; the write itself is asynchronous here,
 and the browser can still refuse it.
 
+## Mouse look
+
+`SetPointerLocked(true)` asks the browser for pointer lock, which hides the mouse and lets `Input.PointerDelta` read its
+movement without an edge to stop at. Unlike on the desktop, the browser has the last word:
+
+- Ask from the player's input (a click, a key). The pointer is locked a moment later, if the browser agrees.
+- Esc always lets it go, and the app doesn't get that Esc as a key. So does leaving the page. Read `IsPointerLocked` each
+  frame rather than remembering what was asked for.
+- For about a second after the player's Esc the browser refuses to lock it again. A refusal is logged to the console.
+- An iframe with a `sandbox` attribute needs `allow-pointer-lock` in it.
+
 ## Trying it locally
 
 `dotnet run --file tools/kaldra-serve.cs -- <publish dir> [--port 5080] [--no-isolation]` serves a published app as a host

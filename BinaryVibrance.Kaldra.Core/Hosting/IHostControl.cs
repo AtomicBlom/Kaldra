@@ -99,7 +99,7 @@ public interface IHostControl
 
 	/// <summary>
 	/// Whether <see cref="SetPointerLocked"/> can lock the mouse pointer to the app: the desktop host can, through its
-	/// window. Defaults to false.
+	/// window, and the browser host can on a device with a mouse or the like. Defaults to false.
 	/// </summary>
 	bool CanLockPointer => false;
 
@@ -109,8 +109,11 @@ public interface IHostControl
 	/// <summary>
 	/// Lock the mouse pointer to the app, or let it go. Locked, the pointer is hidden and held in the window, and its
 	/// position moves without bound by however far the mouse moves (raw motion where the platform has it), so
-	/// <c>PointerDelta</c> reads the mouse's movement for as long as it moves, as a first-person camera needs. Returns false
-	/// when the host can't (see <see cref="CanLockPointer"/>); defaults to that.
+	/// <c>PointerDelta</c> reads the mouse's movement for as long as it moves, as a first-person camera needs. The browser asks
+	/// the page, as for <see cref="SetFullscreen"/>: it must follow soon after the user's input, the pointer is locked a
+	/// moment later if the browser agrees, and the user can always take it back with Esc, so read
+	/// <see cref="IsPointerLocked"/> rather than remembering. Returns false when the host can't (see
+	/// <see cref="CanLockPointer"/>); defaults to that.
 	/// </summary>
 	bool SetPointerLocked(bool locked) => false;
 

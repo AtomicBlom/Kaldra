@@ -55,10 +55,14 @@ public sealed partial class WebAppHost : IAppHost
 	private const int HostEventPaste = 7;
 	private const int HostEventTouch = 8;
 	private const int HostEventGamepadId = 9;
+	private const int HostEventPointerLock = 10;
 
 	// The text of a paste the page queued among this frame's events, which GetClipboardText answers with; null in a frame
 	// with none
 	private static string? _pastedText;
+
+	// Told with the rest of the input, so it changes between the moves made before and after it
+	private static bool _isPointerLocked;
 
 	// The app's packaged content, there from before the app first has a host to ask for it
 	private static FetchedContent? _content;
@@ -246,6 +250,7 @@ public sealed partial class WebAppHost : IAppHost
 					case HostEventInput: input.OnEvent(a, b, c); break;
 					case HostEventKey: input.OnKey((int)a, b != 0); break;
 					case HostEventGamepadId: input.OnGamepadId(a, GetGamepadId((int)a)); break;
+					case HostEventPointerLock: _isPointerLocked = a != 0; break;
 					case HostEventResize: resized = true; break;
 					case HostEventPaste: _pastedText = GetPastedText() is { Length: > 0 } text ? text : null; break;
 				}
@@ -329,6 +334,21 @@ public sealed partial class WebAppHost : IAppHost
 			if (!CanFullscreenJs())
 				return false;
 			SetFullscreenJs(on);
+			return true;
+		}
+
+		[SupportedOSPlatform("browser")]
+		public bool CanLockPointer => CanLockPointerJs();
+
+		public bool IsPointerLocked => _isPointerLocked;
+
+		// Asked, not done, as fullscreen is; IsPointerLocked changes in the frame that hears of it
+		[SupportedOSPlatform("browser")]
+		public bool SetPointerLocked(bool locked)
+		{
+			if (!CanLockPointerJs())
+				return false;
+			SetPointerLockedJs(locked);
 			return true;
 		}
 	}
@@ -524,6 +544,15 @@ public sealed partial class WebAppHost : IAppHost
 	[JSImport("setFullscreen", Module)]
 	[SupportedOSPlatform("browser")]
 	private static partial void SetFullscreenJs(bool on);
+
+	[JSImport("canLockPointer", Module)]
+	[SupportedOSPlatform("browser")]
+	private static partial bool CanLockPointerJs();
+
+	// Async on the JS side (the browser answers later); nothing waits on it
+	[JSImport("setPointerLocked", Module)]
+	[SupportedOSPlatform("browser")]
+	private static partial void SetPointerLockedJs(bool locked);
 
 	// Async on the JS side (the save dialog); nothing waits on it
 	[JSImport("saveFile", Module)]
