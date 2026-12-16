@@ -18,34 +18,35 @@ internal sealed unsafe partial class VulkanEngine
 
 		DrainShaderReloads(); // pick up any hot-reloaded shaders before recording this frame
 
-		_vk.WaitForFences(_ctx.Device, 1, in _inFlight[_currentFrame], true, ulong.MaxValue);
+		// Only a frame that was submitted signals the slot's fence, so it is waited on only while that frame may still be
+		// running: a submission that failed leaves the fence reset with nothing to signal it.
+		if (_slotFrame[_currentFrame] > _completedFrame)
+			_vk.WaitForFences(_ctx.Device, 1, in _inFlight[_currentFrame], true, ulong.MaxValue);
 
 		// Frames finish in submission order, so the frame this slot last carried being done means every earlier one
 		// is too: free the released meshes and textures nothing can still read.
 		_completedFrame = Math.Max(_completedFrame, _slotFrame[_currentFrame]);
 		CollectReleased();
 
-		// The fence just signalled, so this slot's readback buffers hold the copies from when it last ran (~2
+		// The slot's last frame is done, so this slot's readback buffers hold the copies from when it last ran (~2
 		// frames ago). Hand them to StoreReadback before this frame overwrites them — that's the readback
 		// latency the design is upfront about. (Done before recording, so IEngine.Read always sees the freshest available.)
 		DownloadReadback(_currentFrame);
-		// Same story for the timing pool: the fence guarantees this slot's last timestamps are complete.
+		// Same story for the timing pool: the slot's last timestamps are complete.
 		DownloadTimings(_currentFrame);
 
-		uint imageIndex;
 		if (_offscreen)
 		{
 			// No presentation engine to acquire from — each frame-in-flight slot always renders into the same
 			// owned image (VulkanOffscreenTarget sizes ImageCount to MaxFramesInFlight), so the slot index doubles
 			// as the image index.
-			imageIndex = (uint)_currentFrame;
+			_imageIndex = (uint)_currentFrame;
 		}
-		else
+		else if (!_imageAcquired)
 		{
-			imageIndex = 0;
 			var acquire = _ctx.KhrSwapchain.AcquireNextImage(
 				_ctx.Device, WindowSwapchain.Handle, ulong.MaxValue,
-				_imageAvailable[_currentFrame], default, ref imageIndex);
+				_imageAvailable[_currentFrame], default, ref _imageIndex);
 
 			if (acquire == Result.ErrorOutOfDateKhr)
 			{
@@ -54,65 +55,30 @@ internal sealed unsafe partial class VulkanEngine
 			}
 			if (acquire is not (Result.Success or Result.SuboptimalKhr))
 				acquire.Check("vkAcquireNextImageKHR");
+			_imageAcquired = true;
 		}
-
-		_vk.ResetFences(_ctx.Device, 1, in _inFlight[_currentFrame]);
 
 		var captureLayout = CaptureLayoutOf();
 		var capturePath = TakeCapturePath(captureLayout, _presentTarget.ImageFormat);
 		var captureSize = (ulong)_presentTarget.Extent.Width * _presentTarget.Extent.Height * (ulong)CaptureWriter.BytesPerPixel(captureLayout ?? CaptureLayout.Rgba8);
-		Buffer captureBuffer = default;
-		Allocation? captureAllocation = null;
-		if (capturePath is not null)
-			(captureBuffer, captureAllocation) = CreateStagingBuffer(captureSize);
 
 		// This frame slot's prior work is done (fence waited), so its descriptor sets are idle: recycle them.
 		_descriptors.BeginFrame(_currentFrame);
-		_transients!.SetBackbuffer(_currentFrame, _presentTarget.Images[imageIndex], _presentTarget.ImageViews[imageIndex], _presentTarget.Extent);
+		_transients!.SetBackbuffer(_currentFrame, _presentTarget.Images[_imageIndex], _presentTarget.ImageViews[_imageIndex], _presentTarget.Extent);
 
-		var cmd = _commandBuffers[_currentFrame];
-		_vk.ResetCommandBuffer(cmd, 0);
-		RecordCommandBuffer(cmd, captureBuffer, deltaSeconds);
-
-		SemaphoreSubmitInfo waitInfo = new()
-		{
-			SType = StructureType.SemaphoreSubmitInfo,
-			Semaphore = _imageAvailable[_currentFrame],
-			StageMask = PipelineStageFlags2.ColorAttachmentOutputBit,
-		};
-		SemaphoreSubmitInfo signalInfo = new()
-		{
-			SType = StructureType.SemaphoreSubmitInfo,
-			Semaphore = _renderFinished[imageIndex],
-			StageMask = PipelineStageFlags2.AllCommandsBit,
-		};
-		CommandBufferSubmitInfo cmdInfo = new()
-		{
-			SType = StructureType.CommandBufferSubmitInfo,
-			CommandBuffer = cmd,
-		};
-		// Offscreen has no presentation engine to synchronise against — no image was acquired to wait on, and
-		// nothing waits on this frame's completion — so the submit carries neither semaphore; the per-frame fence
-		// alone paces it.
-		SubmitInfo2 submit = new()
-		{
-			SType = StructureType.SubmitInfo2,
-			WaitSemaphoreInfoCount = _offscreen ? 0u : 1u,
-			PWaitSemaphoreInfos = _offscreen ? null : &waitInfo,
-			CommandBufferInfoCount = 1,
-			PCommandBufferInfos = &cmdInfo,
-			SignalSemaphoreInfoCount = _offscreen ? 0u : 1u,
-			PSignalSemaphoreInfos = _offscreen ? null : &signalInfo,
-		};
-		_slotFrame[_currentFrame] = ++_submittedFrames;
-		_vk.QueueSubmit2(_ctx.GraphicsQueue, 1, in submit, _inFlight[_currentFrame]).Check("vkQueueSubmit2");
+		RecordCommandBuffer(capturePath is null ? 0 : captureSize, deltaSeconds);
 
 		if (capturePath is not null)
 		{
 			_vk.WaitForFences(_ctx.Device, 1, in _inFlight[_currentFrame], true, ulong.MaxValue);
-			WriteCapture(captureAllocation!, captureSize, _presentTarget.Extent.Width, _presentTarget.Extent.Height, captureLayout!.Value, capturePath);
-			_vk.DestroyBuffer(_ctx.Device, captureBuffer, null);
-			captureAllocation!.Dispose();
+			try
+			{
+				WriteCapture(_captureAllocation!, captureSize, _presentTarget.Extent.Width, _presentTarget.Extent.Height, captureLayout!.Value, capturePath);
+			}
+			finally
+			{
+				FreeCaptureStaging();
+			}
 			CapturePath = null;
 		}
 
@@ -127,8 +93,8 @@ internal sealed unsafe partial class VulkanEngine
 		else
 		{
 			var swapchain = WindowSwapchain.Handle;
-			var renderFinished = _renderFinished[imageIndex];
-			var presentIndex = imageIndex;
+			var renderFinished = _renderFinished[_imageIndex];
+			var presentIndex = _imageIndex;
 			PresentInfoKHR present = new()
 			{
 				SType = StructureType.PresentInfoKhr,
@@ -157,28 +123,112 @@ internal sealed unsafe partial class VulkanEngine
 		_currentFrame = (_currentFrame + 1) % MaxFramesInFlight;
 	}
 
-	// Open the command buffer, hand the context this frame's state, then let EngineBase's shared spine record the
-	// derived plan through the hooks below.
-	private void RecordCommandBuffer(CommandBuffer cmd, Buffer captureBuffer, double deltaTime)
+	// Open the slot's command buffer, hand the context this frame's state, then let EngineBase's shared spine record the
+	// derived plan and submit it through the hooks below. A non-zero captureSize asks for a capture's staging buffer.
+	private void RecordCommandBuffer(ulong captureSize, double deltaTime)
 	{
+		var cmd = RecordingCommandBuffer;
+		_vk.ResetCommandBuffer(cmd, 0);
 		CommandBufferBeginInfo beginInfo = new() { SType = StructureType.CommandBufferBeginInfo };
 		_vk.BeginCommandBuffer(cmd, in beginInfo).Check("vkBeginCommandBuffer");
 
 		_context.BeginFrame(cmd, deltaTime, _frameTime, _currentFrame, _presentTarget.Extent, _presentTarget.HdrActive);
-		_captureBuffer = captureBuffer;
 
-		RecordFrame();
+		_frameStartState.Clear();
+		foreach (var (id, state) in _persistentState)
+			_frameStartState.Add(id, state);
+		if (captureSize != 0)
+			(_captureBuffer, _captureAllocation) = CreateStagingBuffer(captureSize);
 
-		_vk.EndCommandBuffer(cmd).Check("vkEndCommandBuffer");
+		RecordAndSubmitFrame();
 	}
 
-	// The command buffer this frame is recording into — the one DrawFrame reset and handed to RecordCommandBuffer, which
-	// is always this slot's. Read by the hooks rather than threaded through them, because the shared spine deals in
-	// neutral terms and cannot carry a VkCommandBuffer.
+	protected override void SubmitFrame()
+	{
+		var cmd = RecordingCommandBuffer;
+		_vk.EndCommandBuffer(cmd).Check("vkEndCommandBuffer");
+
+		SemaphoreSubmitInfo waitInfo = new()
+		{
+			SType = StructureType.SemaphoreSubmitInfo,
+			Semaphore = _imageAvailable[_currentFrame],
+			StageMask = PipelineStageFlags2.ColorAttachmentOutputBit,
+		};
+		SemaphoreSubmitInfo signalInfo = new()
+		{
+			SType = StructureType.SemaphoreSubmitInfo,
+			Semaphore = _renderFinished[_imageIndex],
+			StageMask = PipelineStageFlags2.AllCommandsBit,
+		};
+		CommandBufferSubmitInfo cmdInfo = new()
+		{
+			SType = StructureType.CommandBufferSubmitInfo,
+			CommandBuffer = cmd,
+		};
+		// Offscreen has no presentation engine to synchronise against — no image was acquired to wait on, and
+		// nothing waits on this frame's completion — so the submit carries neither semaphore; the per-frame fence
+		// alone paces it.
+		SubmitInfo2 submit = new()
+		{
+			SType = StructureType.SubmitInfo2,
+			WaitSemaphoreInfoCount = _offscreen ? 0u : 1u,
+			PWaitSemaphoreInfos = _offscreen ? null : &waitInfo,
+			CommandBufferInfoCount = 1,
+			PCommandBufferInfos = &cmdInfo,
+			SignalSemaphoreInfoCount = _offscreen ? 0u : 1u,
+			PSignalSemaphoreInfos = _offscreen ? null : &signalInfo,
+		};
+		// Reset only now that a submission follows to signal it again: a frame abandoned while recording has none.
+		_vk.ResetFences(_ctx.Device, 1, in _inFlight[_currentFrame]).Check("vkResetFences");
+		_vk.QueueSubmit2(_ctx.GraphicsQueue, 1, in submit, _inFlight[_currentFrame]).Check("vkQueueSubmit2");
+
+		_slotFrame[_currentFrame] = ++_submittedFrames;
+		_imageAcquired = false; // the submission waits on the acquire, and the present that follows hands the image back
+		foreach (var readback in _readbacks)
+			readback.Valid[_currentFrame] = true;
+		if (TimingActive)
+			_timingValid[_currentFrame] = true;
+	}
+
+	// The slot, its fence and an acquired image all stay as they are for the next frame, which records over this one: the
+	// command buffer is reset before it is recorded, and the image's semaphore has still to be waited on. Constants and
+	// Storage copies stand too, since the CPU wrote them straight into this slot's mapped buffers.
+	protected override void AbandonFrame()
+	{
+		// The barriers that moved a persistent resource on never run, so it is still where the last submitted frame left it.
+		_persistentState.Clear();
+		foreach (var (id, state) in _frameStartState)
+			_persistentState.Add(id, state);
+
+		// CapturePath still holds the request, so the next frame takes the capture.
+		FreeCaptureStaging();
+	}
+
+	private void FreeCaptureStaging()
+	{
+		if (_captureBuffer.Handle != 0)
+			_vk.DestroyBuffer(_ctx.Device, _captureBuffer, null);
+		_captureAllocation?.Dispose();
+		_captureBuffer = default;
+		_captureAllocation = null;
+	}
+
+	// The command buffer this frame is recording into, which is always this slot's. Read by the hooks rather than
+	// threaded through them, because the shared spine deals in neutral terms and cannot carry a VkCommandBuffer.
 	private CommandBuffer RecordingCommandBuffer => _commandBuffers[_currentFrame];
 
-	// The staging buffer a requested capture copies the present target into, or a null handle. Held for FinishFrame.
+	// The staging buffer a requested capture copies the present target into, or a null handle.
 	private Buffer _captureBuffer;
+	private Allocation? _captureAllocation;
+
+	// The present target's image this frame renders into. Windowed, it is acquired once and kept until a frame rendering
+	// into it is submitted, so a frame abandoned while recording leaves it, and the semaphore its acquire signals, to the
+	// next one: acquiring again would reuse a semaphore nothing has waited on, and never give this image back.
+	private uint _imageIndex;
+	private bool _imageAcquired;
+
+	// _persistentState as the last submitted frame left it, for AbandonFrame to put back.
+	private readonly Dictionary<int, ResourceState> _frameStartState = [];
 
 	// Whether this frame can collect timestamps at all: the pools only exist when the device reports valid timestamp
 	// bits and the graph has passes to time.
@@ -222,13 +272,10 @@ internal sealed unsafe partial class VulkanEngine
 			_vk.CmdWriteTimestamp2(RecordingCommandBuffer, PipelineStageFlags2.BottomOfPipeBit, _timingPools[_currentFrame], (uint)(2 * passIndex + 1));
 	}
 
-	protected override void EndFrameTimestamps()
-	{
-		if (TimingActive)
-			_timingValid[_currentFrame] = true;
-	}
+	// Nothing to record: the pool is read directly once the slot's fence signals.
+	protected override void EndFrameTimestamps() { }
 
-	// The label scopes annotate the command buffer this frame is recording into — the same one RecordCommandBuffer was handed.
+	// The label scopes annotate the command buffer this frame is recording into.
 	protected override void BeginLabel(string name) => _ctx.BeginDebugLabel(_commandBuffers[_currentFrame], name);
 
 	protected override void EndLabel() => _ctx.EndDebugLabel(_commandBuffers[_currentFrame]);

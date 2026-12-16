@@ -43,6 +43,7 @@ internal sealed unsafe class DirectX12LayerTargets : IDisposable
 		public ComPtr<ID3D12Resource> Resource;
 		public CpuDescriptorHandle Rtv;
 		public ResourceStates State;
+		public ResourceStates FrameStartState; // State when its slot's frame began, or when it was created during that frame
 		public bool Created;
 	}
 
@@ -99,6 +100,8 @@ internal sealed unsafe class DirectX12LayerTargets : IDisposable
 		for (var i = _classes.Count - 1; i >= 0; i--)
 		{
 			var size = _classes[i];
+			foreach (ref var target in size.Pools[slot].AsSpan())
+				target.FrameStartState = target.State;
 			if (size.UsedThisFrame[slot])
 			{
 				size.UsedThisFrame[slot] = false;
@@ -116,6 +119,19 @@ internal sealed unsafe class DirectX12LayerTargets : IDisposable
 				if (ReferenceEquals(_current, size))
 					_current = null;
 			}
+		}
+	}
+
+	/// <summary>
+	/// Drop <paramref name="slot"/>'s frame, which is never submitted: none of its transitions run, so each of the slot's
+	/// targets is still in the state it was in when the frame began.
+	/// </summary>
+	public void AbandonFrame(uint slot)
+	{
+		foreach (var size in _classes)
+		{
+			foreach (ref var target in size.Pools[slot].AsSpan())
+				target.State = target.FrameStartState;
 		}
 	}
 
@@ -192,6 +208,7 @@ internal sealed unsafe class DirectX12LayerTargets : IDisposable
 		t.Resource = resource;
 		t.Rtv = rtv;
 		t.State = ResourceStates.RenderTarget;
+		t.FrameStartState = ResourceStates.RenderTarget;
 		t.Created = true;
 	}
 

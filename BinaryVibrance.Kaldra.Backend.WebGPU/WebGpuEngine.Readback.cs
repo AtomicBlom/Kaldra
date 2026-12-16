@@ -51,6 +51,15 @@ internal sealed partial class WebGpuEngine
 		CapturePath = null;
 	}
 
+	// The copy recorded this frame never runs, so the capture is requested again for the next one.
+	private void AbandonCapture()
+	{
+		if (_captureState != CaptureState.CopyRecorded)
+			return;
+		_captureState = CaptureState.Idle;
+		CapturePath ??= _capturePath;
+	}
+
 	// Drive the async map after the frame is submitted: start it the frame the copy was recorded, then poll until it
 	// lands and deliver the PNG.
 	private void ServiceCapture()

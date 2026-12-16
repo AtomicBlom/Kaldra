@@ -405,6 +405,7 @@ internal sealed unsafe partial class VulkanEngine : EngineBase, IReattachableSur
 	{
 		if (!HasSurface)
 			return;
+		ReleaseAcquiredImage();
 		_vk.DeviceWaitIdle(_ctx.Device);
 		WindowSwapchain.Dispose();
 		_ctx.DestroySurface();
@@ -412,6 +413,31 @@ internal sealed unsafe partial class VulkanEngine : EngineBase, IReattachableSur
 		// backgrounded apps), so the compiled pipelines are kept now rather than only at Dispose.
 		_pipelineCache.Save();
 		KaldraLog.Info("surface detached; the engine keeps its resources until a surface is attached again");
+	}
+
+	// An abandoned frame leaves its image acquired for the next one. Where the swapchain goes before there is a next one,
+	// this waits on the semaphore the acquire signals, as that frame would have, so nothing is pending on it when it is
+	// used for the next swapchain or destroyed. The caller then idles the device. A failure here is a lost device, where
+	// nothing is pending any more and teardown has to carry on.
+	private void ReleaseAcquiredImage()
+	{
+		if (!_imageAcquired)
+			return;
+		_imageAcquired = false;
+
+		SemaphoreSubmitInfo waitInfo = new()
+		{
+			SType = StructureType.SemaphoreSubmitInfo,
+			Semaphore = _imageAvailable[_currentFrame],
+			StageMask = PipelineStageFlags2.AllCommandsBit,
+		};
+		SubmitInfo2 submit = new()
+		{
+			SType = StructureType.SubmitInfo2,
+			WaitSemaphoreInfoCount = 1,
+			PWaitSemaphoreInfos = &waitInfo,
+		};
+		_ = _vk.QueueSubmit2(_ctx.GraphicsQueue, 1, in submit, default);
 	}
 
 	// A new surface, then the swapchain rebuilt on it through the same path a resize takes, which also resizes the
@@ -648,6 +674,7 @@ internal sealed unsafe partial class VulkanEngine : EngineBase, IReattachableSur
 	public override void Dispose()
 	{
 		_shaderWatcher?.Dispose(); // stop the hot-reload watcher before tearing the device down
+		ReleaseAcquiredImage();
 		_vk.DeviceWaitIdle(_ctx.Device);
 
 		DisposeGraphResources();    // transients + readback staging (graph-level)

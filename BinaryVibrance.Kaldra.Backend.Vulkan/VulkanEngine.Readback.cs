@@ -28,7 +28,6 @@ internal sealed unsafe partial class VulkanEngine
 				ImageExtent = new Extent3D(image.Extent.Width, image.Extent.Height, 1),
 			};
 			_vk.CmdCopyImageToBuffer(cmd, image.Image, copyLayout, readback.Buffers[_currentFrame], 1, in region);
-			readback.Valid[_currentFrame] = true;
 		}
 	}
 

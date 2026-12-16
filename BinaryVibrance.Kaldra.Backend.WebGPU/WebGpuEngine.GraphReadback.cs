@@ -81,6 +81,15 @@ internal sealed partial class WebGpuEngine
 		}
 	}
 
+	// The copies recorded this frame never run: those targets are copied again next frame, rather than mapped for what their
+	// buffers held before.
+	private void AbandonGraphReadbacks()
+	{
+		foreach (var t in _graphReadbacks)
+			if (t.State == GraphReadbackState.CopyRecorded)
+				t.State = GraphReadbackState.Idle;
+	}
+
 	// Drive each target's async map after the frame is submitted: start it the frame the copy was recorded, then
 	// poll until it lands and hand the de-padded bytes to StoreReadback (IEngine.Read then returns them).
 	private void ServiceGraphReadbacks()
