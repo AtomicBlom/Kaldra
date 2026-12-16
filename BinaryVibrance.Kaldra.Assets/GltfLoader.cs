@@ -146,6 +146,7 @@ public static class GltfLoader
 					Vertices = vertices,
 					Indices = indices,
 					Material = ResolveMaterial(prim.Material, materialCache),
+					Factors = FactorsOf(prim.Material),
 					SkinnedVertices = skinnedVertices,
 				});
 			}
@@ -326,7 +327,7 @@ public static class GltfLoader
 			return null;
 		}
 
-		var emissiveColor = material.FindChannel("Emissive")?.Color ?? Vector4.Zero;
+		var factors = FactorsOf(material);
 		var result = new ModelMaterial
 		{
 			BaseColor = baseColor,
@@ -334,15 +335,32 @@ public static class GltfLoader
 			MetallicRoughness = metallicRoughness,
 			Occlusion = occlusion,
 			Emissive = emissive,
-			BaseColorFactor = material.FindChannel("BaseColor")?.Color ?? Vector4.One,
-			MetallicFactor = Factor(material, "MetallicRoughness", "MetallicFactor", 1f),
-			RoughnessFactor = Factor(material, "MetallicRoughness", "RoughnessFactor", 1f),
-			EmissiveFactor = new Vector3(emissiveColor.X, emissiveColor.Y, emissiveColor.Z),
-			OcclusionStrength = Factor(material, "Occlusion", "OcclusionStrength", 1f),
-			NormalScale = Factor(material, "Normal", "NormalScale", 1f),
+			BaseColorFactor = factors.BaseColorFactor,
+			MetallicFactor = factors.MetallicFactor,
+			RoughnessFactor = factors.RoughnessFactor,
+			EmissiveFactor = factors.EmissiveFactor,
+			OcclusionStrength = factors.OcclusionStrength,
+			NormalScale = factors.NormalScale,
 		};
 		cache[material] = result;
 		return result;
+	}
+
+	// A material's scalars alone, with no textures.
+	private static ModelMaterial FactorsOf(GltfMaterial? material)
+	{
+		if (material is null)
+			return new ModelMaterial();
+		var emissive = material.FindChannel("Emissive")?.Color ?? Vector4.Zero;
+		return new ModelMaterial
+		{
+			BaseColorFactor = material.FindChannel("BaseColor")?.Color ?? Vector4.One,
+			MetallicFactor = Factor(material, "MetallicRoughness", "MetallicFactor", 1f),
+			RoughnessFactor = Factor(material, "MetallicRoughness", "RoughnessFactor", 1f),
+			EmissiveFactor = new Vector3(emissive.X, emissive.Y, emissive.Z),
+			OcclusionStrength = Factor(material, "Occlusion", "OcclusionStrength", 1f),
+			NormalScale = Factor(material, "Normal", "NormalScale", 1f),
+		};
 	}
 
 	// Read a named scalar factor from a material channel's parameter list (glTF metallic-roughness factors:

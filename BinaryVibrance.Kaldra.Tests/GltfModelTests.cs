@@ -5,8 +5,8 @@ using BinaryVibrance.Kaldra.Assets;
 
 namespace BinaryVibrance.Kaldra.Tests;
 
-/// <summary>The places a glTF names with nodes that hold no mesh, read through <see cref="GltfLoader"/>.</summary>
-public class GltfMarkerTests
+/// <summary>A plain model read through <see cref="GltfLoader"/>: the places its empty nodes name, and a material with no textures.</summary>
+public class GltfModelTests
 {
 	// A mesh, turned a quarter about Y and moved, with an empty parented to it, and an empty with no name.
 	private const string Model = """
@@ -19,7 +19,8 @@ public class GltfMarkerTests
 				{ "name": "Hook", "translation": [0, 1, 2] },
 				{ "translation": [5, 5, 5] }
 			],
-			"meshes": [{ "primitives": [{ "attributes": { "POSITION": 0 } }] }],
+			"meshes": [{ "primitives": [{ "attributes": { "POSITION": 0 }, "material": 0 }] }],
+			"materials": [{ "pbrMetallicRoughness": { "baseColorFactor": [0.25, 0.5, 0.75, 1], "roughnessFactor": 0.4, "metallicFactor": 0 }, "emissiveFactor": [0, 1, 0] }],
 			"accessors": [{ "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0, 0, 0], "max": [1, 1, 0] }],
 			"bufferViews": [{ "buffer": 0, "byteLength": 36 }],
 			"buffers": [{ "byteLength": 36, "uri": "model.bin" }]
@@ -29,14 +30,7 @@ public class GltfMarkerTests
 	[Test]
 	public void An_empty_is_a_marker_placed_where_its_parents_put_it()
 	{
-		float[] corners = [0, 0, 0, 1, 0, 0, 0, 1, 0];
-		var files = new Dictionary<string, byte[]>
-		{
-			["model.gltf"] = Encoding.UTF8.GetBytes(Model),
-			["model.bin"] = [.. corners.SelectMany(BitConverter.GetBytes)],
-		};
-
-		var model = GltfLoader.LoadGltf(files, "model.gltf");
+		var model = Load();
 
 		// The mesh isn't a marker, and nor is a place nobody named.
 		model.Primitives.Count.ShouldBe(1);
@@ -45,6 +39,28 @@ public class GltfMarkerTests
 		// The parent's turn takes its +Z to +X.
 		Vector3.Distance(marker.Transform.Translation, new Vector3(12, 1, 0)).ShouldBeLessThan(1e-4f);
 		Vector3.Distance(Vector3.TransformNormal(Vector3.UnitZ, marker.Transform), Vector3.UnitX).ShouldBeLessThan(1e-4f);
+	}
+
+	[Test]
+	public void A_material_with_no_textures_still_gives_its_colour()
+	{
+		var primitive = Load().Primitives.ShouldHaveSingleItem();
+
+		primitive.Material.ShouldBeNull();
+		primitive.Factors.BaseColorFactor.ShouldBe(new Vector4(0.25f, 0.5f, 0.75f, 1f));
+		primitive.Factors.RoughnessFactor.ShouldBe(0.4f);
+		primitive.Factors.EmissiveFactor.ShouldBe(Vector3.UnitY);
+	}
+
+	private static LoadedModel Load()
+	{
+		float[] corners = [0, 0, 0, 1, 0, 0, 0, 1, 0];
+		var files = new Dictionary<string, byte[]>
+		{
+			["model.gltf"] = Encoding.UTF8.GetBytes(Model),
+			["model.bin"] = [.. corners.SelectMany(BitConverter.GetBytes)],
+		};
+		return GltfLoader.LoadGltf(files, "model.gltf");
 	}
 
 	[Test]
