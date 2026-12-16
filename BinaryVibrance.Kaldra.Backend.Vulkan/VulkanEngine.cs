@@ -364,7 +364,7 @@ internal sealed unsafe partial class VulkanEngine : EngineBase, IReattachableSur
 		}
 
 		// Build transients from `executed` so the injected debug-sample edges add SampledBit to inspected resources.
-		_transients = new VulkanTransientResources(_ctx, executed, Aliases, _presentTarget.ImageFormat, _presentTarget.Extent, MaxFramesInFlight, _allocator);
+		_transients = new VulkanTransientResources(_ctx, executed, Aliases, Histories, _presentTarget.ImageFormat, _presentTarget.Extent, MaxFramesInFlight, _allocator);
 		_context.SetTransients(_transients);
 		_transients.ZeroPersistentBuffers(_uploads.Recorder()); // submitted with the uploads, ahead of the next frame
 

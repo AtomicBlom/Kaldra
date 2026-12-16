@@ -128,6 +128,22 @@ public sealed class Domain
 	public ColorHandle Persistent(string name, Format format) =>
 		(ColorHandle)_graph.AddResource(name, format, ResourceKind.Persistent, this, scale: 1f);
 
+	/// <summary>
+	/// Declare an image with a memory of one frame sized to this domain: passes write <see cref="HistoryPair.Current"/> and
+	/// sample <see cref="HistoryPair.Previous"/>, which is what they wrote last frame. See <see cref="HistoryPair"/> for the
+	/// rules. (<see cref="GraphBuilder.History"/> is the screen-sized form.)
+	/// <para>
+	/// On a <b>fixed-size</b> domain last frame's contents survive a window resize; on one that follows the swapchain both
+	/// images are reallocated at the new extent and last frame's is undefined, as on the graph's first frame.
+	/// </para>
+	/// </summary>
+	/// <param name="name">The name of <see cref="HistoryPair.Current"/>; <see cref="HistoryPair.Previous"/> is <c>name.previous</c>.</param>
+	/// <param name="format">The format of both images.</param>
+	/// <param name="noClear">Skip the clear before the frame's first raster write, as <see cref="ColorHandle.NoClear"/>
+	/// does: only correct when that pass covers every pixel.</param>
+	public HistoryPair History(string name, Format format, bool noClear = false) =>
+		_graph.AddHistory(name, format, this, noClear);
+
 	/// <summary>The pixel dimensions of a target at the given scale within this domain.</summary>
 	public (int Width, int Height) Resolve(float scale) =>
 		((int)MathF.Round(Width * scale), (int)MathF.Round(Height * scale));

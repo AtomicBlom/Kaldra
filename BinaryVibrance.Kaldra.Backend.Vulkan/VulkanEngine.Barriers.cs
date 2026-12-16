@@ -82,12 +82,16 @@ internal sealed unsafe partial class VulkanEngine
 		// needs to read. Substitute the real layout/state the previous frame left it in (tracked here), so the
 		// transition preserves contents. First frame ever: no entry yet, so it stays Undefined (garbage, which
 		// the exposure adaptation converges away from). The single shared image + in-order submission make the
-		// resulting SHADER_READ→GENERAL barrier the cross-frame read/write hazard guard.
+		// resulting SHADER_READ→GENERAL barrier the cross-frame read/write hazard guard. The state belongs to the image, so
+		// it is kept by the image's id: last frame's image of a history starts in the state it was left in as that frame's.
 		var fromState = transition.From;
-		if (_persistentIds.Contains(id) && fromState == ResourceState.Undefined && _persistentState.TryGetValue(id, out var carried))
-			fromState = carried;
 		if (_persistentIds.Contains(id))
-			_persistentState[id] = transition.To;
+		{
+			var imageId = Histories.Image(id);
+			if (fromState == ResourceState.Undefined && _persistentState.TryGetValue(imageId, out var carried))
+				fromState = carried;
+			_persistentState[imageId] = transition.To;
+		}
 
 		var src = VulkanStateMapping.For(fromState);
 		var dst = transition.To == ResourceState.Present ? PresentRestScope : VulkanStateMapping.For(transition.To);

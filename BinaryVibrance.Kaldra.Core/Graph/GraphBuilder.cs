@@ -154,20 +154,19 @@ public sealed class GraphBuilder
 	/// <summary>
 	/// Declare a resource whose lifetime is forever — the transient aliaser never recycles its memory. For
 	/// cross-frame history that tolerates one-frame-stale self-feedback (e.g. auto-exposure), where a single
-	/// pass reads and writes the same physical image.
+	/// pass reads and writes the same physical image. To read last frame's value anywhere in an image while writing this
+	/// frame's, declare a <see cref="History"/> instead.
 	/// <para>
-	/// This form is anchored to the backbuffer domain, so it is <b>screen-sized</b> — the shape a full-resolution
-	/// history buffer (TAA, temporal GI) wants. <b>Its contents do not survive a window resize:</b> the image is
-	/// reallocated at the new extent and starts undefined, because there is no resample from the old size (both
-	/// backends do this identically). A history buffer must therefore tolerate a reset, exactly as it tolerates the
-	/// undefined first frame. For history that <em>should</em> outlive a resize, declare it on a fixed-size domain
-	/// (<see cref="Domain.Persistent"/>) — a 1×1 exposure meter has no reason to be rebuilt and is left alone.
+	/// This form is anchored to the backbuffer domain, so it is <b>screen-sized</b>. <b>Its contents do not survive a
+	/// window resize:</b> the image is reallocated at the new extent and starts undefined, because there is no resample from
+	/// the old size (every backend does this identically). A screen-sized persistent must therefore tolerate a reset, exactly
+	/// as it tolerates the undefined first frame. For history that <em>should</em> outlive a resize, declare it on a
+	/// fixed-size domain (<see cref="Domain.Persistent"/>) — a 1×1 exposure meter has no reason to be rebuilt and is left
+	/// alone.
 	/// </para>
 	/// <para>
-	/// <paramref name="size"/> is reserved as the history-ring depth for true read-previous / write-current
-	/// temporal buffers (TAA, temporal GI). That ring is not implemented yet — both backends allocate a single
-	/// physical image — so only <c>size == 1</c> is accepted; a larger value would silently alias to one image
-	/// and hazard. Declaring <c>size &gt; 1</c> therefore fails here rather than misleading.
+	/// <paramref name="size"/> is how many frames of images to keep, and only <c>1</c> is accepted: one image has one
+	/// handle, and a second frame needs a second handle to read it by, which is what <see cref="History"/> returns.
 	/// </para>
 	/// </summary>
 	public ColorHandle Persistent(string name, Format format, int size = 1)
@@ -177,10 +176,33 @@ public sealed class GraphBuilder
 		if (size > 1)
 		{
 			throw new NotSupportedException(
-				$"Persistent '{name}' requests a history-ring depth of {size}, but multi-slot history rings are not implemented yet (both backends allocate a single image). Use size == 1 (single-buffered self-feedback) until cross-frame ping-pong lands.");
+				$"Persistent '{name}' asks for {size} frames of history, but a persistent is one image. Declare g.History(\"{name}\", …) to read last frame's image while writing this frame's; no deeper history is supported.");
 		}
-		// The backbuffer domain at scale 1 — a full-resolution history buffer that follows the swapchain.
+		// The backbuffer domain at scale 1 — a full-resolution image that follows the swapchain.
 		return (ColorHandle)AddResource(name, format, ResourceKind.Persistent, BackbufferDomainForPersistent(), scale: 1f, count: size);
+	}
+
+	/// <summary>
+	/// Declare a screen-sized image with a memory of one frame: passes write <see cref="HistoryPair.Current"/> and sample
+	/// <see cref="HistoryPair.Previous"/>, which is what they wrote last frame. See <see cref="HistoryPair"/> for the rules,
+	/// and <see cref="Domain.History"/> for one sized to another domain.
+	/// <para>
+	/// A window resize reallocates both images at the new extent and their contents are lost, so last frame's has to be
+	/// ignored on the first frame after one, as on the graph's first.
+	/// </para>
+	/// </summary>
+	/// <param name="name">The name of <see cref="HistoryPair.Current"/>; <see cref="HistoryPair.Previous"/> is <c>name.previous</c>.</param>
+	/// <param name="format">The format of both images.</param>
+	/// <param name="noClear">Skip the clear before the frame's first raster write, as <see cref="ColorHandle.NoClear"/>
+	/// does: only correct when that pass covers every pixel.</param>
+	public HistoryPair History(string name, Format format, bool noClear = false) =>
+		AddHistory(name, format, BackbufferDomainForPersistent(), noClear);
+
+	internal HistoryPair AddHistory(string name, Format format, Domain domain, bool noClear)
+	{
+		var current = (ColorHandle)AddResource(name, format, ResourceKind.Persistent, domain, scale: 1f, noClear: noClear);
+		var previous = (ColorHandle)AddResource($"{name}.previous", format, ResourceKind.Persistent, domain, scale: 1f, noClear: noClear, lastFrameOf: current);
+		return new HistoryPair(previous, current);
 	}
 
 	/// <summary>
@@ -400,7 +422,7 @@ public sealed class GraphBuilder
 		return (StorageBufferHandle)AddResource(name, Format.Rgba8Unorm, ResourceKind.Storage, BackbufferDomainForPersistent(), scale: 1f, byteSize: count * stride, growable: growable, stride: stride, elementCount: count);
 	}
 
-	internal ResourceHandle AddResource(string name, Format format, ResourceKind kind, Domain domain, float scale, int count = 1, int byteSize = 0, bool growable = false, Vector4? clearValue = null, bool noClear = false, int stride = 0, int elementCount = 0, float clearDepth = 1f, bool cube = false, bool persists = false)
+	internal ResourceHandle AddResource(string name, Format format, ResourceKind kind, Domain domain, float scale, int count = 1, int byteSize = 0, bool growable = false, Vector4? clearValue = null, bool noClear = false, int stride = 0, int elementCount = 0, float clearDepth = 1f, bool cube = false, bool persists = false, ColorHandle? lastFrameOf = null)
 	{
 		// Both APIs define the depth clear over the [0,1] depth range; anything else is undefined rather than a
 		// deeper far plane. Catch the reversed-Z typo (clearDepth: -1) at declaration instead of at bake.
@@ -422,7 +444,7 @@ public sealed class GraphBuilder
 			ResourceKind.Constants => new ConstantsHandle(id, name, domain, byteSize),
 			ResourceKind.Storage => new StorageBufferHandle(id, name, domain, byteSize, growable, stride, elementCount),
 			// Color / Persistent / Backbuffer are all colour-like images; the lifetime/role lives in Kind.
-			_ => new ColorHandle(id, name, format, kind, domain, scale, count, clearValue, noClear)
+			_ => new ColorHandle(id, name, format, kind, domain, scale, count, clearValue, noClear, lastFrameOf)
 		};
 		_resources.Add(handle);
 		return handle;

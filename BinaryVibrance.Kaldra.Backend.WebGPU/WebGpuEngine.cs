@@ -200,7 +200,7 @@ internal sealed partial class WebGpuEngine : EngineBase
 
 	protected override void RebuildGraphResources(RenderGraph authored, RenderGraph executed)
 	{
-		_transients = new WebGpuTransientResources(_handles, executed, Barriers, _surface.BackbufferFormat, _width, _height);
+		_transients = new WebGpuTransientResources(_handles, executed, Barriers, Histories, _surface.BackbufferFormat, _width, _height);
 		RebuildGraphReadbacks(authored);
 	}
 
