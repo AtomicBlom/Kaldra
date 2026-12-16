@@ -25,6 +25,7 @@ internal sealed partial class WebGpuEngine
 		public required int BytesPerRow; // 256-byte aligned (WebGPU copy requirement)
 		public int Buffer = -1;
 		public GraphReadbackState State;
+		public byte[]? Padded; // the buffer's bytes as they come, rows padded
 	}
 
 	// Slot numbers for beginReadbackMap/tryFetchReadback are a flat namespace shared with the capture path (slot 0);
@@ -105,7 +106,7 @@ internal sealed partial class WebGpuEngine
 					break;
 
 				case GraphReadbackState.Mapping:
-					var padded = new byte[t.BytesPerRow * t.Height];
+					var padded = t.Padded ??= new byte[t.BytesPerRow * t.Height];
 					if (!WebGpuInterop.TryFetchReadback(GraphReadbackSlotBase + i, padded))
 						continue;
 					DeliverGraphReadback(t, padded);

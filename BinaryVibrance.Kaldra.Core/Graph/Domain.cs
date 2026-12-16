@@ -124,6 +124,10 @@ public sealed class Domain
 	/// this a screen-sized target instead, which a resize reallocates at the new extent — see
 	/// <see cref="GraphBuilder.Persistent"/> for what that costs.
 	/// </para>
+	/// <para>
+	/// A pass that <c>.Writes</c> it draws it afresh: the image is cleared as any colour target is, even in a frame where
+	/// the pass draws nothing. One that draws into it only in some frames, or over what is there, <c>.Blends</c> it.
+	/// </para>
 	/// </summary>
 	public ColorHandle Persistent(string name, Format format) =>
 		(ColorHandle)_graph.AddResource(name, format, ResourceKind.Persistent, this, scale: 1f);

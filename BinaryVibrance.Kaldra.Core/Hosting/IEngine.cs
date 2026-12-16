@@ -295,6 +295,10 @@ public interface IEngine : IEngineClipSpace, IDisposable
 	/// The bytes are a frame or two old (the latency is real) and empty before the first frame populates the target
 	/// or when <paramref name="handle"/> is not one the graph declared with <c>g.Readback</c>. The copy is from a
 	/// frame the GPU has finished, so it never races in-flight work.
+	/// <para>
+	/// Not every frame is copied: the browser's backend starts on the next only once it has the last. What is drawn in a
+	/// single frame and must not be missed belongs in a persistent target, which keeps it until it has been read.
+	/// </para>
 	/// </summary>
 	ReadOnlySpan<byte> Read(ResourceHandle handle);
 
