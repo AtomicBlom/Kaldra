@@ -15,6 +15,19 @@ internal sealed unsafe partial class VulkanEngine
 	private VulkanStateMapping.Scope PresentRestScope =>
 		_offscreen ? VulkanStateMapping.For(ResourceState.ColorAttachment) : VulkanStateMapping.For(ResourceState.Present);
 
+	// Where the submit waits for the acquired swapchain image (SubmitFrame), and so where that image's first barrier has
+	// to wait too. A layout transition is a write: unless the barrier's source stages include the semaphore's, the transition
+	// can run before the presentation engine has let go of the image.
+	private const PipelineStageFlags2 AcquireWaitStage = PipelineStageFlags2.ColorAttachmentOutputBit;
+
+	// The source scope of a barrier on the present target. Undefined means nothing has used it this frame, so what its
+	// barrier follows is the acquire.
+	private static VulkanStateMapping.Scope PresentTargetSourceScope(ResourceState from)
+	{
+		var scope = VulkanStateMapping.For(from);
+		return from == ResourceState.Undefined ? scope with { Stage = AcquireWaitStage } : scope;
+	}
+
 	// One frame's worth of pending barriers, grown on demand and reused — a pass's transitions are gathered here and
 	// submitted together. Sized generously enough that a steady frame never grows them, because growing would
 	// allocate on the hot path.
@@ -93,7 +106,7 @@ internal sealed unsafe partial class VulkanEngine
 			_persistentState[imageId] = transition.To;
 		}
 
-		var src = VulkanStateMapping.For(fromState);
+		var src = image.IsBackbuffer ? PresentTargetSourceScope(fromState) : VulkanStateMapping.For(fromState);
 		var dst = transition.To == ResourceState.Present ? PresentRestScope : VulkanStateMapping.For(transition.To);
 		var srcStage = src.Stage;
 		var srcAccess = src.Access;

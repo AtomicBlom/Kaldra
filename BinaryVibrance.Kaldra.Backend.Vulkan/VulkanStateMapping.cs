@@ -20,7 +20,8 @@ internal static class VulkanStateMapping
 	/// <summary>Map a logical resource state to its Vulkan layout + synchronisation scope.</summary>
 	public static Scope For(GraphState state) => state switch
 	{
-		// No prior contents; nothing to wait on. The classic acquire/first-use source scope.
+		// No prior contents; nothing to wait on. Not enough for a swapchain image, whose first barrier follows its
+		// acquire: VulkanEngine.PresentTargetSourceScope.
 		GraphState.Undefined => new(ImageLayout.Undefined, PipelineStageFlags2.TopOfPipeBit, AccessFlags2.None),
 
 		// Colour render target. Read included so a Load/blend (read-modify-write) is covered.
