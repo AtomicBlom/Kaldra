@@ -360,6 +360,26 @@ public sealed class DesktopAppHost : IAppHost
 			return true;
 		}
 
+		public bool CanLockPointer => input.Mice.Count > 0;
+
+		public bool IsPointerLocked => input.Mice.Count > 0 && input.Mice[0].Cursor.CursorMode is CursorMode.Disabled or CursorMode.Raw;
+
+		// GLFW's disabled cursor is hidden and held in the window while its position moves without bound, which the input
+		// pump reports as ordinary pointer moves; raw motion, where the platform has it, leaves out the OS's acceleration.
+		public bool SetPointerLocked(bool locked)
+		{
+			if (input.Mice.Count == 0)
+				return false;
+			foreach (var mouse in input.Mice)
+			{
+				var cursor = mouse.Cursor;
+				cursor.CursorMode = !locked ? CursorMode.Normal
+					: cursor.IsSupported(CursorMode.Raw) ? CursorMode.Raw
+					: CursorMode.Disabled;
+			}
+			return true;
+		}
+
 		public bool CanShowFileDialogs => dialogs is not null;
 
 		public void ShowFileDialog(FileDialog dialog, Action<IReadOnlyList<string>?> done)

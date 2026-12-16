@@ -223,6 +223,18 @@ public abstract class KaldraApplication : IHostedApplication
 	/// </summary>
 	protected bool SetFullscreen(bool on) => _host.SetFullscreen(on);
 
+	/// <summary>Whether the host can lock the mouse pointer to the app (see <see cref="IHostControl.CanLockPointer"/>).</summary>
+	protected bool CanLockPointer => _host.CanLockPointer;
+
+	/// <summary>Whether the mouse pointer is locked to the app now.</summary>
+	protected bool IsPointerLocked => _host.IsPointerLocked;
+
+	/// <summary>
+	/// Lock the mouse pointer to the app, hidden and held in the window with <c>Input.PointerDelta</c> reading the mouse's
+	/// movement however far it goes, or let it go (see <see cref="IHostControl.SetPointerLocked"/>). False when the host can't.
+	/// </summary>
+	protected bool SetPointerLocked(bool locked) => _host.SetPointerLocked(locked);
+
 	/// <summary>
 	/// Open a file of the app's packaged content by its path under the content root: the files the project lists as
 	/// <c>KaldraContent</c>, which the Kaldra SDK packs where each host reads them (a <c>content</c> folder beside a desktop app,
