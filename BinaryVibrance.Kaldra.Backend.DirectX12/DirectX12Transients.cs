@@ -57,17 +57,23 @@ internal sealed unsafe class DirectX12Transients : IDisposable
 	private ComPtr<ID3D12DescriptorHeap> _rtvHeap;
 	private readonly HashSet<int> _sampled; // the resources some pass samples: a multisampled one of them is resolved
 	private readonly HashSet<int> _readWritten; // the colour targets some compute pass read-writes: created with UAV access
+	private readonly HistorySwap _histories; // which image each history handle names this frame; the engine trades them
 	private ComPtr<ID3D12DescriptorHeap> _dsvHeap;
 	private readonly uint _dsvInc; // the DSV heap's stride: a cube's face DSVs sit this far apart
 
 	// `previous` is the instance this one replaces on a window resize (null when building a graph's resources from
 	// scratch). Any Persistent resource whose size does NOT follow the swapchain is taken over from it rather than
 	// recreated, so cross-frame history survives a resize instead of silently re-converging.
-	public DirectX12Transients(DirectX12Context ctx, RenderGraph graph, AliasPlan aliasPlan, uint bufferCount, uint swapWidth, uint swapHeight, DirectX12Transients? previous = null)
+	public DirectX12Transients(DirectX12Context ctx, RenderGraph graph, AliasPlan aliasPlan, HistorySwap histories, uint bufferCount, uint swapWidth, uint swapHeight, DirectX12Transients? previous = null)
 	{
 		var count = graph.Resources.Length;
+		_histories = histories;
 		_sampled = [.. graph.Passes.SelectMany(p => p.Accesses).Where(a => a.Kind == AccessKind.Sample).Select(a => a.Resource.Id)];
 		_readWritten = [.. graph.Passes.SelectMany(p => p.Accesses).Where(a => a.Kind == AccessKind.ReadWrite && a.Resource.Kind == ResourceKind.Color).Select(a => a.Resource.Id)];
+		// Persistent images: which a raster pass draws into (so each needs a render-target view), and which a compute pass writes
+		var persistentAccesses = graph.Passes.SelectMany(p => p.Accesses).Where(a => a.Resource.Kind == ResourceKind.Persistent).ToArray();
+		var persistentDrawn = persistentAccesses.Where(a => a.Kind is AccessKind.Write or AccessKind.Blend).Select(a => a.Resource.Id).ToHashSet();
+		var persistentComputed = persistentAccesses.Where(a => a.Kind == AccessKind.ReadWrite).Select(a => a.Resource.Id).ToHashSet();
 		_isTransient = new bool[count];
 		_isPersistent = new bool[count];
 		_swapchainSized = new bool[count];
@@ -92,7 +98,7 @@ internal sealed unsafe class DirectX12Transients : IDisposable
 			_swapchainSized[resource.Id] = resource.FollowsSwapchain; // reallocated on resize; see ResourceHandle.FollowsSwapchain
 			if (resource.Kind == ResourceKind.Persistent)
 			{
-				// Cross-frame storage (auto-exposure): one R16F UAV texture, allocated once, sampled + read-written.
+				// Cross-frame storage (auto-exposure, temporal history): one texture, allocated once.
 				_isPersistent[resource.Id] = true;
 				_extents[resource.Id] = Size(resource, swapWidth, swapHeight);
 				persistentTargets.Add(resource);
@@ -133,16 +139,17 @@ internal sealed unsafe class DirectX12Transients : IDisposable
 			_storagePtr[slot] = new nint[count];
 		}
 
-		// One RTV per colour target per slot, one DSV per depth target per slot (descriptor heaps for the views —
-		// distinct from the placed-resource heaps that back the textures' memory).
+		// One RTV per colour target per slot and one per persistent image drawn into, one DSV per depth target per slot
+		// (descriptor heaps for the views — distinct from the placed-resource heaps that back the textures' memory).
 		var rtvStart = default(CpuDescriptorHandle);
 		var dsvStart = default(CpuDescriptorHandle);
 		var rtvInc = ctx.Device.GetDescriptorHandleIncrementSize(DescriptorHeapType.Rtv);
 		var dsvInc = ctx.Device.GetDescriptorHandleIncrementSize(DescriptorHeapType.Dsv);
 		_dsvInc = dsvInc;
-		if (colorCount > 0)
+		var persistentViews = persistentTargets.Count(r => histories.UsedAs(persistentDrawn, r.Id));
+		if (colorCount > 0 || persistentViews > 0)
 		{
-			var d = new DescriptorHeapDesc { Type = DescriptorHeapType.Rtv, NumDescriptors = (uint)(bufferCount * colorCount), Flags = DescriptorHeapFlags.None, NodeMask = 0 };
+			var d = new DescriptorHeapDesc { Type = DescriptorHeapType.Rtv, NumDescriptors = (uint)(bufferCount * colorCount + persistentViews), Flags = DescriptorHeapFlags.None, NodeMask = 0 };
 			SilkMarshal.ThrowHResult(ctx.Device.CreateDescriptorHeap(&d, out ComPtr<ID3D12DescriptorHeap> madeRtvHeap));
 			_rtvHeap = madeRtvHeap;
 			rtvStart = _rtvHeap.GetCPUDescriptorHandleForHeapStart();
@@ -160,7 +167,7 @@ internal sealed unsafe class DirectX12Transients : IDisposable
 			AllocateAliasedTargets(ctx, aliasPlan, aliasable, slot, rtvStart, dsvStart, rtvInc, dsvInc, ref rtvCursor, ref dsvCursor);
 
 		AllocateBuffers(ctx, bufferTargets, bufferCount, previous);
-		AllocatePersistent(ctx, persistentTargets, previous);
+		AllocatePersistent(ctx, persistentTargets, persistentDrawn, persistentComputed, rtvStart, rtvInc, rtvCursor, previous);
 		AllocateConstants(ctx, constantTargets, bufferCount);
 		AllocateStorage(ctx, storageTargets, bufferCount);
 	}
@@ -296,24 +303,32 @@ internal sealed unsafe class DirectX12Transients : IDisposable
 
 	// Persistent resources (auto-exposure) carry state across frames, so each is ONE texture shared by every frame
 	// slot — NOT multi-buffered like a transient. Stored only in slot 0; the accessors redirect persistent ids there.
-	// Created with AllowUnorderedAccess (a compute read-writes it as a storage image) and sampled later as an SRV;
-	// R16F is directly UAV- and SRV-creatable, so no typeless split is needed (unlike depth). Uninitialised on the
-	// first frame by design — the auto-exposure shader clamps the garbage into a sane range before easing from it.
-	private void AllocatePersistent(DirectX12Context ctx, List<ResourceHandle> persistentTargets, DirectX12Transients? previous)
+	// Created with the access its writers need: unordered for a compute pass (a storage image), a render target for a raster
+	// one; colour formats are directly viewable as both and as an SRV, so no typeless split is needed (unlike depth).
+	// Uninitialised on the first frame by design — the auto-exposure shader clamps the garbage into a sane range before
+	// easing from it.
+	private void AllocatePersistent(DirectX12Context ctx, List<ResourceHandle> persistentTargets, HashSet<int> drawn, HashSet<int> computed,
+		CpuDescriptorHandle rtvStart, uint rtvInc, uint rtvCursor, DirectX12Transients? previous)
 	{
 		foreach (var resource in persistentTargets)
 		{
+			var isDrawn = _histories.UsedAs(drawn, resource.Id);
+			var view = isDrawn ? new CpuDescriptorHandle { Ptr = rtvStart.Ptr + (nuint)(rtvCursor++ * rtvInc) } : default;
+
 			// A resize rebuilds this whole object, but a persistent whose extent doesn't follow the swapchain has no
 			// reason to be rebuilt — take the old texture over, contents and tracked state intact, so resizing the
 			// window doesn't quietly reset (say) the exposure history the way recreating it would.
 			if (previous?.DetachPersistent(resource.Id) is { } adopted)
 			{
-				_targets[0][resource.Id] = adopted;
+				// Its view was in the old instance's descriptor heap, which goes with it
+				if (isDrawn)
+					ctx.Device.CreateRenderTargetView(adopted.Resource, (RenderTargetViewDesc*)null, view);
+				_targets[0][resource.Id] = adopted with { View = view };
 				continue;
 			}
 
 			var (w, h) = _extents[resource.Id];
-			var (resFormat, _, srvFormat) = DirectX12FormatMapping.ToDxgiViews(resource.Format);
+			var (resFormat, viewFormat, srvFormat) = DirectX12FormatMapping.ToDxgiViews(resource.Format);
 			var heapProps = new HeapProperties { Type = HeapType.Default, CPUPageProperty = CpuPageProperty.Unknown, MemoryPoolPreference = MemoryPool.Unknown, CreationNodeMask = 1, VisibleNodeMask = 1 };
 			var desc = new ResourceDesc
 			{
@@ -326,13 +341,17 @@ internal sealed unsafe class DirectX12Transients : IDisposable
 				Format = resFormat,
 				SampleDesc = new Silk.NET.DXGI.SampleDesc { Count = 1, Quality = 0 },
 				Layout = TextureLayout.LayoutUnknown,
-				Flags = ResourceFlags.AllowUnorderedAccess,
+				Flags = (isDrawn ? ResourceFlags.AllowRenderTarget : ResourceFlags.None)
+					| (_histories.UsedAs(computed, resource.Id) ? ResourceFlags.AllowUnorderedAccess : ResourceFlags.None),
 			};
+			var clear = BuildClear(viewFormat, (resource as ColorHandle)?.ClearValue, null);
 			ComPtr<ID3D12Resource> texture = default;
 			SilkMarshal.ThrowHResult(ctx.Device.CreateCommittedResource(
-				&heapProps, HeapFlags.None, &desc, ResourceStates.Common, (ClearValue*)null, out texture));
-			ctx.SetObjectName((ID3D12Object*)texture.Handle, $"{resource.Name}#persistent");
-			_targets[0][resource.Id] = new Target { Resource = texture, View = default, Format = resFormat, SrvFormat = srvFormat, State = ResourceStates.Common, IsDepth = false };
+				&heapProps, HeapFlags.None, &desc, ResourceStates.Common, isDrawn ? &clear : null, out texture));
+			ctx.SetObjectName((ID3D12Object*)texture.Handle, _histories.ImageName(resource));
+			if (isDrawn)
+				ctx.Device.CreateRenderTargetView(texture, (RenderTargetViewDesc*)null, view);
+			_targets[0][resource.Id] = new Target { Resource = texture, View = view, Format = resFormat, SrvFormat = srvFormat, State = ResourceStates.Common, IsDepth = false };
 		}
 	}
 
@@ -426,35 +445,38 @@ internal sealed unsafe class DirectX12Transients : IDisposable
 	// Persistent resources live in slot 0 only (one shared instance); redirect their lookups there.
 	private uint SlotOf(uint slot, int id) => _isPersistent[id] ? 0u : slot;
 
+	// What backs a handle in this frame: a history's handle names either of its two images from frame to frame
+	private ref Target At(uint slot, int id) => ref _targets[SlotOf(slot, id)][_histories.Image(id)];
+
 	private static uint Align256(uint value) => (value + 255u) & ~255u;
 
 	public bool IsTransient(int id) => _isTransient[id];
 	public (uint W, uint H) Extent(int id) => _extents[id];
 	public uint ByteSize(int id) => _byteSizes[id];
-	public DxgiFormat Format(uint slot, int id) => _targets[SlotOf(slot, id)][id].Format;
-	public DxgiFormat SrvFormat(uint slot, int id) => _targets[SlotOf(slot, id)][id].SrvFormat;
-	public CpuDescriptorHandle View(uint slot, int id) => _targets[SlotOf(slot, id)][id].View;
+	public DxgiFormat Format(uint slot, int id) => At(slot, id).Format;
+	public DxgiFormat SrvFormat(uint slot, int id) => At(slot, id).SrvFormat;
+	public CpuDescriptorHandle View(uint slot, int id) => At(slot, id).View;
 
 	/// <summary>The view a pass renders into: <see cref="View"/>, or for a cube target the DSV of face <paramref name="layer"/>.</summary>
 	public CpuDescriptorHandle AttachmentView(uint slot, int id, int layer)
 	{
-		ref readonly var target = ref _targets[SlotOf(slot, id)][id];
+		ref readonly var target = ref At(slot, id);
 		return target.IsCube ? new CpuDescriptorHandle { Ptr = target.View.Ptr + (nuint)((uint)layer * _dsvInc) } : target.View;
 	}
 
 	/// <summary>Whether a resource is a cube target, sampled through a TextureCube SRV.</summary>
-	public bool IsCube(uint slot, int id) => _targets[SlotOf(slot, id)][id].IsCube;
+	public bool IsCube(uint slot, int id) => At(slot, id).IsCube;
 
-	public ComPtr<ID3D12Resource> Resource(uint slot, int id) => _targets[SlotOf(slot, id)][id].Resource;
+	public ComPtr<ID3D12Resource> Resource(uint slot, int id) => At(slot, id).Resource;
 
 	/// <summary>What a shader samples for a resource: the single-sample resolve of a multisampled target, else the resource.</summary>
 	public ComPtr<ID3D12Resource> SampledResource(uint slot, int id) =>
-		_targets[SlotOf(slot, id)][id] is { Resolves: true } target ? target.Resolve : _targets[SlotOf(slot, id)][id].Resource;
+		At(slot, id) is { Resolves: true } target ? target.Resolve : At(slot, id).Resource;
 
-	public bool Resolves(uint slot, int id) => _targets[SlotOf(slot, id)][id].Resolves;
-	public ComPtr<ID3D12Resource> ResolveOf(uint slot, int id) => _targets[SlotOf(slot, id)][id].Resolve;
-	public ResourceStates ResolveState(uint slot, int id) => _targets[SlotOf(slot, id)][id].ResolveState;
-	public void SetResolveState(uint slot, int id, ResourceStates state) => _targets[SlotOf(slot, id)][id].ResolveState = state;
+	public bool Resolves(uint slot, int id) => At(slot, id).Resolves;
+	public ComPtr<ID3D12Resource> ResolveOf(uint slot, int id) => At(slot, id).Resolve;
+	public ResourceStates ResolveState(uint slot, int id) => At(slot, id).ResolveState;
+	public void SetResolveState(uint slot, int id, ResourceStates state) => At(slot, id).ResolveState = state;
 
 	// The single-sample resource a multisampled target resolves into: the same size and format, committed, since it
 	// lives as long as the target does and is never drawn into
@@ -467,8 +489,8 @@ internal sealed unsafe class DirectX12Transients : IDisposable
 		ctx.SetObjectName((ID3D12Object*)resolve.Handle, $"{resource.Name}.resolve#{slot}");
 		return resolve;
 	}
-	public ResourceStates State(uint slot, int id) => _targets[SlotOf(slot, id)][id].State;
-	public void SetState(uint slot, int id, ResourceStates state) => _targets[SlotOf(slot, id)][id].State = state;
+	public ResourceStates State(uint slot, int id) => At(slot, id).State;
+	public void SetState(uint slot, int id, ResourceStates state) => At(slot, id).State = state;
 
 	private ResourceDesc BuildDesc(ResourceHandle resource)
 	{

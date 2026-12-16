@@ -100,6 +100,10 @@ public sealed partial class RenderGraph
 			// different resources at the same size. (Appended only when set, so every other graph's hash is unchanged.)
 			if (resource.Kind == ResourceKind.Buffer && resource.Persists)
 				sb.Append("|persists");
+			// Which image is the other's last frame decides what each handle names from frame to frame. (Appended only when
+			// set, as above.)
+			if (resource is ColorHandle { LastFrameOf: { } current })
+				sb.Append($"|lastframeof={current.Id}");
 			// The clear attributes are derivation inputs, not cosmetics: they decide the derived LoadAction and the
 			// value the backend bakes into its clear (and, on DirectX12, the resource's optimized-clear hint). Two
 			// graphs differing only in clear colour must not hash equal, or a rebake gets skipped and the frame clears
@@ -163,6 +167,8 @@ public sealed partial class RenderGraph
 				growth += "  cube";
 			if (resource.Kind == ResourceKind.Buffer && resource.Persists)
 				growth += "  persists";
+			if (resource is ColorHandle { LastFrameOf: { } current })
+				growth += $"  last frame of {current.Name}";
 			sb.AppendLine($"    [{resource.Id}] {resource.Name}  {resource.Kind} {resource.Format}  @{resource.Domain.Name}{scale}{ring}{size}{growth}");
 		}
 

@@ -45,16 +45,18 @@ internal sealed class WebGpuTransientResources : IDisposable
 
 	private readonly WebGpuHandleAllocator _handles;
 	private readonly RenderGraph _graph;
+	private readonly HistorySwap _histories; // which image each history handle names this frame; the engine trades them
 	private readonly Format _backbufferFormat;
 	private readonly ResourceTexture[] _textures; // indexed by ResourceHandle.Id (-1 handles for non-image kinds)
 	private readonly int[] _buffers;              // indexed by ResourceHandle.Id, -1 for non-buffer kinds
 	private int _swapWidth;
 	private int _swapHeight;
 
-	public WebGpuTransientResources(WebGpuHandleAllocator handles, RenderGraph graph, BarrierPlan barriers, Format backbufferFormat, int swapWidth, int swapHeight)
+	public WebGpuTransientResources(WebGpuHandleAllocator handles, RenderGraph graph, BarrierPlan barriers, HistorySwap histories, Format backbufferFormat, int swapWidth, int swapHeight)
 	{
 		_handles = handles;
 		_graph = graph;
+		_histories = histories;
 		_backbufferFormat = backbufferFormat;
 		_swapWidth = swapWidth;
 		_swapHeight = swapHeight;
@@ -64,7 +66,7 @@ internal sealed class WebGpuTransientResources : IDisposable
 
 		var readback = graph.ReadbackTargets.Select(r => r.Id).ToHashSet();
 		foreach (var resource in graph.Resources)
-			InitResource(resource, barriers, readback.Contains(resource.Id));
+			InitResource(resource, barriers, _histories.UsedAs(readback, resource.Id));
 	}
 
 	private void InitResource(ResourceHandle resource, BarrierPlan barriers, bool isReadback)
@@ -90,7 +92,9 @@ internal sealed class WebGpuTransientResources : IDisposable
 			case ResourceKind.Color or ResourceKind.Depth or ResourceKind.Persistent:
 				tex.Format = resource.Format;
 				tex.SwapchainSized = resource.Domain.IsBackbuffer || resource.Domain.RelativeScale > 0f;
-				tex.Usage = WebGpuStateMapping.UnionTextureUsage(barriers, resource.Id, copySource: isReadback);
+				// Either image of a history is used as both its handles are; for any other resource the two are one
+				tex.Usage = WebGpuStateMapping.UnionTextureUsage(barriers, resource.Id, copySource: isReadback)
+					| WebGpuStateMapping.UnionTextureUsage(barriers, _histories.Other(resource.Id), copySource: false);
 				CreateTexture(resource, ref tex);
 				return;
 
@@ -179,13 +183,13 @@ internal sealed class WebGpuTransientResources : IDisposable
 	}
 
 	/// <summary>The WebGPU view handle for a colour/depth resource (or the backbuffer sentinel).</summary>
-	public int ViewHandle(int id) => _textures[id].ViewHandle;
+	public int ViewHandle(int id) => Texture(id).ViewHandle;
 
 	/// <summary>The view a shader samples: the resolve's, for a multisampled target, else the texture's own.</summary>
-	public int SampledViewHandle(int id) => _textures[id].Resolves ? _textures[id].ResolveView : _textures[id].ViewHandle;
+	public int SampledViewHandle(int id) => Texture(id) is { Resolves: true } resolved ? resolved.ResolveView : Texture(id).ViewHandle;
 
 	/// <summary>The view a render pass draws into: face <paramref name="layer"/>'s, for a cube target, else <see cref="ViewHandle"/>.</summary>
-	public int AttachmentViewHandle(int id, int layer) => _textures[id].FaceViews is { } faces ? faces[layer] : _textures[id].ViewHandle;
+	public int AttachmentViewHandle(int id, int layer) => Texture(id).FaceViews is { } faces ? faces[layer] : Texture(id).ViewHandle;
 
 	private void ReleaseFaceViews(ref ResourceTexture tex)
 	{
@@ -197,9 +201,10 @@ internal sealed class WebGpuTransientResources : IDisposable
 	}
 
 	/// <summary>The backing texture handle (or -1 for the backbuffer).</summary>
-	public int TextureHandle(int id) => _textures[id].TextureHandle;
+	public int TextureHandle(int id) => Texture(id).TextureHandle;
 
-	public ref ResourceTexture Texture(int id) => ref _textures[id];
+	/// <summary>The texture a resource's handle names this frame: for a history's handle, either of its two.</summary>
+	public ref ResourceTexture Texture(int id) => ref _textures[_histories.Image(id)];
 
 	/// <summary>The backing GPU buffer handle for a Constants/Storage/Buffer resource (or -1).</summary>
 	public int BufferHandle(int id) => _buffers[id];

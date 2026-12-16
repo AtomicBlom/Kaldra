@@ -227,7 +227,7 @@ public sealed unsafe partial class DirectX12Engine : EngineBase
 		if (_executed is not null)
 		{
 			var previous = _transients;
-			_transients = new DirectX12Transients(_ctx, _executed, Aliases, BufferCount, _presentTarget.Width, _presentTarget.Height, previous);
+			_transients = new DirectX12Transients(_ctx, _executed, Aliases, Histories, BufferCount, _presentTarget.Width, _presentTarget.Height, previous);
 			previous?.Dispose();
 			_context.SetTransients(_transients);
 			ForgetUploadedShadows();   // the new transients' Constants and Storage buffers hold nothing yet
@@ -405,7 +405,7 @@ public sealed unsafe partial class DirectX12Engine : EngineBase
 		// AliasPlan (the transient-memory partition) is the SAME backend-neutral product the Vulkan engine consumes;
 		// this backend turns each bucket into a placed-resource heap shared by its members.
 		_executed = executed;
-		_transients = new DirectX12Transients(_ctx, executed, Aliases, BufferCount, _presentTarget.Width, _presentTarget.Height);
+		_transients = new DirectX12Transients(_ctx, executed, Aliases, Histories, BufferCount, _presentTarget.Width, _presentTarget.Height);
 		_context.SetTransients(_transients);
 		SetupReadback(authored);
 		SetupTiming();

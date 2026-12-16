@@ -69,6 +69,12 @@ public sealed class GraphSchedule
 		var dependsOn = new SortedSet<int>[n];
 		var errors = new List<string>();
 
+		// Each history's handle for last frame's image, by the id of its handle for this frame's
+		var histories = new Dictionary<int, ResourceHandle>();
+		foreach (var resource in graph.Resources)
+			if (resource is ColorHandle { LastFrameOf: { } current })
+				histories[current.Id] = resource;
+
 		ResourceState StateFor(int id)
 		{
 			if (!state.TryGetValue(id, out var s))
@@ -108,6 +114,10 @@ public sealed class GraphSchedule
 						"Render into a target declared on g.Screen and write that to the backbuffer instead.");
 				}
 
+				// Last frame's image is what this frame's was then: writing it would change what later passes read as the past
+				if (access.Resource is ColorHandle { LastFrameOf: { } current } && access.Kind.Writes())
+					errors.Add($"Pass '{passes[i].Name}' writes '{access.Resource.Name}', which holds last frame's '{current.Name}' and can only be sampled. Write '{current.Name}' instead.");
+
 				if (access.Kind.Reads())
 					reads[access.Resource.Id] = access.Resource;
 				if (access.Kind.Writes())
@@ -130,6 +140,9 @@ public sealed class GraphSchedule
 				var s = state.GetValueOrDefault(id);
 				if (s is { LastWriter: >= 0 })
 					dependsOn[i].Add(s.LastWriter); // RAW
+				else if (histories.TryGetValue(id, out var previous) && !writes.ContainsKey(id))
+					// The image a history's current handle names held the frame before last's contents until this frame's write
+					errors.Add($"Pass '{passes[i].Name}' reads '{resource.Name}' before any pass writes it this frame. Sample '{previous.Name}' for last frame's.");
 				else if (resource.Kind is not (ResourceKind.Persistent or ResourceKind.Constants or ResourceKind.Storage) && !writes.ContainsKey(id))
 					// A pure read of a never-written, non-persistent resource samples undefined contents. A
 					// read+write in the SAME pass (a .ReadWrites producer, e.g. the particle compute) is the
@@ -170,6 +183,12 @@ public sealed class GraphSchedule
 				StateFor(id).ReadersSinceWrite.Add(i);
 			}
 		}
+
+		// Last frame's image holds what some pass wrote into this frame's, so a graph sampling it has to have that pass.
+		foreach (var (id, previous) in histories)
+			if (state.TryGetValue(previous.Id, out var sampled) && sampled.ReadersSinceWrite.Count > 0
+				&& (!state.TryGetValue(id, out var written) || written.LastWriter < 0))
+				errors.Add($"Pass '{passes[sampled.ReadersSinceWrite[0]].Name}' samples '{previous.Name}', but no pass writes '{graph.Resources[id].Name}', so it never holds anything.");
 
 		// The present target must be produced by some pass; otherwise the screen would show undefined contents.
 		if (graph.PresentTarget is { } present
@@ -440,6 +459,10 @@ public sealed class GraphSchedule
 		var outputIds = new HashSet<int>(graph.ReadbackTargets.Select(r => r.Id));
 		if (graph.PresentTarget is { } present)
 			outputIds.Add(present.Id);
+		// A history's current image is read next frame, through the handle naming last frame's
+		foreach (var access in graph.Passes.SelectMany(p => p.Accesses))
+			if (access.Resource is ColorHandle { LastFrameOf: { } current })
+				outputIds.Add(current.Id);
 
 		for (var i = 0; i < graph.Passes.Length; i++)
 		{

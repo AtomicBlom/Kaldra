@@ -78,6 +78,7 @@ internal sealed unsafe class VulkanTransientResources : IDisposable
 	private readonly AliasPlan _aliasPlan;
 	private readonly VulkanMemoryAllocator _allocator;
 	private readonly VkFormat _backbufferFormat;
+	private readonly HistorySwap _histories; // which image each history handle names this frame; the engine trades them
 	private readonly ResourceImage[][] _images; // [frameSlot][ResourceHandle.Id]
 	private readonly SlotBucket[][] _buckets;    // [frameSlot][bucketOrdinal]
 	private readonly List<(int Id, Image Image, ImageView View, Allocation Allocation)> _persistent = []; // one per Persistent resource, shared across slots
@@ -89,12 +90,13 @@ internal sealed unsafe class VulkanTransientResources : IDisposable
 	private readonly Allocation?[][] _storageAllocations; // parallel to _storageBuffers, mapped on write
 	private Extent2D _swapExtent;
 
-	public VulkanTransientResources(VulkanContext ctx, RenderGraph graph, AliasPlan aliasPlan, VkFormat backbufferFormat, Extent2D swapExtent, int framesInFlight, VulkanMemoryAllocator allocator)
+	public VulkanTransientResources(VulkanContext ctx, RenderGraph graph, AliasPlan aliasPlan, HistorySwap histories, VkFormat backbufferFormat, Extent2D swapExtent, int framesInFlight, VulkanMemoryAllocator allocator)
 	{
 		_ctx = ctx;
 		_vk = ctx.Vk;
 		_graph = graph;
 		_aliasPlan = aliasPlan;
+		_histories = histories;
 		_backbufferFormat = backbufferFormat;
 		_swapExtent = swapExtent;
 		_allocator = allocator; // shared with meshes; owned + disposed by the executor
@@ -152,7 +154,7 @@ internal sealed unsafe class VulkanTransientResources : IDisposable
 		var usage = aspect == ImageAspectFlags.DepthBit
 			? ImageUsageFlags.DepthStencilAttachmentBit
 			: ImageUsageFlags.ColorAttachmentBit;
-		if (sampled.Contains(resource.Id) && image.Samples != SampleCountFlags.Count1Bit)
+		if (_histories.UsedAs(sampled, resource.Id) && image.Samples != SampleCountFlags.Count1Bit)
 		{
 			// Multisampled and sampled: drawn into here, resolved out of it into an image a shader can sample
 			if (aspect == ImageAspectFlags.DepthBit)
@@ -160,11 +162,11 @@ internal sealed unsafe class VulkanTransientResources : IDisposable
 			usage |= ImageUsageFlags.TransferSrcBit;
 			image.Resolves = true;
 		}
-		else if (sampled.Contains(resource.Id))
+		else if (_histories.UsedAs(sampled, resource.Id))
 			usage |= ImageUsageFlags.SampledBit;
-		if (storage.Contains(resource.Id))
+		if (_histories.UsedAs(storage, resource.Id))
 			usage |= ImageUsageFlags.StorageBit; // a compute pass read-writes it (auto-exposure)
-		if (readback.Contains(resource.Id))
+		if (_histories.UsedAs(readback, resource.Id))
 			usage |= ImageUsageFlags.TransferSrcBit; // copied to host-visible memory for g.Readback (picking)
 
 		image.Format = VulkanFormatMapping.ToVulkan(resource.Format);
@@ -243,8 +245,9 @@ internal sealed unsafe class VulkanTransientResources : IDisposable
 		_ctx.SetObjectName(ObjectType.ImageView, image.View.Handle, $"{name}.view#{slot}");
 	}
 
-	/// <summary>The backing image/view/format/extent for a resource in the given frame slot.</summary>
-	public ref ResourceImage Get(int frameSlot, int id) => ref _images[frameSlot][id];
+	/// <summary>The backing image/view/format/extent for a resource in the given frame slot: for a history's handle, of
+	/// whichever of its images the handle names this frame.</summary>
+	public ref ResourceImage Get(int frameSlot, int id) => ref _images[frameSlot][_histories.Image(id)];
 
 	/// <summary>The backing storage/vertex buffer for a <see cref="ResourceKind.Buffer"/> resource in the given slot.</summary>
 	public Buffer GetBuffer(int frameSlot, int id) => _buffers[frameSlot][id];
@@ -617,7 +620,8 @@ internal sealed unsafe class VulkanTransientResources : IDisposable
 		var allocation = _allocator.AllocateMemory(in reqs, new AllocationCreateInfo { Usage = MemoryUsage.GPU_Only });
 		allocation.BindImageMemory(image.Image).Check("vmaBindImageMemory");
 		CreateView(ref image);
-		NameImage(0, resource.Id, in image); // shared across slots; named once
+		_ctx.SetObjectName(ObjectType.Image, image.Image.Handle, _histories.ImageName(resource)); // shared across slots; named once
+		_ctx.SetObjectName(ObjectType.ImageView, image.View.Handle, $"{_histories.ImageName(resource)}.view");
 		_persistent.Add((resource.Id, image.Image, image.View, allocation));
 
 		// Point every slot's entry at the one shared image/view.

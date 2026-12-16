@@ -236,10 +236,10 @@ public class DomainAndResourceTests
 	}
 
 	[Test]
-	public void Persistent_rejects_an_unimplemented_history_ring() =>
-		// size > 1 over-promises a cross-frame ring the backends don't allocate yet — reject it (WS-2 honesty).
+	public void Persistent_is_one_image_and_points_to_History_for_more() =>
 		Should.Throw<NotSupportedException>(() =>
-			RenderGraph.Define(g => g.Persistent("exposure", Format.R16F, size: 2)));
+			RenderGraph.Define(g => g.Persistent("exposure", Format.R16F, size: 2)))
+			.Message.ShouldContain("g.History(\"exposure\"");
 
 	[Test]
 	public void Persistent_rejects_zero_ring_depth() =>

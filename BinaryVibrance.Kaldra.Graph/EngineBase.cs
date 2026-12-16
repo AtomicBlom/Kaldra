@@ -279,6 +279,10 @@ public abstract class EngineBase : IEngine
 	protected BarrierPlan Barriers { get; private set; } = null!;
 	protected AliasPlan Aliases { get; private set; } = null!;
 
+	/// <summary>Which of its two images each history handle of the active graph names this frame. Rebuilt with the graph's
+	/// GPU resources, and traded at the end of every recorded frame.</summary>
+	protected HistorySwap Histories { get; private set; } = new([]);
+
 	private readonly List<InspectableResource> _inspectable = [];
 
 	public bool ResourceInspectionEnabled { get; set; }
@@ -521,6 +525,7 @@ public abstract class EngineBase : IEngine
 		if (Aliases.AliasableCount > Aliases.Buckets.Length)
 			KaldraLog.Info($"{AliasingLogPrefix}transient aliasing: {Aliases.AliasableCount} transients folded into {Aliases.Buckets.Length} memory buckets.");
 
+		Histories = new HistorySwap(graph.Resources);
 		RebuildGraphResources(graph, executed);
 	}
 
@@ -692,6 +697,10 @@ public abstract class EngineBase : IEngine
 		// Every g.Readback target copies out before the tail, which may transition those same targets.
 		RecordReadback();
 		FinishFrame();
+
+		// What this frame wrote is last frame's from here on. Only a frame recorded to its end gets here: one a pass threw
+		// out of wrote nothing to keep, so the next frame still reads the frame before it.
+		Histories.EndFrame();
 	}
 
 	/// <summary>Upload one <see cref="ResourceKind.Constants"/> shadow into what this frame's passes will read.</summary>
