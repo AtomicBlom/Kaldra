@@ -1,0 +1,181 @@
+using System.Numerics;
+
+using BinaryVibrance.Kaldra.Backend.Metal.Interop;
+using BinaryVibrance.Kaldra.Core.Diagnostics;
+using BinaryVibrance.Kaldra.Core.Graph;
+using BinaryVibrance.Kaldra.Core.Hosting;
+using BinaryVibrance.Kaldra.Graph;
+
+namespace BinaryVibrance.Kaldra.Backend.Metal;
+
+internal sealed partial class MetalEngine
+{
+	protected override void RenderFrame(FrameInputs inputs)
+	{
+		DrainShaderReloads();
+		ServicePendingUploads();
+		if (Graph is null || _transients is null)
+			throw new InvalidOperationException("No active graph; call SetGraph before Render.");
+
+		_slot = (int)(_frame % FrameSlots);
+		WaitForSlot(_slot);
+
+		// What Metal hands back autoreleased this frame (the command buffer, its encoders, the drawable, the pass
+		// descriptors) is freed when this pool drains, rather than whenever the host's run loop next drains its own.
+		var pool = ObjC.PushPool();
+		try
+		{
+			_drawable = _layer.NextDrawable();
+			if (_drawable == 0)
+			{
+				KaldraLog.Warning("[metal] The layer had no drawable free; the frame is skipped.");
+				return;
+			}
+			_transients.SetBackbuffer(MetalLayer.DrawableTexture(_drawable));
+			_commandBuffer = MtlCommandBuffer.From(_queue);
+			_context.BeginFrame(inputs.DeltaSeconds, inputs.Time, _slot);
+			RecordAndSubmitFrame();
+			_frame++;
+		}
+		finally
+		{
+			_commandBuffer = default;
+			_drawable = 0;
+			ObjC.PopPool(pool);
+		}
+	}
+
+	protected override void SubmitFrame()
+	{
+		_commandBuffer.Present(_drawable);
+		_inFlight[_slot] = new MtlCommandBuffer(ObjC.Retain(_commandBuffer.Handle));
+		_commandBuffer.Commit();
+	}
+
+	// Nothing was committed, so nothing reached the GPU. The CPU-written buffers hold what was written into them, which
+	// stands; an encoder a pass left open is closed, as Metal requires of every encoder before its command buffer goes.
+	protected override void AbandonFrame()
+	{
+		try
+		{
+			_context.EndPass();
+		}
+		catch (Exception e)
+		{
+			KaldraLog.Error($"[metal] Closing an abandoned frame's encoder failed: {e.Message}");
+		}
+	}
+
+	protected override int ShadowSlot => _slot;
+
+	protected override int ShadowSlotCount => FrameSlots;
+
+	protected override void WriteConstantsShadow(int id, ReadOnlySpan<byte> bytes) => _transients!.Write(id, _slot, bytes);
+
+	protected override void WriteStorageShadow(int id, ReadOnlySpan<byte> bytes) => _transients!.Write(id, _slot, bytes);
+
+	// Metal tracks hazards between encoders itself, and a multisampled target is resolved by its own pass's store
+	// action, so no transition needs a command of its own.
+	protected override void EmitTransitions(ReadOnlySpan<ResourceTransition> transitions) { }
+
+	protected override void RecordComputePass(PassBarriers pass) =>
+		throw new MetalException($"Pass '{pass.Pass.Name}' is a compute pass, which the Metal backend does not record.");
+
+	protected override void RecordRasterPass(PassBarriers pass)
+	{
+		Span<int> constantsIds = stackalloc int[MetalRenderContext.MaxUniformBuffers];
+		var constantsCount = pass.Pass.ResourceIdsWith(AccessKind.ReadUniform, constantsIds);
+		Span<int> storageIds = stackalloc int[MetalRenderContext.MaxStorageBuffers];
+		var storageCount = pass.Pass.ResourceIdsWith(AccessKind.ReadStorage, storageIds);
+
+		var transients = _transients!;
+		var descriptor = MtlRenderPass.Create();
+		Span<Mtl.PixelFormat> colorFormats = stackalloc Mtl.PixelFormat[pass.Attachments.Length];
+		var colorCount = 0;
+		var depthFormat = Mtl.PixelFormat.Invalid;
+		var depthReadOnly = false;
+		var samples = 1;
+		var (width, height) = (0, 0);
+		foreach (var a in pass.Attachments)
+		{
+			ref var tex = ref transients.Texture(a.Resource.Id);
+			samples = tex.Samples;
+			if (width == 0)
+				(width, height) = (tex.Width, tex.Height);
+			if (a.State == ResourceState.ColorAttachment)
+			{
+				var color = descriptor.Color(colorCount);
+				color.SetTexture(tex.Texture.Handle);
+				if (tex.IsCube)
+					color.SetSlice(a.Layer);
+				color.SetLoadAction(ToLoad(a.Load));
+				var clear = a.ClearValue ?? Vector4.Zero;
+				color.SetClearColor(new Mtl.ClearColor(clear.X, clear.Y, clear.Z, clear.W));
+				if (tex.Resolves)
+				{
+					color.SetResolveTexture(tex.ResolveTexture.Handle);
+					color.SetStoreAction(a.Store == StoreAction.Store ? Mtl.StoreAction.StoreAndMultisampleResolve : Mtl.StoreAction.MultisampleResolve);
+				}
+				else
+				{
+					color.SetStoreAction(ToStore(a.Store));
+				}
+				colorFormats[colorCount++] = tex.Format;
+			}
+			else
+			{
+				var depth = descriptor.Depth;
+				depth.SetTexture(tex.Texture.Handle);
+				if (tex.IsCube)
+					depth.SetSlice(a.Layer);
+				depth.SetLoadAction(ToLoad(a.Load));
+				depth.SetStoreAction(ToStore(a.Store));
+				// The derived clear: 1 for a conventional depth target, 0 for a reversed-Z one.
+				depth.SetClearDepth(a.DepthClear ?? 1f);
+				depthFormat = tex.Format;
+				depthReadOnly = a.State == ResourceState.DepthReadOnly;
+			}
+		}
+
+		var encoder = _commandBuffer.RenderEncoder(descriptor);
+		encoder.SetViewport(new Mtl.Viewport(0, 0, width, height, 0, 1));
+		encoder.SetScissor(new Mtl.ScissorRect(0, 0, (nuint)width, (nuint)height));
+		_context.BeginPass(pass.Pass, encoder, colorFormats[..colorCount], depthFormat, depthReadOnly, samples,
+			constantsIds[..constantsCount], storageIds[..storageCount]);
+		pass.Pass.Record?.Invoke(_context);
+		_context.EndPass();
+	}
+
+	protected override void RecordReadback() { }
+
+	// The drawable is presented by the command buffer (SubmitFrame). A capture would copy it out first, which this
+	// backend does not do: the request is dropped, with a warning the first time.
+	protected override void FinishFrame()
+	{
+		if (CapturePath is null)
+			return;
+		if (!_warnedCapture)
+			KaldraLog.Warning("[metal] Frame capture is not implemented on the Metal backend; the request is dropped.");
+		_warnedCapture = true;
+		CapturePath = null;
+	}
+
+	protected override void BeginLabel(string name)
+	{
+		if (!_labels.TryGetValue(name, out var label))
+			_labels[name] = label = ObjC.NewString(name);
+		_commandBuffer.PushDebugGroup(label);
+	}
+
+	protected override void EndLabel() => _commandBuffer.PopDebugGroup();
+
+	private static Mtl.LoadAction ToLoad(LoadAction load) => load switch
+	{
+		LoadAction.Clear => Mtl.LoadAction.Clear,
+		LoadAction.Load => Mtl.LoadAction.Load,
+		_ => Mtl.LoadAction.DontCare,
+	};
+
+	private static Mtl.StoreAction ToStore(StoreAction store) =>
+		store == StoreAction.Store ? Mtl.StoreAction.Store : Mtl.StoreAction.DontCare;
+}

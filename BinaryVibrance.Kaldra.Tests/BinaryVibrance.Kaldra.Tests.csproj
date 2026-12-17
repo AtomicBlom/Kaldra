@@ -77,6 +77,12 @@
     <ProjectReference Include="..\BinaryVibrance.Kaldra.Backend.DirectX12\BinaryVibrance.Kaldra.Backend.DirectX12.csproj" />
   </ItemGroup>
 
+  <!-- The Metal backend, for the tests of how it reads its shaders' reflection, which need no Mac: it registers itself only
+       on an Apple system. -->
+  <ItemGroup>
+    <ProjectReference Include="..\BinaryVibrance.Kaldra.Backend.Metal\BinaryVibrance.Kaldra.Backend.Metal.csproj" />
+  </ItemGroup>
+
   <Import Project="..\build\BinaryVibrance.Kaldra.Sdk\Kaldra.Shaders.targets" />
 
 </Project>

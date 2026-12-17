@@ -1,8 +1,8 @@
 # BinaryVibrance.Kaldra.Hosting.iOS
 
 The iPhone and iPad host for the [Kaldra engine](https://github.com/AtomicBlom/Kaldra): a scene whose view is a `CAMetalLayer`,
-the Vulkan backend drawing to it through [MoltenVK](https://github.com/KhronosGroup/MoltenVK), and frames paced by the
-display on the main thread. An app needs no code of its own for it: `KaldraApplication.Run(new MyGame(), args)` from `Main`
+the Metal backend (`BinaryVibrance.Kaldra.Backend.Metal`) drawing to it, and frames paced by the display on the main
+thread. An app needs no code of its own for it: `KaldraApplication.Run(new MyGame(), args)` from `Main`
 starts it, as on a desktop.
 
 It needs iOS 15. An app built with the Kaldra SDK for `net11.0-ios` takes it on its own. The app's `Info.plist` must have a
@@ -10,12 +10,11 @@ It needs iOS 15. An app built with the Kaldra SDK for `net11.0-ios` takes it on 
 
 ## Building
 
-Run `pwsh tools/get-moltenvk.ps1` once, to fetch MoltenVK into `external/MoltenVK`.
-
 The C# compiles on any machine with the `ios` workload. Making the app takes a Mac with the Xcode the workload asks for; on
 Windows, `dotnet publish` says it made an `.ipa` and makes none. The `iOS` workflow does it on a GitHub-hosted Mac.
 
 ## What it doesn't do yet
 
-Keyboards (the on-screen one and a real one), pointers and game controllers. Touches, the Apple Pencil, the safe area and
+Keyboards (the on-screen one and a real one), pointers and game controllers. The Metal backend draws fullscreen passes
+only: meshes, compute, draw lists (and so Vysara UI) and frame captures are still to come. Touches, the Apple Pencil, the safe area and
 the clipboard are there.

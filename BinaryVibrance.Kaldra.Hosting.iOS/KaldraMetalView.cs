@@ -5,7 +5,7 @@ using UIKit;
 
 namespace BinaryVibrance.Kaldra.Hosting.iOS;
 
-/// <summary>The view the frame is drawn on, whose layer is the <see cref="CAMetalLayer"/> MoltenVK presents to. It takes the touches.</summary>
+/// <summary>The view the frame is drawn on, whose layer is the <see cref="CAMetalLayer"/> the engine presents to. It takes the touches.</summary>
 internal sealed class KaldraMetalView : UIView
 {
 	private readonly IOSTouchPump _touches;

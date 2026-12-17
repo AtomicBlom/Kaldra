@@ -1,0 +1,237 @@
+using BinaryVibrance.Kaldra.Backend.Metal.Interop;
+using BinaryVibrance.Kaldra.Core.Animation;
+using BinaryVibrance.Kaldra.Core.Diagnostics;
+using BinaryVibrance.Kaldra.Core.Geometry;
+using BinaryVibrance.Kaldra.Core.Graph;
+using BinaryVibrance.Kaldra.Core.Hosting;
+using BinaryVibrance.Kaldra.Core.Materials;
+using BinaryVibrance.Kaldra.Graph;
+
+namespace BinaryVibrance.Kaldra.Backend.Metal;
+
+/// <summary>
+/// The Metal engine: the <see cref="EngineBase"/> that records the backend-neutral graph plan into Metal command
+/// buffers and presents into the host's <c>CAMetalLayer</c>. Metal tracks hazards between a queue's encoders itself, so,
+/// as on WebGPU, the plan's barriers are not emitted; only each attachment's load and store actions reach the render
+/// pass descriptors. Two frames are in flight: a frame slot's CPU-written buffers are rewritten only once the command
+/// buffer that last read them has completed.
+/// </summary>
+internal sealed partial class MetalEngine : EngineBase
+{
+	/// <summary>Frames the CPU may record ahead of the GPU.</summary>
+	private const int FrameSlots = 2;
+
+	/// <summary>The backbuffer's format: 8-bit sRGB, as the other backends present, so shaders write linear colour.</summary>
+	private const Mtl.PixelFormat BackbufferFormat = Mtl.PixelFormat.Bgra8UnormSrgb;
+
+	private readonly MetalEngineSettings _settings;
+	private readonly MtlDevice _device;
+	private readonly nint _queue;
+	private readonly MetalLayer _layer;
+	private readonly MetalSamplerCache _samplers;
+	private readonly MetalMeshStore _meshes;
+	private readonly MetalTextureStore _textures;
+	private readonly MetalRenderContext _context;
+	private readonly Dictionary<string, MetalTechniqueTemplate> _templates = [];
+	private readonly MtlCommandBuffer[] _inFlight = new MtlCommandBuffer[FrameSlots];
+	// Debug-group names as NSStrings, made once each, so a labelled frame allocates nothing.
+	private readonly Dictionary<string, nint> _labels = [];
+
+	private MetalTransientResources? _transients;
+	private MtlCommandBuffer _commandBuffer;
+	private nint _drawable;
+	private long _frame;
+	private int _slot;
+	private int _width;
+	private int _height;
+	private bool _warnedCapture;
+
+	public MetalEngine(MetalSurface surface, int width, int height, MetalEngineSettings settings)
+		: base(settings)
+	{
+		_settings = settings;
+		_device = MtlDevice.CreateSystemDefault();
+		if (_device.Handle == 0)
+			throw new MetalException("This system has no Metal device.");
+		_queue = _device.NewCommandQueue();
+		ObjC.SetLabel(_queue, "Kaldra");
+		_width = Math.Max(1, width);
+		_height = Math.Max(1, height);
+
+		_layer = new MetalLayer(surface.Layer);
+		_layer.SetDevice(_device);
+		_layer.SetPixelFormat(BackbufferFormat);
+		_layer.SetFramebufferOnly(true);
+		_layer.SetDrawableSize(_width, _height);
+
+		_samplers = new MetalSamplerCache(_device);
+		_meshes = new MetalMeshStore(_device);
+		_textures = new MetalTextureStore(_device);
+		_context = new MetalRenderContext(this, Validation);
+		DeviceName = _device.Name;
+		Capabilities = new EngineCapabilities
+		{
+			GpuTiming = false,
+			AsyncCompute = false,
+			SampleCounts = SampleCounts.X1 | (_device.SupportsTextureSampleCount(4) ? SampleCounts.X4 : 0),
+			MaxColorAttachments = 8,
+			// A constant buffer's offset must be a multiple of 256 on some Mac GPUs; Apple's own take less, and 256 suits both.
+			MinUniformBufferOffsetAlignment = 256,
+			// Filtering a 32-bit float texture is an Apple7 feature; not every device the backend runs on has it.
+			Float32Filterable = false,
+		};
+	}
+
+	public override string BackendName => "Metal";
+
+	public override string DeviceName { get; }
+
+	public override EngineCapabilities Capabilities { get; }
+
+	internal MetalSamplerCache Samplers => _samplers;
+
+	internal MetalTransientResources Transients => _transients ?? throw new MetalException("No active graph: SetGraph must run before a pass records.");
+
+	internal MetalTechniqueTemplate Template(string name) =>
+		_templates.TryGetValue(name, out var template) ? template : throw new TechniqueNotDefinedException(name);
+
+	// The engine's own shaders are embedded under "<assembly>.Shaders." (the build's KaldraEmbedManifestPrefix).
+	private static readonly string EmbeddedShaderPrefix = typeof(MetalEngine).Assembly.GetName().Name + ".Shaders.";
+
+	protected override TechniqueShape BakeTechnique(string name, TechniqueDescriptor descriptor)
+	{
+		var source = System.Text.Encoding.UTF8.GetString(ResolveShaderAsset(descriptor.Shader, ".metal")!);
+		var reflection = ResolveShaderAsset(descriptor.Shader, ".metal.json");
+		var template = MetalTechniqueTemplate.Create(_device, source, reflection, descriptor);
+		if (_templates.Remove(name, out var previous))
+			previous.Dispose();
+		_templates[name] = template;
+
+		var shape = template.Bindings.Reflection;
+		return new TechniqueShape(
+			new MaterialLayout(template.SampleCount, shape.MaterialParameterBytes, template.Bindings.ComparedCount),
+			[.. shape.UniformBufferBytes],
+			template.Bindings.PushByteSize,
+			descriptor.HasListPush ? template.Bindings.PushByteSize : 0);
+	}
+
+	// A logical shader's Metal source (required) or reflection sidecar (absent for a shader that binds nothing): the
+	// engine's own are embedded here, an app's come through the host's ShaderResolver.
+	private byte[]? ResolveShaderAsset(string name, string extension)
+	{
+		using var embedded = typeof(MetalEngine).Assembly.GetManifestResourceStream(EmbeddedShaderPrefix + name + extension);
+		if (embedded is not null)
+		{
+			var bytes = new byte[embedded.Length];
+			embedded.ReadExactly(bytes);
+			return bytes;
+		}
+		var resolved = _settings.ShaderResolver?.Invoke(name + extension);
+		if (resolved is not null || extension != ".metal")
+			return resolved;
+		throw new MetalException(
+			$"Shader '{name}{extension}' not found: neither embedded ('{EmbeddedShaderPrefix}{name}{extension}') nor resolved by the host's ShaderResolver. " +
+			"Is the app built with KaldraEmitMetal?");
+	}
+
+	protected override void ResetPipelineCaches()
+	{
+		_context.ClearPipelines();
+		foreach (var template in _templates.Values)
+			template.Dispose();
+		_templates.Clear();
+	}
+
+	protected override void ReleaseGraphResources()
+	{
+		_transients?.Dispose();
+		_transients = null;
+	}
+
+	protected override void RebuildGraphResources(RenderGraph authored, RenderGraph executed)
+	{
+		if (executed.ReadbackTargets.FirstOrDefault() is { } readback)
+			throw new MetalException($"The graph reads '{readback.Name}' back to the CPU, which the Metal backend does not do.");
+		_transients = new MetalTransientResources(_device, executed, Barriers, Histories, BackbufferFormat, _width, _height, FrameSlots);
+	}
+
+	protected override void GrowStorage(int id, int newByteSize)
+	{
+		_transients!.GrowStorage(id, newByteSize);
+		ForgetUploadedShadows();
+	}
+
+	public override void Resize(int width, int height)
+	{
+		_width = Math.Max(1, width);
+		_height = Math.Max(1, height);
+		WaitIdle();
+		_layer.SetDrawableSize(_width, _height);
+		_transients?.Resize(_width, _height);
+	}
+
+	public override void WaitIdle()
+	{
+		for (var slot = 0; slot < FrameSlots; slot++)
+			WaitForSlot(slot);
+	}
+
+	// Wait for the command buffer a frame slot last submitted, and report it if the GPU failed it.
+	private void WaitForSlot(int slot)
+	{
+		var commandBuffer = _inFlight[slot];
+		if (commandBuffer.Handle == 0)
+			return;
+		commandBuffer.WaitUntilCompleted();
+		if (commandBuffer.Status == Mtl.CommandBufferStatus.Error)
+			KaldraLog.Error($"[metal] A frame failed on the GPU: {commandBuffer.ErrorDescription}");
+		ObjC.Release(commandBuffer.Handle);
+		_inFlight[slot] = default;
+	}
+
+	protected override Mesh UploadMesh(ReadOnlySpan<Vertex> vertices, ReadOnlySpan<uint> indices) => _meshes.Create(vertices, indices);
+
+	protected override Mesh UploadMesh<T>(ReadOnlySpan<T> vertices, VertexLayout layout, ReadOnlySpan<uint> indices)
+	{
+		var stride = System.Runtime.CompilerServices.Unsafe.SizeOf<T>();
+		if (stride != layout.Stride)
+			throw new MetalException($"Vertex element size ({stride} bytes) does not match the layout stride ({layout.Stride} bytes).");
+		return _meshes.Create(System.Runtime.InteropServices.MemoryMarshal.AsBytes(vertices), stride, indices);
+	}
+
+	protected override Mesh UploadSkinnedMesh(ReadOnlySpan<SkinnedVertex> vertices, ReadOnlySpan<uint> indices) => _meshes.CreateSkinned(vertices, indices);
+
+	protected override void RetireMesh(Mesh mesh) => _meshes.Release(mesh.Id);
+
+	protected override Texture UploadTexture(TextureData data) => _textures.Create(data);
+
+	protected override void RetireTexture(Texture texture) => _textures.Release(texture.Id);
+
+	// replaceRegion is not ordered with the GPU, so the frames that may still sample the texture finish first.
+	protected override void WriteTexels(Texture texture, ReadOnlySpan<byte> texels)
+	{
+		WaitIdle();
+		_textures.Write(texture.Id, texels);
+	}
+
+	internal nint TextureHandle(int textureId) => _textures.Handle(textureId);
+
+	public override void Dispose()
+	{
+		WaitIdle();
+		_transients?.Dispose();
+		_transients = null;
+		_context.Dispose();
+		foreach (var template in _templates.Values)
+			template.Dispose();
+		_templates.Clear();
+		_samplers.Dispose();
+		_meshes.Dispose();
+		_textures.Dispose();
+		foreach (var label in _labels.Values)
+			ObjC.Release(label);
+		_labels.Clear();
+		ObjC.Release(_queue);
+		ObjC.Release(_device.Handle);
+	}
+}

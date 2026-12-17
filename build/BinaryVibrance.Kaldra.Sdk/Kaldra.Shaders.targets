@@ -81,6 +81,8 @@
     <UpToDateCheckBuilt Include="@(KaldraSlangEntry->'$(KaldraShaderOutDir)%(Filename).json')" />
     <UpToDateCheckBuilt Include="@(KaldraSlangEntry->'$(KaldraShaderOutDir)%(Filename).wgsl')" Condition="'$(KaldraEmitWgsl)' == 'true'" />
     <UpToDateCheckBuilt Include="@(KaldraSlangEntry->'$(KaldraShaderOutDir)%(Filename).wgsl.json')" Condition="'$(KaldraEmitWgsl)' == 'true'" />
+    <UpToDateCheckBuilt Include="@(KaldraSlangEntry->'$(KaldraShaderOutDir)%(Filename).metal')" Condition="'$(KaldraEmitMetal)' == 'true'" />
+    <UpToDateCheckBuilt Include="@(KaldraSlangEntry->'$(KaldraShaderOutDir)%(Filename).metal.json')" Condition="'$(KaldraEmitMetal)' == 'true'" />
     <UpToDateCheckBuilt Include="@(KaldraSlangVariant->'$(KaldraShaderOutDir)%(Filename)%(Suffix).spv')" />
     <UpToDateCheckBuilt Include="@(KaldraSlangVariant->'$(KaldraShaderOutDir)%(Filename)%(Suffix).wgsl')" Condition="'$(KaldraEmitWgsl)' == 'true'" />
     <UpToDateCheckBuilt Include="@(KaldraSlangEntry->'$(KaldraShaderOutDir)%(Filename).dxil.json')" Condition="'$(KaldraEmitDxil)' == 'true'" />
@@ -131,6 +133,7 @@
       <_KaldraShaderOutput Remove="@(_KaldraShaderOutput)" />
       <_KaldraShaderOutput Include="@(_KaldraShader->'$(KaldraShaderOutDir)%(ShaderName).spv')" />
       <_KaldraShaderOutput Include="@(_KaldraShader->'$(KaldraShaderOutDir)%(ShaderName).wgsl')" Condition="'$(KaldraEmitWgsl)' == 'true'" />
+      <_KaldraShaderOutput Include="@(_KaldraShader->'$(KaldraShaderOutDir)%(ShaderName).metal')" Condition="'$(KaldraEmitMetal)' == 'true'" />
     </ItemGroup>
     <ItemGroup Condition="'$(KaldraEmitDxil)' == 'true'">
       <!-- The DXIL compile's own reflection, the registers DirectX 12's root signature is built at: written by each
@@ -272,6 +275,14 @@
       <_KaldraSlangRun Include="%(_KaldraShader.ShaderName) WGSL"
                      Outputs="$(KaldraShaderOutDir)%(_KaldraShader.ShaderName).wgsl;$(KaldraShaderOutDir)%(_KaldraShader.ShaderName).wgsl.json" Depfile="$(KaldraShaderOutDir)%(_KaldraShader.ShaderName).wgsl.d"
                      Arguments="&quot;%(_KaldraShader.FullPath)&quot; -target wgsl -DKALDRA_WGSL %(_KaldraShader.DefineArgs) -I &quot;$(KaldraShaderIncludeDir)&quot; -o &quot;$(KaldraShaderOutDir)%(_KaldraShader.ShaderName).wgsl&quot; -reflection-json &quot;$(KaldraShaderOutDir)%(_KaldraShader.ShaderName).wgsl.json&quot;" />
+    </ItemGroup>
+
+    <!-- Metal: Metal Shading Language source for the whole module, and its own reflection sidecar. -DKALDRA_METAL marks the
+         push-constant block with an attribute the sidecar carries, since Metal binds it as an ordinary buffer. -->
+    <ItemGroup Condition="'$(KaldraEmitMetal)' == 'true'">
+      <_KaldraSlangRun Include="%(_KaldraShader.ShaderName) Metal"
+                     Outputs="$(KaldraShaderOutDir)%(_KaldraShader.ShaderName).metal;$(KaldraShaderOutDir)%(_KaldraShader.ShaderName).metal.json" Depfile="$(KaldraShaderOutDir)%(_KaldraShader.ShaderName).metal.d"
+                     Arguments="&quot;%(_KaldraShader.FullPath)&quot; -target metal -DKALDRA_METAL %(_KaldraShader.DefineArgs) -I &quot;$(KaldraShaderIncludeDir)&quot; -o &quot;$(KaldraShaderOutDir)%(_KaldraShader.ShaderName).metal&quot; -reflection-json &quot;$(KaldraShaderOutDir)%(_KaldraShader.ShaderName).metal.json&quot;" />
     </ItemGroup>
 
     <WriteLinesToFile File="$(_KaldraSlangRunsFile)" Lines="$(SlangCompiler);@(_KaldraSlangRun->'%(Arguments)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
@@ -486,6 +497,20 @@
         <PackageCopyToOutput>true</PackageCopyToOutput>
         <Visible>false</Visible>
       </Content>
+      <Content Include="@(_KaldraShader->'$(KaldraShaderOutDir)%(ShaderName).metal')" Condition="'$(KaldraEmitMetal)' == 'true'">
+        <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+        <Link>shaders\%(_KaldraShader.ShaderName).metal</Link>
+        <PackagePath>contentFiles/any/any/shaders/%(_KaldraShader.ShaderName).metal</PackagePath>
+        <PackageCopyToOutput>true</PackageCopyToOutput>
+        <Visible>false</Visible>
+      </Content>
+      <Content Include="@(_KaldraShader->'$(KaldraShaderOutDir)%(ShaderName).metal.json')" Condition="'$(KaldraEmitMetal)' == 'true'">
+        <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+        <Link>shaders\%(_KaldraShader.ShaderName).metal.json</Link>
+        <PackagePath>contentFiles/any/any/shaders/%(_KaldraShader.ShaderName).metal.json</PackagePath>
+        <PackageCopyToOutput>true</PackageCopyToOutput>
+        <Visible>false</Visible>
+      </Content>
     </ItemGroup>
 
     <!-- Content with KaldraEmbedWgsl (a library's shaders, as BinaryVibrance.Kaldra.UI.Vysara's): the WGSL is embedded while the rest stay
@@ -548,6 +573,16 @@
       </EmbeddedResource>
       <EmbeddedResource Include="@(_KaldraShader->'$(KaldraShaderOutDir)%(ShaderName).wgsl.json')" Condition="'$(KaldraEmitWgsl)' == 'true'">
         <LogicalName>$(KaldraEmbedManifestPrefix)%(_KaldraShader.ShaderName).wgsl.json</LogicalName>
+        <WithCulture>false</WithCulture>
+        <Visible>false</Visible>
+      </EmbeddedResource>
+      <EmbeddedResource Include="@(_KaldraShader->'$(KaldraShaderOutDir)%(ShaderName).metal')" Condition="'$(KaldraEmitMetal)' == 'true'">
+        <LogicalName>$(KaldraEmbedManifestPrefix)%(_KaldraShader.ShaderName).metal</LogicalName>
+        <WithCulture>false</WithCulture>
+        <Visible>false</Visible>
+      </EmbeddedResource>
+      <EmbeddedResource Include="@(_KaldraShader->'$(KaldraShaderOutDir)%(ShaderName).metal.json')" Condition="'$(KaldraEmitMetal)' == 'true'">
+        <LogicalName>$(KaldraEmbedManifestPrefix)%(_KaldraShader.ShaderName).metal.json</LogicalName>
         <WithCulture>false</WithCulture>
         <Visible>false</Visible>
       </EmbeddedResource>

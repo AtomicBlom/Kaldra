@@ -75,6 +75,8 @@
     <UseVulkan     Condition="'$(UseVulkan)'     == ''">false</UseVulkan>
     <UseDirectX12  Condition="'$(UseDirectX12)'  == ''">false</UseDirectX12>
     <UseWebGPU     Condition="'$(UseWebGPU)'     == ''">false</UseWebGPU>
+    <!-- Metal is chosen by the target framework (an iOS app runs on it alone), which Sdk.targets decides. -->
+    <UseMetal      Condition="'$(UseMetal)'      == ''">false</UseMetal>
     <!-- UI bridges are opt-in: a game that draws no UI pays for neither. -->
     <UseVysara     Condition="'$(UseVysara)'     == ''">false</UseVysara>
     <UseImGui      Condition="'$(UseImGui)'      == ''">false</UseImGui>

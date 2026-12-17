@@ -1,4 +1,4 @@
-using BinaryVibrance.Kaldra.Backend.Vulkan;
+using BinaryVibrance.Kaldra.Backend.Metal;
 using BinaryVibrance.Kaldra.Core.Hosting;
 
 using CoreAnimation;
@@ -9,7 +9,7 @@ using UIKit;
 namespace BinaryVibrance.Kaldra.Hosting.iOS;
 
 /// <summary>
-/// Runs a Kaldra app on an iPhone's or iPad's screen: it brings the Vulkan engine up on its view's Metal layer once the view
+/// Runs a Kaldra app on an iPhone's or iPad's screen: it brings the Metal engine up on its view's Metal layer once the view
 /// has a size, and runs one frame per display refresh, on the main thread, where UIKit delivers touches too. A failure shows
 /// its message in place of the frame and goes to the device's log.
 /// </summary>
@@ -137,11 +137,11 @@ internal sealed class KaldraViewController : UIViewController
 		var options = _app.ReadOptions();
 
 		// The app's shaders, and its UI library's, are embedded in their assemblies, as on Android.
-		var settings = new VulkanEngineSettings { ShaderResolver = EmbeddedShaders.Resolve };
+		var settings = new MetalEngineSettings { ShaderResolver = EmbeddedShaders.Resolve };
 		options.EngineSettings.CopyBaseSettingsTo(settings);
-		settings.PreferredBackend = "Vulkan";
+		settings.PreferredBackend = "Metal";
 
-		_engine = new VulkanBackend().Create(new MetalVkSurface(view.MetalLayer), width, height, settings);
+		_engine = new MetalBackend().Create(new MetalSurface(view.MetalLayer.Handle), width, height, settings);
 		Log($"Kaldra running on {_engine.DeviceName} ({_engine.BackendName}) at {width}x{height}, display scale {DisplayScale:0.##}");
 
 		_app.Load(_engine, new IOSHostControl(this));

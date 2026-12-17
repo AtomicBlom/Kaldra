@@ -13,8 +13,15 @@
 // uniform buffers), so declaration order is the one thing a shader states.
 //
 // The push-constant block is the exception: WGSL has none, so KALDRA_WGSL lowers it to an ordinary uniform parameter.
+// Metal has none either: KALDRA_METAL makes it a uniform too, which Slang gathers into a GlobalParams buffer, and marks it
+// with an attribute the sidecar carries (userAttribs), which is how the Metal backend tells it from any other uniform.
+// The attribute's declaration is the one thing here that is not a macro; its name is one no shader will use.
 #ifdef KALDRA_WGSL
 #define KALDRA_PUSH_CONSTANT uniform
+#elif defined(KALDRA_METAL)
+[__AttributeUsage(_AttributeTargets.Var)]
+struct KaldraPushConstantAttribute {};
+#define KALDRA_PUSH_CONSTANT [KaldraPushConstant] uniform
 #else
 #define KALDRA_PUSH_CONSTANT [[vk::push_constant]]
 #endif

@@ -5,7 +5,7 @@ name: iOS
 # with their own Apple account.
 on:
   push:
-    branches: [master, ios-host]
+    branches: [master, ios-host, metal-backend]
   pull_request:
   workflow_dispatch:
 
@@ -54,9 +54,6 @@ jobs:
           tar -xzf "$RUNNER_TEMP/slang.tar.gz" -C "$RUNNER_TEMP/slang"
           "$RUNNER_TEMP/slang/bin/slangc" -version
           echo "SLANGC=$RUNNER_TEMP/slang/bin/slangc" >> "$GITHUB_ENV"
-
-      - name: Fetch MoltenVK
-        run: pwsh tools/get-moltenvk.ps1
 
       - name: Build for the simulator
         run: >

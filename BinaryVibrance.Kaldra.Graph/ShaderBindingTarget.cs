@@ -20,4 +20,7 @@ public enum ShaderBindingTarget
 
 	/// <summary>The WGSL sidecar: slots Slang assigned in declaration order.</summary>
 	Wgsl,
+
+	/// <summary>The Metal sidecar: textures, samplers and buffers each numbered from 0, as Metal binds them.</summary>
+	Metal,
 }

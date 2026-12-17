@@ -1,27 +1,23 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- iOS and iPadOS application host: a scene whose view is a CAMetalLayer, the Vulkan backend drawing to it through
-       MoltenVK, frames paced by a CADisplayLink on the main thread, and touches fed into the app's neutral input queue.
-       Like the Android host, it constructs its one backend directly. Kept out of BinaryVibrance.Kaldra.slnx, in
+  <!-- iOS and iPadOS application host: a scene whose view is a CAMetalLayer, the Metal backend drawing to it, frames
+       paced by a CADisplayLink on the main thread, and touches fed into the app's neutral input queue. Like the Android
+       host, it constructs its one backend directly. Kept out of BinaryVibrance.Kaldra.slnx, in
        BinaryVibrance.Kaldra.iOS.slnx, so the desktop build never needs the ios workload.
 
        It compiles on any machine with the ios workload. Making an app from it needs a Mac, for Apple's linker. -->
 
   <PropertyGroup>
     <TargetFramework>net11.0-ios</TargetFramework>
-    <!-- The oldest MoltenVK runs on. -->
     <SupportedOSPlatformVersion>15.0</SupportedOSPlatformVersion>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <!-- The vkCreateMetalSurfaceEXT interop is pointer-based. -->
-    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <!-- Not packed yet: the package would have to carry MoltenVK. -->
     <IsPackable>false</IsPackable>
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\BinaryVibrance.Kaldra.Core\BinaryVibrance.Kaldra.Core.csproj" />
-    <ProjectReference Include="..\BinaryVibrance.Kaldra.Backend.Vulkan\BinaryVibrance.Kaldra.Backend.Vulkan.csproj" />
+    <ProjectReference Include="..\BinaryVibrance.Kaldra.Backend.Metal\BinaryVibrance.Kaldra.Backend.Metal.csproj" />
   </ItemGroup>
 
 </Project>
