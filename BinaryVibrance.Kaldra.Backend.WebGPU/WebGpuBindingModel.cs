@@ -32,13 +32,18 @@ internal readonly record struct WebGpuLayoutEntry(int Binding, WebGpuBindingKind
 /// desktop backends', and this model is the single source of truth for it.
 /// <para>
 /// The ordered <c>…Bindings</c> arrays map Kaldra's category slots (sampled input <c>k</c>, storage buffer <c>k</c>,
-/// uniform buffer <c>k</c>) to the WGSL binding numbers, so a bind group can be filled from the neutral inputs.
+/// uniform buffer <c>k</c>) to the WGSL binding numbers, so a bind group can be filled from the neutral inputs. Slang leaves
+/// what a shader declares but never uses out of the WGSL, though reflection still lists it: such a slot keeps its place in
+/// the order, so the ones after it still take the inputs meant for them, and has <see cref="Unused"/> for a binding.
 /// The push block is identified as the one uniform binding present in the WGSL but absent from reflection's
 /// descriptor-bound uniform list, and is bound explicitly by the backend (never counted as a uniform slot).
 /// </para>
 /// </summary>
 internal sealed partial class WebGpuBindingModel
 {
+	/// <summary>The binding of a slot the shader declares and never uses: the bind group has no entry for it.</summary>
+	public const int Unused = -1;
+
 	/// <summary>Every bind-group-layout entry, ascending by binding (group 0 only — every Kaldra shader binds group 0).</summary>
 	public required IReadOnlyList<WebGpuLayoutEntry> Entries { get; init; }
 
@@ -186,9 +191,10 @@ internal sealed partial class WebGpuBindingModel
 
 		// 2. The reflection sidecar: Kaldra slot order (source order) plus each slot's WGSL binding index.
 		List<int> sampledTex = [], sampledSamp = [], storageImages = [], storageBuffers = [], uniforms = [], uniformBytes = [];
+		List<bool> storageReadOnly = [];
 		var material = (Slot: (int?)null, Bytes: 0);
 		if (reflectionJson is not null)
-			material = ReadReflection(reflectionJson, sampledTex, sampledSamp, storageImages, storageBuffers, uniforms, uniformBytes);
+			material = ReadReflection(reflectionJson, sampledTex, sampledSamp, storageImages, storageBuffers, storageReadOnly, uniforms, uniformBytes);
 
 		// 3. The push block: a WGSL uniform binding that reflection did not attribute to a descriptor-bound uniform.
 		var pushBinding = -1;
@@ -204,16 +210,18 @@ internal sealed partial class WebGpuBindingModel
 		foreach (var (binding, decl) in declared)
 			entries.Add(new WebGpuLayoutEntry(binding, decl.ClassifyKind(name), decl.LayoutExtra()));
 
+		int[] Used(List<int> bindings) => [.. bindings.Select(b => declared.ContainsKey(b) ? b : Unused)];
+
 		return new WebGpuBindingModel
 		{
 			Entries = entries,
-			SampledTextureBindings = [.. sampledTex],
-			SampledSamplerBindings = [.. sampledSamp],
+			SampledTextureBindings = Used(sampledTex),
+			SampledSamplerBindings = Used(sampledSamp),
 			SampledCompared = [.. sampledSamp.Select(b => declared.TryGetValue(b, out var d) && d.Type == "sampler_comparison")],
-			StorageImageBindings = [.. storageImages],
-			StorageBufferBindings = [.. storageBuffers],
-			StorageBufferReadOnly = [.. storageBuffers.Select(b => declared.TryGetValue(b, out var d) && !d.Class.Contains("read_write", StringComparison.Ordinal))],
-			UniformBufferBindings = [.. uniforms],
+			StorageImageBindings = Used(storageImages),
+			StorageBufferBindings = Used(storageBuffers),
+			StorageBufferReadOnly = [.. storageBuffers.Select((b, i) => declared.TryGetValue(b, out var d) ? !d.Class.Contains("read_write", StringComparison.Ordinal) : storageReadOnly[i])],
+			UniformBufferBindings = Used(uniforms),
 			UniformBufferBytes = [.. uniformBytes],
 			PushBinding = pushBinding,
 			PushByteSize = pushBinding >= 0 ? PushBlockSize : 0,
@@ -224,7 +232,7 @@ internal sealed partial class WebGpuBindingModel
 
 	// Fills the per-category binding lists — including each uniform buffer's declared size, parallel to `uniforms` —
 	// and returns which uniform slot (if any) is the reserved per-material parameter block, plus its laid-out size.
-	private static (int? Slot, int Bytes) ReadReflection(byte[] json, List<int> sampledTex, List<int> sampledSamp, List<int> storageImages, List<int> storageBuffers, List<int> uniforms, List<int> uniformBytes)
+	private static (int? Slot, int Bytes) ReadReflection(byte[] json, List<int> sampledTex, List<int> sampledSamp, List<int> storageImages, List<int> storageBuffers, List<bool> storageReadOnly, List<int> uniforms, List<int> uniformBytes)
 	{
 		int? materialSlot = null;
 		var materialBytes = 0;
@@ -270,6 +278,7 @@ internal sealed partial class WebGpuBindingModel
 			if (baseShape is "structuredBuffer" or "byteAddressBuffer")
 			{
 				storageBuffers.Add(index);
+				storageReadOnly.Add(!readWrite);
 			}
 			else if (readWrite)
 			{

@@ -161,8 +161,10 @@
   <!--
     Game content: the files an app lists as KaldraContent, read at run time with KaldraApplication.OpenContent by their path
     under the folder the item's wildcard starts from (<KaldraContent Include="Content\**" /> makes Content\levels\1.json
-    "levels/1.json"). Packed where each host reads it: a content\ folder beside a desktop exe, and the assets of an
-    Android APK, which has no folder beside the app. The browser host does not read content yet.
+    "levels/1.json"). Packed where each host reads it: a content\ folder beside a desktop exe, the assets of an Android
+    APK, which has no folder beside the app, and a content/ folder beside a browser app's page. The browser's host
+    fetches it all before the app loads, but for the items listed with Load="OnDemand", which it fetches when the app
+    reads them (KaldraApplication.ReadContentAsync).
   -->
   <ItemGroup Condition="'$(_KaldraTargetsBrowser)' != 'true' and '$(_KaldraTargetsAndroid)' != 'true'">
     <Content Include="@(KaldraContent)" Link="content\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
@@ -170,6 +172,63 @@
   <ItemGroup Condition="'$(_KaldraTargetsAndroid)' == 'true'">
     <AndroidAsset Include="@(KaldraContent)" Link="Assets\%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
+  <!-- As the default shell's files are (BinaryVibrance.Kaldra.Hosting.Web.props): linked under wwwroot, they're static web
+       assets at the page's root -->
+  <ItemGroup Condition="'$(_KaldraTargetsBrowser)' == 'true'">
+    <Content Include="@(KaldraContent)" Link="wwwroot\content\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!--
+    What a browser app's content is: a page can't list a folder, so its host is told, in a manifest built into the app
+    (FetchedContent, which reads it, has the format). Each file's hash goes with it, so the app only ever loads the files it
+    was built with, whatever a cache or a half-finished deploy holds, and its size, so a page can show how much is to come.
+    (MSBuild's own GetFileHash has the hash, but nothing it has gives a size.)
+  -->
+  <UsingTask TaskName="KaldraDescribeContent" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <Files ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
+      <Described ParameterType="Microsoft.Build.Framework.ITaskItem[]" Output="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System.IO" />
+      <Using Namespace="System.Security.Cryptography" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+Described = new ITaskItem[Files.Length];
+using (var sha = SHA256.Create())
+	for (var i = 0; i < Files.Length; i++)
+		using (var file = File.OpenRead(Files[i].GetMetadata("FullPath")))
+		{
+			Described[i] = new TaskItem(Files[i]);
+			Described[i].SetMetadata("KaldraContentSize", file.Length.ToString(System.Globalization.CultureInfo.InvariantCulture));
+			Described[i].SetMetadata("KaldraContentHash", Convert.ToBase64String(sha.ComputeHash(file)));
+		}
+]]></Code>
+    </Task>
+  </UsingTask>
+  <Target Name="_KaldraListContent" BeforeTargets="AssignTargetPaths" Condition="'$(_KaldraTargetsBrowser)' == 'true' and '@(KaldraContent)' != ''">
+    <ItemGroup>
+      <_KaldraContentFile Include="@(KaldraContent)">
+        <KaldraContentPath>$([System.String]::Copy('%(RecursiveDir)%(Filename)%(Extension)').Replace('\', '/'))</KaldraContentPath>
+        <KaldraContentLoad>Ahead</KaldraContentLoad>
+      </_KaldraContentFile>
+      <_KaldraContentFile Condition="'%(_KaldraContentFile.Load)' != ''">
+        <KaldraContentLoad>%(_KaldraContentFile.Load)</KaldraContentLoad>
+      </_KaldraContentFile>
+    </ItemGroup>
+    <Error Condition="'%(_KaldraContentFile.KaldraContentLoad)' != 'Ahead' and '%(_KaldraContentFile.KaldraContentLoad)' != 'OnDemand'"
+           Text="KaldraContent '%(_KaldraContentFile.Identity)' has Load=&quot;%(_KaldraContentFile.KaldraContentLoad)&quot;: it can be Ahead (the default) or OnDemand." />
+    <KaldraDescribeContent Files="@(_KaldraContentFile)">
+      <Output TaskParameter="Described" ItemName="_KaldraDescribedContent" />
+    </KaldraDescribeContent>
+    <PropertyGroup>
+      <_KaldraContentManifest>$(IntermediateOutputPath)KaldraContent.manifest</_KaldraContentManifest>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(_KaldraContentManifest)" Lines="@(_KaldraDescribedContent->'%(KaldraContentHash)|%(KaldraContentSize)|%(KaldraContentLoad)|%(KaldraContentPath)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <ItemGroup>
+      <EmbeddedResource Include="$(_KaldraContentManifest)" LogicalName="KaldraContent.manifest" WithCulture="false" />
+      <FileWrites Include="$(_KaldraContentManifest)" />
+    </ItemGroup>
+  </Target>
 
   <!--
     Default web shell injection (copy-if-absent): for a browser app that authored no wwwroot/index.html, the web

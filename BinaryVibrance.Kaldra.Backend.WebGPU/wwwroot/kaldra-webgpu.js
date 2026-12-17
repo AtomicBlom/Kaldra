@@ -5,7 +5,7 @@
 // (see WebGpuCommandWriter.cs) replayed here into a single command encoder. So the WASM↔JS boundary is
 // crossed once per frame, not once per draw.
 
-const PROTOCOL_VERSION = 2;
+const PROTOCOL_VERSION = 3;
 const MAGIC = 0x4C574742; // 'LWGB'
 
 // ── Handle tables (order must match WebGpuHandleAllocator's table ids) ──
@@ -510,6 +510,74 @@ export function getLocationSearch() { return globalThis.location?.search ?? ""; 
 // debugging — the on-page #status line carries the same text so headless captures see it too.
 export function consoleError(text) { console.error(text); }
 
+// ── Loading: how far it's got, and the app's packaged content for the host's IHostControl ──
+
+// What runKaldra's onProgress gave, if anything, to hear how far loading has got.
+let progressListener = null;
+export function setProgressListener(listener) { progressListener = listener; }
+
+// Says how far a stage of loading has got, on the status line and to the page: "runtime" counts files, "content" bytes.
+export function reportProgress(stage, loaded, total) {
+	const percent = total > 0 ? Math.floor(100 * loaded / total) : 100;
+	setStatus(`loading ${stage === "runtime" ? ".NET runtime" : stage}… ${percent}%`);
+	progressListener?.({ stage, loaded, total });
+}
+
+const contentProgress = { loaded: 0, total: 0 };
+
+// How many bytes of content the host fetches before the app loads.
+export function expectContent(size) {
+	contentProgress.loaded = 0;
+	contentProgress.total = size;
+	if (size > 0) reportProgress("content", 0, size);
+}
+
+// Files fetched and not yet taken, by the number the host gave each. A fetch can't answer C# with bytes, so they wait here
+// for takeContent to copy them straight into the array C# makes for them.
+const fetchedContent = new Map();
+
+// Fetches a file of the content folder beside the page. The hash (SHA-256, base64) is the file's the app was built with: in
+// the URL, so no cache answers with another version of it, and checked here, so a stale or half-finished deploy says so
+// instead of loading the wrong thing. (fetch can check it itself, but then gives none of the file until all of it has come,
+// and says nothing of how far it's got.)
+export async function fetchContent(id, path, hash, size, countsAsProgress) {
+	const url = new URL(`content/${path.split("/").map(encodeURIComponent).join("/")}`, document.baseURI);
+	url.searchParams.set("v", hash);
+	const bytes = new Uint8Array(size);
+	let length = 0;
+	try {
+		const response = await fetch(url);
+		if (!response.ok)
+			throw new Error(`${response.status} ${response.statusText}`);
+		const reader = response.body.getReader();
+		for (let chunk; !(chunk = await reader.read()).done;) {
+			if (length + chunk.value.length <= size)
+				bytes.set(chunk.value, length);
+			length += chunk.value.length;
+			if (length > size) {
+				reader.cancel();
+				break;
+			}
+			if (countsAsProgress)
+				reportProgress("content", contentProgress.loaded += chunk.value.length, contentProgress.total);
+		}
+	} catch (e) {
+		throw new Error(`The content at '${path}' couldn't be fetched: ${e?.message ?? e}`);
+	}
+	if (length !== size || await sha256(bytes) !== hash)
+		throw new Error(`The content at '${path}' isn't the file this app was built with. Is the site halfway through an update?`);
+	fetchedContent.set(id, bytes);
+}
+
+async function sha256(bytes) {
+	return btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))));
+}
+
+export function takeContent(id, destination) {
+	destination.set(fetchedContent.get(id));
+	fetchedContent.delete(id);
+}
+
 // ── Clipboard and files, for the host's IHostControl ──
 
 // What was last pasted into the page. Reading the clipboard outright (navigator.clipboard.readText) asks the player's
@@ -567,6 +635,43 @@ export function setFullscreen(on) {
 		? (document.documentElement.requestFullscreen?.({ navigationUI: "hide" }) ?? document.documentElement.webkitRequestFullscreen?.())
 		: (document.exitFullscreen?.() ?? document.webkitExitFullscreen?.());
 	Promise.resolve(asked).catch(e => console.warn(`[kaldra] fullscreen ${on ? "refused" : "not left"}: ${e?.message ?? e}`));
+}
+
+// Pointer lock: the browser hides the pointer and reports how far the mouse moves, with no edge to stop at. The host hears
+// of every change from startInputHandlers (onPointerLock), as the player can always end it, with Esc or by leaving the page.
+// A device with nothing but a touch screen has no pointer to lock.
+let pointerLockWanted = false;
+let lettingPointerGo = false;   // the app has, and the browser hasn't yet said it's done
+export function canLockPointer() {
+	return typeof canvas?.requestPointerLock === "function" && matchMedia("(any-pointer: fine)").matches;
+}
+
+// Asked from the player's input, as fullscreen is, though a page that let the pointer go itself may take it back without.
+// A refusal is only logged, and the host goes on hearing it isn't locked: the browser refuses for about a second after the
+// player's Esc, and always in an iframe sandboxed without allow-pointer-lock.
+export function setPointerLocked(on) {
+	if (on === pointerLockWanted) return;
+	pointerLockWanted = on;
+	if (on) requestPointerLock();
+	else if (document.pointerLockElement === canvas) {
+		lettingPointerGo = true;
+		document.exitPointerLock();
+	}
+}
+
+async function requestPointerLock() {
+	try {
+		try {
+			// The mouse's own movement, without the acceleration the OS gives the pointer
+			await canvas.requestPointerLock({ unadjustedMovement: true });
+		} catch (e) {
+			if (e?.name !== "NotSupportedError") throw e;
+			if (pointerLockWanted) await canvas.requestPointerLock();
+		}
+	} catch (e) {
+		if (lettingPointerGo || document.pointerLockElement !== canvas) pointerLockWanted = false;
+		console.warn(`[kaldra] pointer lock refused: ${e?.message ?? e}`);
+	}
 }
 
 // Offers the player a file: the browser's save dialog, asking where it goes, where the browser has one and lets this
@@ -653,7 +758,7 @@ function keepFromBrowser(e) {
 // animation frame, so a high-rate device can't flood the frame's event capacity. Pointer coordinates are device
 // pixels (CSS position × the capped device-pixel ratio, matching getCanvasSize) so a hit-test lands on the
 // geometry the engine rendered.
-export function startInputHandlers(onPointerMove, onGamepadButton, onGamepadAxis, onEvent, onKey, onGamepadId, onTouch) {
+export function startInputHandlers(onPointerMove, onGamepadButton, onGamepadAxis, onEvent, onKey, onGamepadId, onTouch, onPointerLock) {
 	// onEvent kind codes — must match WebInputPump's Kind* constants.
 	const POINTER_BUTTON = 1, WHEEL = 2, TEXT = 3, GAMEPAD_CONNECTION = 4, FOCUS = 5;
 
@@ -666,6 +771,11 @@ export function startInputHandlers(onPointerMove, onGamepadButton, onGamepadAxis
 		const dpr = Math.min(window.devicePixelRatio || 1, 2);
 		return [(e.clientX - rect.left) * dpr, (e.clientY - rect.top) * dpr];
 	};
+
+	// Where the mouse is. While the pointer is locked the browser holds its position still and says only how far the mouse
+	// moved, so the position goes on from where it was, without bound, as it does on the desktop.
+	let lastMouse = [0, 0], lockedAt = null;
+	const mouseAt = e => lockedAt ?? (lastMouse = toDevice(e));
 
 	// Pointer move: keep only the latest per frame, flushed by the rAF loop below (or eagerly before a button so
 	// a click lands where the cursor is).
@@ -686,24 +796,50 @@ export function startInputHandlers(onPointerMove, onGamepadButton, onGamepadAxis
 		for (const [id, [x, y]] of pendingTouches) onTouch?.(id * 8 + TOUCH_MOVED, x, y);
 		pendingTouches.clear();
 	};
+	if (canvas) {
+		canvas.addEventListener("pointermove", e => {
+			if (!lockedAt || e.pointerType === "touch") return;
+			const dpr = Math.min(window.devicePixelRatio || 1, 2);
+			lockedAt = [lockedAt[0] + e.movementX * dpr, lockedAt[1] + e.movementY * dpr];
+		});
+		document.addEventListener("pointerlockchange", () => {
+			const locked = document.pointerLockElement === canvas;
+			if (locked && !pointerLockWanted) { document.exitPointerLock(); return; }   // let go before the browser gave it
+			if (locked === !!lockedAt) return;
+			flushMove();
+			lockedAt = locked ? lastMouse : null;
+			onPointerLock?.(locked);
+			if (!locked) {
+				// Not the app's doing: Esc, or the page losing focus. (When it is, the app may already want it back.)
+				if (!lettingPointerGo) pointerLockWanted = false;
+				lettingPointerGo = false;
+				pendingMove = [...lastMouse, 0];   // the pointer comes back where it was locked
+				flushMove();
+			}
+		});
+	}
 	let lastPointerWasTouch = false;
 	if (canvas) {
 		canvas.style.touchAction = "none";
 		canvas.style.webkitUserSelect = canvas.style.userSelect = "none";
 		canvas.style.webkitTouchCallout = "none";
-		canvas.addEventListener("contextmenu", e => { if (lastPointerWasTouch) e.preventDefault(); });
+		canvas.addEventListener("contextmenu", e => { if (lastPointerWasTouch || lockedAt) e.preventDefault(); });
 	}
 	const isTouch = e => e.pointerType === "touch" && onTouch;
 
+	// Each PointerEvent.button's bit in PointerEvent.buttons
+	const BUTTON_HELD = [1, 4, 2, 8, 16, 32];
 	target.addEventListener("pointermove", e => {
-		const [x, y] = toDevice(e);
-		if (isTouch(e)) { pendingTouches.set(e.pointerId, [x, y]); return; }
-		pendingMove = [x, y, pointerKind(e.pointerType)];
+		if (isTouch(e)) { pendingTouches.set(e.pointerId, toDevice(e)); return; }
+		pendingMove = [...mouseAt(e), pointerKind(e.pointerType)];
+		// pointerdown is only for the first button down and pointerup for the last one up: between them, a button pressed
+		// or let go while another is held comes as a move that names it
+		if (e.button >= 0) button(e, (e.buttons & BUTTON_HELD[e.button]) !== 0);
 	});
 	const button = (e, down) => {
-		const [x, y] = toDevice(e);
 		lastPointerWasTouch = e.pointerType === "touch";
 		if (isTouch(e)) {
+			const [x, y] = toDevice(e);
 			// A finger's moves so far go before its lift, so it lifts where it was
 			const pending = pendingTouches.get(e.pointerId);
 			if (pending) { onTouch(touchCode(e, TOUCH_MOVED), pending[0], pending[1]); pendingTouches.delete(e.pointerId); }
@@ -712,7 +848,7 @@ export function startInputHandlers(onPointerMove, onGamepadButton, onGamepadAxis
 			e.preventDefault();
 			return;
 		}
-		pendingMove = [x, y, pointerKind(e.pointerType)];
+		pendingMove = [...mouseAt(e), pointerKind(e.pointerType)];
 		flushMove();
 		onEvent(POINTER_BUTTON, e.button, down ? 1 : 0);
 	};
@@ -731,7 +867,7 @@ export function startInputHandlers(onPointerMove, onGamepadButton, onGamepadAxis
 	// wheel scrolls what is under the pointer, so a move not yet flushed goes first, as before a button.
 	const WHEEL_NOTCH = [100, 3, 1];
 	target.addEventListener("wheel", e => {
-		pendingMove = [...toDevice(e), 0];
+		pendingMove = [...mouseAt(e), 0];
 		flushMove();
 		const notch = WHEEL_NOTCH[e.deltaMode] ?? 100;
 		onEvent(WHEEL, -e.deltaX / notch, -e.deltaY / notch);
@@ -821,11 +957,12 @@ export function startInputHandlers(onPointerMove, onGamepadButton, onGamepadAxis
 //   3 gamepad axis     pad, index, value           6 the window resized
 //   8 a touch          code, x, y                  7 a paste             (its text from getPastedText)
 //   9 a pad's id       pad (its Gamepad.id from getGamepadId), just before it connects
+//  10 the pointer      locked (1) or let go (0)
 // A touch's code is its contact id × 8 + its phase (TouchPhase). A key is its KeyboardEvent.code's id, numbered in the
 // order the page first meets each code; the host asks the code of an id it hasn't seen (getKeyCode) once, so its
 // code → key table stays in C#.
 const HOST_MOVE = 1, HOST_GAMEPAD_BUTTON = 2, HOST_GAMEPAD_AXIS = 3, HOST_EVENT = 4, HOST_KEY = 5, HOST_RESIZE = 6, HOST_PASTE = 7;
-const HOST_TOUCH = 8, HOST_GAMEPAD_ID = 9;
+const HOST_TOUCH = 8, HOST_GAMEPAD_ID = 9, HOST_POINTER_LOCK = 10;
 // Each pad's Gamepad.id as it last connected, by its index, for getGamepadId
 const gamepadIds = [];
 let hostQueue = new Float64Array(1024);
@@ -863,7 +1000,8 @@ export function startHostEventQueue() {
 		(kind, a, b) => queueHostEvent(HOST_EVENT, kind, a, b),
 		(code, down) => queueHostEvent(HOST_KEY, keyId(code), down ? 1 : 0, 0),
 		(pad, id) => { gamepadIds[pad] = id; queueHostEvent(HOST_GAMEPAD_ID, pad, 0, 0); },
-		(code, x, y) => queueHostEvent(HOST_TOUCH, code, x, y));
+		(code, x, y) => queueHostEvent(HOST_TOUCH, code, x, y),
+		locked => queueHostEvent(HOST_POINTER_LOCK, locked ? 1 : 0, 0, 0));
 	// A resize also has the host read the safe area again, which changes with the window (a phone turned on its side,
 	// fullscreen entered or left) and on its own (Android's gesture bar showing and hiding under a page that covers it)
 	let resized = false;
@@ -894,6 +1032,7 @@ export function stopHostEventQueue() {
 	hostQueueOpen = false;
 	hostQueued = 0;
 	pastedText = null;
+	setPointerLocked(false);   // the player gets the mouse back from an app that's gone
 }
 
 function align4(n) { return (n + 3) & ~3; }

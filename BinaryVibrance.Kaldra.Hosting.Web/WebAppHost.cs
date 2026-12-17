@@ -55,10 +55,21 @@ public sealed partial class WebAppHost : IAppHost
 	private const int HostEventPaste = 7;
 	private const int HostEventTouch = 8;
 	private const int HostEventGamepadId = 9;
+	private const int HostEventPointerLock = 10;
 
 	// The text of a paste the page queued among this frame's events, which GetClipboardText answers with; null in a frame
 	// with none
 	private static string? _pastedText;
+
+	// What the app gave KaldraApplication.Run. The page has no command line, so it's whatever the app made of the page.
+	private static string[] _args = [];
+
+	// Told with the rest of the input, so it changes between the moves made before and after it
+	private static bool _isPointerLocked;
+
+	// The app's packaged content, there from before the app first has a host to ask for it
+	private static FetchedContent? _content;
+	private static int _fetches;
 
 	// Capture mode (?capture=<name>): a frozen 1/60 s clock and a one-shot grab at a fixed frame, so a headless
 	// browser capture is deterministic and pixel-comparable with a desktop reference.
@@ -67,8 +78,9 @@ public sealed partial class WebAppHost : IAppHost
 
 	public void Run(KaldraApplication app, string[] args)
 	{
-		// Nothing to do: a browser app can't block, and the app instance is already published as
+		// Nothing to start: a browser app can't block, and the app instance is already published as
 		// KaldraApplication.Current by Run. The JS boot helper calls StartApp(canvas) to bring the device up.
+		_args = args;
 	}
 
 	/// <summary>
@@ -111,7 +123,7 @@ public sealed partial class WebAppHost : IAppHost
 		}
 
 		var app = (IHostedApplication)KaldraApplication.Current!;
-		app.SetArgs([]); // the browser host has no command-line surface; apps read options from the page/query instead
+		app.SetArgs(_args);
 		var options = app.ReadOptions();
 
 		// Bring the device up (async) before creating the engine — every later WebGPU call is synchronous, so the
@@ -142,6 +154,11 @@ public sealed partial class WebAppHost : IAppHost
 		var backend = new WebGpuBackend();
 		var engine = backend.Create(surface, width, height, settings);
 		_engine = engine;
+
+		// The app may open any of its content as it loads, at once, which a browser can't fetch at once.
+		_content = new FetchedContent(ReadContentManifest(), FetchContentAsync);
+		ExpectContent(_content.AheadSize);
+		await _content.FetchAheadAsync();
 
 		app.Load(engine, Host);
 		// The host reports the initial size and safe area before the first frame, exactly like every later resize.
@@ -237,6 +254,7 @@ public sealed partial class WebAppHost : IAppHost
 					case HostEventInput: input.OnEvent(a, b, c); break;
 					case HostEventKey: input.OnKey((int)a, b != 0); break;
 					case HostEventGamepadId: input.OnGamepadId(a, GetGamepadId((int)a)); break;
+					case HostEventPointerLock: _isPointerLocked = a != 0; break;
 					case HostEventResize: resized = true; break;
 					case HostEventPaste: _pastedText = GetPastedText() is { Length: > 0 } text ? text : null; break;
 				}
@@ -303,6 +321,10 @@ public sealed partial class WebAppHost : IAppHost
 			return true;
 		}
 
+		public Stream OpenContent(string path) => _content!.Open(path);
+
+		public Task<byte[]> ReadContentAsync(string path) => _content!.ReadAsync(path);
+
 		[SupportedOSPlatform("browser")]
 		public bool CanFullscreen => CanFullscreenJs();
 
@@ -318,6 +340,41 @@ public sealed partial class WebAppHost : IAppHost
 			SetFullscreenJs(on);
 			return true;
 		}
+
+		[SupportedOSPlatform("browser")]
+		public bool CanLockPointer => CanLockPointerJs();
+
+		public bool IsPointerLocked => _isPointerLocked;
+
+		// Asked, not done, as fullscreen is; IsPointerLocked changes in the frame that hears of it
+		[SupportedOSPlatform("browser")]
+		public bool SetPointerLocked(bool locked)
+		{
+			if (!CanLockPointerJs())
+				return false;
+			SetPointerLockedJs(locked);
+			return true;
+		}
+	}
+
+	// The list of the app's KaldraContent that the Kaldra SDK builds into it, or nothing for an app with none.
+	private static string ReadContentManifest()
+	{
+		using var stream = Assembly.GetEntryAssembly()?.GetManifestResourceStream(FetchedContent.ManifestName);
+		if (stream is null)
+			return "";
+		using var reader = new StreamReader(stream);
+		return reader.ReadToEnd();
+	}
+
+	[SupportedOSPlatform("browser")]
+	private static async Task<byte[]> FetchContentAsync(FetchedContentFile file)
+	{
+		var id = Interlocked.Increment(ref _fetches);
+		await FetchContent(id, file.Path, file.Hash, file.Size, countsAsProgress: !file.IsOnDemand);
+		var bytes = new byte[file.Size];
+		TakeContent(id, bytes);
+		return bytes;
 	}
 
 	// Resolve a shader artifact (e.g. "triangle.wgsl" / "triangle.wgsl.json") from the application's own assembly,
@@ -427,6 +484,20 @@ public sealed partial class WebAppHost : IAppHost
 	[SupportedOSPlatform("browser")]
 	private static partial void ConsoleError(string text);
 
+	// Says how many bytes of content are to come before the app loads, for the page to show how far it's got
+	[JSImport("expectContent", Module)]
+	[SupportedOSPlatform("browser")]
+	private static partial void ExpectContent([JSMarshalAs<JSType.Number>] long size);
+
+	// Fetches a file of the app's content, which the page keeps under id until TakeContent
+	[JSImport("fetchContent", Module)]
+	[SupportedOSPlatform("browser")]
+	private static partial Task FetchContent(int id, string path, string hash, int size, bool countsAsProgress);
+
+	[JSImport("takeContent", Module)]
+	[SupportedOSPlatform("browser")]
+	private static partial void TakeContent(int id, [JSMarshalAs<JSType.MemoryView>] Span<byte> destination);
+
 	// Queue the page's DOM/Gamepad-API input and resizes for TakeHostEvents, rather than calling into C# as they come
 	[JSImport("startHostEventQueue", Module)]
 	[SupportedOSPlatform("browser")]
@@ -477,6 +548,15 @@ public sealed partial class WebAppHost : IAppHost
 	[JSImport("setFullscreen", Module)]
 	[SupportedOSPlatform("browser")]
 	private static partial void SetFullscreenJs(bool on);
+
+	[JSImport("canLockPointer", Module)]
+	[SupportedOSPlatform("browser")]
+	private static partial bool CanLockPointerJs();
+
+	// Async on the JS side (the browser answers later); nothing waits on it
+	[JSImport("setPointerLocked", Module)]
+	[SupportedOSPlatform("browser")]
+	private static partial void SetPointerLockedJs(bool locked);
 
 	// Async on the JS side (the save dialog); nothing waits on it
 	[JSImport("saveFile", Module)]

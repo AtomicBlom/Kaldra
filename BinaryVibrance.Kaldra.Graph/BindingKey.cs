@@ -15,8 +15,11 @@ namespace BinaryVibrance.Kaldra.Graph;
 /// </summary>
 public struct BindingKey : IEquatable<BindingKey>
 {
-	/// <summary>The most entries one key holds; one more throws.</summary>
-	public const int MaxEntries = 16;
+	/// <summary>
+	/// The most entries one key holds; one more throws. Room for the sixteen sampled textures and eight storage buffers
+	/// WebGPU promises a stage, and a few constant buffers with them.
+	/// </summary>
+	public const int MaxEntries = 32;
 
 	private const int ValuesPerEntry = 3;
 

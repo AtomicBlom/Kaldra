@@ -6,6 +6,7 @@
 //   1. Create the .NET runtime with a thread pool big enough for the app (the threads option below).
 //   2. setModuleImports('kaldra-webgpu', <the kaldra-webgpu.js module>): the host's and the backend's [JSImport]s.
 //   3. Optionally setBrowserKeyCapture(false) on that module (the captureKeys option below).
+//      setProgressListener(...) likewise (the onProgress option).
 //   4. runMain(): the app's Main, whose KaldraApplication.Run registers the app and returns.
 //   5. Await the host's StartApp(canvasSelector) export (BinaryVibrance.Kaldra.Hosting.Web.WebAppHost): the device comes up on that
 //      canvas, and the page starts queueing its input, resizes and pastes for the host.
@@ -29,10 +30,14 @@ import * as kaldraWebgpu from '../BinaryVibrance.Kaldra.Backend.WebGPU/kaldra-we
 //   and asks for no more). The single-threaded runtime ignores it.
 // captureKeys: false leaves every key to the browser, F1, Tab and a lone Alt included (see setBrowserKeyCapture in
 //   kaldra-webgpu.js); by default they are kept from it while the player is in the canvas.
-export async function runKaldra({ canvas = '#kaldra-canvas', threads = 16, captureKeys = true } = {}) {
+// onProgress: called with { stage, loaded, total } as the app loads, for a page that draws its own progress: stage
+//   "runtime" counts the files of the .NET runtime and the app, whose total grows as it finds more to fetch, then "content" the
+//   bytes of the app's content, if it has any. The page's #status line, if it has one, says the same.
+export async function runKaldra({ canvas = '#kaldra-canvas', threads = 16, captureKeys = true, onProgress = null } = {}) {
 	if (!Number.isInteger(threads) || threads < 1)
 		throw new RangeError(`runKaldra: threads must be a whole number of at least 1, not ${threads}`);
 	kaldraWebgpu.setBrowserKeyCapture(captureKeys);
+	kaldraWebgpu.setProgressListener(onProgress);
 	// A start that fails is put on the page, not only in the console, or "loading .NET runtime" stays up for good. The
 	// runtime is imported here rather than at the top for the same reason: a multithreaded runtime on a page without
 	// cross-origin isolation asserts as its module loads, which would fail this module before it could say so. Other
@@ -57,6 +62,7 @@ async function start(canvas, threads) {
 	const { dotnet } = await import('../../_framework/dotnet.js');
 	const { setModuleImports, runMain, getAssemblyExports } = await dotnet
 		.withConfig({ pthreadPoolInitialSize: threads, pthreadPoolUnusedSize: Math.min(4, threads) })
+		.withModuleConfig({ onDownloadResourceProgress: (loaded, total) => kaldraWebgpu.reportProgress('runtime', loaded, total) })
 		.create();
 	setModuleImports('kaldra-webgpu', { ...kaldraWebgpu });
 	// runMain runs the app's Main -> KaldraApplication.Run, which (via the web host) registers the app and returns.

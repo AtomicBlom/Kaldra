@@ -89,37 +89,32 @@ internal sealed partial class WebGpuRenderContext
 			if (j == materialSlot)
 			{
 				AddEntry(entries, ref e, binding, EntryBuffer, ring.Buffer, 0, materialUniform.Length);
-				dynBinding[dynCount] = binding;
-				dynOffset[dynCount++] = materialOffset;
+				AddDynamicOffset(dynBinding, dynOffset, ref dynCount, binding, materialOffset);
 			}
 			else if (constant < _activeConstantsCount)
 			{
 				// A graph Constants buffer — bound whole (size 0), dynamic offset 0.
 				AddEntry(entries, ref e, binding, EntryBuffer, transients.BufferHandle(_activeConstantsIds[constant++]), 0, 0);
-				dynBinding[dynCount] = binding;
-				dynOffset[dynCount++] = 0;
+				AddDynamicOffset(dynBinding, dynOffset, ref dynCount, binding, 0);
 			}
 			else if (drawBlockPending)
 			{
 				AddEntry(entries, ref e, binding, EntryBuffer, ring.Buffer, 0, perDrawUniform.Length);
-				dynBinding[dynCount] = binding;
-				dynOffset[dynCount++] = perDrawOffset;
+				AddDynamicOffset(dynBinding, dynOffset, ref dynCount, binding, perDrawOffset);
 				drawBlockPending = false;
 			}
 			else
 			{
 				// An unfilled uniform slot — bind a defined 16-byte window so the shader reads valid memory.
 				AddEntry(entries, ref e, binding, EntryBuffer, ring.Buffer, 0, 16);
-				dynBinding[dynCount] = binding;
-				dynOffset[dynCount++] = 0;
+				AddDynamicOffset(dynBinding, dynOffset, ref dynCount, binding, 0);
 			}
 		}
 
 		if (bindings.PushBinding >= 0)
 		{
 			AddEntry(entries, ref e, bindings.PushBinding, EntryBuffer, ring.Buffer, 0, bindings.PushByteSize);
-			dynBinding[dynCount] = bindings.PushBinding;
-			dynOffset[dynCount++] = pushOffset;
+			AddDynamicOffset(dynBinding, dynOffset, ref dynCount, bindings.PushBinding, pushOffset);
 		}
 
 		var bindGroup = GetOrCreateBindGroup(baked.Template.BindGroupLayout, entries[..e]);
@@ -145,8 +140,18 @@ internal sealed partial class WebGpuRenderContext
 		}
 	}
 
+	private static void AddDynamicOffset(Span<int> bindings, Span<int> offsets, ref int count, int binding, int offset)
+	{
+		if (binding == WebGpuBindingModel.Unused)
+			return;
+		bindings[count] = binding;
+		offsets[count++] = offset;
+	}
+
 	private static void AddEntry(Span<int> entries, ref int e, int binding, int kind, int handle, int offset, int size)
 	{
+		if (binding == WebGpuBindingModel.Unused)
+			return;
 		entries[e++] = binding;
 		entries[e++] = kind;
 		entries[e++] = handle;

@@ -99,7 +99,7 @@ public interface IHostControl
 
 	/// <summary>
 	/// Whether <see cref="SetPointerLocked"/> can lock the mouse pointer to the app: the desktop host can, through its
-	/// window. Defaults to false.
+	/// window, and the browser host can on a device with a mouse or the like. Defaults to false.
 	/// </summary>
 	bool CanLockPointer => false;
 
@@ -109,17 +109,34 @@ public interface IHostControl
 	/// <summary>
 	/// Lock the mouse pointer to the app, or let it go. Locked, the pointer is hidden and held in the window, and its
 	/// position moves without bound by however far the mouse moves (raw motion where the platform has it), so
-	/// <c>PointerDelta</c> reads the mouse's movement for as long as it moves, as a first-person camera needs. Returns false
-	/// when the host can't (see <see cref="CanLockPointer"/>); defaults to that.
+	/// <c>PointerDelta</c> reads the mouse's movement for as long as it moves, as a first-person camera needs. The browser asks
+	/// the page, as for <see cref="SetFullscreen"/>: it must follow soon after the user's input, the pointer is locked a
+	/// moment later if the browser agrees, and the user can always take it back with Esc, so read
+	/// <see cref="IsPointerLocked"/> rather than remembering. Returns false when the host can't (see
+	/// <see cref="CanLockPointer"/>); defaults to that.
 	/// </summary>
 	bool SetPointerLocked(bool locked) => false;
 
 	/// <summary>
 	/// Open a file of the app's packaged content (its <c>KaldraContent</c> items) by its path under the content root, with
 	/// forward slashes, as <c>levels/1.json</c>: the desktop host reads the content folder beside the app, the Android host
-	/// the APK's assets. Throws <see cref="FileNotFoundException"/> for a path the app does not have. A host that packs no
-	/// content throws <see cref="NotSupportedException"/>.
+	/// the APK's assets, and the browser host what it fetched before the app loaded (<see cref="FetchedContent"/>). Throws
+	/// <see cref="FileNotFoundException"/> for a path the app does not have. A host that packs no content throws
+	/// <see cref="NotSupportedException"/>.
 	/// </summary>
 	Stream OpenContent(string path) =>
 		throw new NotSupportedException("This host does not read packaged content.");
+
+	/// <summary>
+	/// Read a whole file of the app's packaged content without holding up the caller. Throws, in the task, as
+	/// <see cref="OpenContent"/> does. Defaults to reading what that opens on the thread pool; a host that fetches content
+	/// fetches it here.
+	/// </summary>
+	Task<byte[]> ReadContentAsync(string path) => Task.Run(() =>
+	{
+		using var stream = OpenContent(path);
+		using var bytes = new MemoryStream();
+		stream.CopyTo(bytes);
+		return bytes.ToArray();
+	});
 }

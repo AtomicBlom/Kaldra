@@ -146,8 +146,7 @@ internal sealed partial class WebGpuRenderContext
 			for (var j = 0; j < uniforms.Length; j++)
 			{
 				AddEntry(entries, ref e, uniforms[j], EntryBuffer, transients.BufferHandle(_activeConstantsIds[j]), 0, 0);
-				dynBindings[dynCount] = uniforms[j];
-				dynOffsets[dynCount++] = 0;
+				AddDynamicOffset(dynBindings, dynOffsets, ref dynCount, uniforms[j], 0);
 			}
 			if (bindings.PushBinding >= 0)
 			{
@@ -155,8 +154,7 @@ internal sealed partial class WebGpuRenderContext
 				Span<byte> pushBytes = stackalloc byte[bindings.PushByteSize];
 				pushBytes.Clear();
 				MemoryMarshal.AsBytes(push).CopyTo(pushBytes);
-				dynBindings[dynCount] = bindings.PushBinding;
-				dynOffsets[dynCount++] = _engine.UniformRing.Reserve(pushBytes, bindings.PushByteSize);
+				AddDynamicOffset(dynBindings, dynOffsets, ref dynCount, bindings.PushBinding, _engine.UniformRing.Reserve(pushBytes, bindings.PushByteSize));
 				AddEntry(entries, ref e, bindings.PushBinding, EntryBuffer, _engine.UniformRing.Buffer, 0, bindings.PushByteSize);
 			}
 
