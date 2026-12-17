@@ -81,6 +81,8 @@ internal sealed partial class MetalBindingModel
 		var maxBuffer = -1;
 
 		using var doc = JsonDocument.Parse(reflectionJson);
+		RejectBareDepthOutput(doc.RootElement);
+
 		if (doc.RootElement.TryGetProperty("parameters", out var parameters) && parameters.ValueKind == JsonValueKind.Array)
 		{
 			var ordinal = 0;
@@ -169,6 +171,25 @@ internal sealed partial class MetalBindingModel
 		};
 	}
 
+	// Slang's Metal target writes a fragment entry's bare float returned as SV_Depth to colour 0, so the depth it means to
+	// write never reaches the depth target and nothing says so. Returned in a struct, it is written as depth.
+	private static void RejectBareDepthOutput(JsonElement root)
+	{
+		if (!root.TryGetProperty("entryPoints", out var entryPoints) || entryPoints.ValueKind != JsonValueKind.Array)
+			return;
+		foreach (var entry in entryPoints.EnumerateArray())
+		{
+			if (entry.TryGetProperty("result", out var result) && result.TryGetProperty("semanticName", out var semantic)
+				&& string.Equals(semantic.GetString(), "SV_DEPTH", StringComparison.OrdinalIgnoreCase))
+			{
+				var name = entry.TryGetProperty("name", out var n) ? n.GetString() : "?";
+				throw new MetalException(
+					$"Entry point '{name}' returns its depth bare (': SV_Depth' on the function), which Slang compiles for Metal as a colour output. " +
+					"Return a struct with a 'float depth : SV_Depth;' field instead.");
+			}
+		}
+	}
+
 	// A parameter's texture, sampler and buffer index: one "binding", or a "bindings" list for a combined texture-sampler.
 	// Slang reports a structured buffer's buffer index under the kind "constantBuffer" on this target, so any kind that is
 	// neither a texture nor a sampler is read as the buffer index.
@@ -231,6 +252,6 @@ internal sealed partial class MetalBindingModel
 	[GeneratedRegex(@"GlobalParams(?:_[A-Za-z]+)?_\d+\s+constant\s*\*\s*\w+\s*\[\[buffer\((?<n>\d+)\)\]\]")]
 	private static partial Regex GlobalParams();
 
-	[GeneratedRegex(@"depth2d(?:_array)?<[^>]*>\s+\w+\s*\[\[texture\((?<n>\d+)\)\]\]")]
+	[GeneratedRegex(@"depth(?:2d|cube)(?:_array)?<[^>]*>\s+\w+\s*\[\[texture\((?<n>\d+)\)\]\]")]
 	private static partial Regex DepthTexture();
 }

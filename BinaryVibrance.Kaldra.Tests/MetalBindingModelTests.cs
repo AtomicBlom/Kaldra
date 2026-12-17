@@ -59,6 +59,18 @@ public class MetalBindingModelTests
 	}
 
 	[Test]
+	[Arguments("depth2d")]
+	[Arguments("depth2d_array")]
+	[Arguments("depthcube")]
+	[Arguments("depthcube_array")]
+	public void A_depth_texture_of_any_shape_is_read_by_comparison(string depthType)
+	{
+		var source = MixedSource.Replace("texture2d<float, access::sample> tex_texture_1", $"{depthType}<float, access::sample> tex_texture_1", StringComparison.Ordinal);
+
+		MetalBindingModel.Parse(Encoding.UTF8.GetBytes(MixedReflection), source).SampledCompared.ShouldBe([true]);
+	}
+
+	[Test]
 	public void A_bare_global_uniform_is_refused()
 	{
 		var json = MixedReflection.Replace("""
@@ -67,6 +79,21 @@ public class MetalBindingModelTests
 
 		Should.Throw<MetalException>(() => MetalBindingModel.Parse(Encoding.UTF8.GetBytes(json), MixedSource))
 			.Message.ShouldContain("bare global uniform");
+	}
+
+	[Test]
+	public void A_depth_returned_bare_is_refused_and_one_in_a_struct_is_not()
+	{
+		const string bare = """
+			{"parameters":[],"entryPoints":[{"name":"fragmentMain","stage":"fragment","result":{"semanticName":"SV_DEPTH","type":{"kind":"scalar","scalarType":"float32"}}}]}
+			""";
+		const string inStruct = """
+			{"parameters":[],"entryPoints":[{"name":"fragmentMain","stage":"fragment","result":{"type":{"kind":"struct","name":"DepthOut","fields":[{"name":"depth","semanticName":"SV_DEPTH","type":{"kind":"scalar","scalarType":"float32"}}]}}}]}
+			""";
+
+		Should.Throw<MetalException>(() => MetalBindingModel.Parse(Encoding.UTF8.GetBytes(bare), ""))
+			.Message.ShouldContain("returns its depth bare");
+		Should.NotThrow(() => MetalBindingModel.Parse(Encoding.UTF8.GetBytes(inStruct), ""));
 	}
 
 	private static MetalBindingModel Engine(string shader)

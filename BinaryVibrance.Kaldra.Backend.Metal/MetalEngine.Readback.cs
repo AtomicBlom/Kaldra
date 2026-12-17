@@ -72,7 +72,7 @@ internal sealed partial class MetalEngine
 		}
 		if (_capturePath is not null)
 		{
-			var bytesPerRow = _width * CaptureWriter.BytesPerPixel(CaptureLayout.Bgra8);
+			var bytesPerRow = _width * CaptureWriter.BytesPerPixel(CaptureLayout);
 			_captureBuffer = _device.NewBuffer(bytesPerRow * _height, Mtl.ResourceOptions.StorageModeShared);
 			ObjC.SetLabel(_captureBuffer.Handle, "capture");
 			blit.CopyToBuffer(_backbuffer, _width, _height, _captureBuffer.Handle, bytesPerRow);
@@ -105,8 +105,8 @@ internal sealed partial class MetalEngine
 				KaldraLog.Error($"[metal] The captured frame failed on the GPU, so no capture was written: {_commandBuffer.ErrorDescription}");
 				return;
 			}
-			var bytesPerRow = _width * CaptureWriter.BytesPerPixel(CaptureLayout.Bgra8);
-			CaptureWriter.Write(path, CaptureLayout.Bgra8, _width, _height, new ReadOnlySpan<byte>(_captureBuffer.Contents, bytesPerRow * _height), bytesPerRow);
+			var bytesPerRow = _width * CaptureWriter.BytesPerPixel(CaptureLayout);
+			CaptureWriter.Write(path, CaptureLayout, _width, _height, new ReadOnlySpan<byte>(_captureBuffer.Contents, bytesPerRow * _height), bytesPerRow);
 		}
 		finally
 		{

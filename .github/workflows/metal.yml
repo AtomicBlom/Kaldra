@@ -48,16 +48,20 @@ jobs:
           mkdir "$RUNNER_TEMP/slang"
           tar -xzf "$RUNNER_TEMP/slang.tar.gz" -C "$RUNNER_TEMP/slang"
           "$RUNNER_TEMP/slang/bin/slangc" -version
-          echo "SLANGC=$RUNNER_TEMP/slang/bin/slangc" >> "$GITHUB_ENV"
+          # MSBuild reads the environment as properties, so the SDK tests' own builds find slangc too.
+          echo "SlangCompiler=$RUNNER_TEMP/slang/bin/slangc" >> "$GITHUB_ENV"
 
       # The DirectX 12 backend signs its DXIL with Windows' DXC, which a Mac doesn't have; that backend never registers
-      # here, so its shaders aren't built.
+      # here, so no shader is compiled to DXIL. A global property, since that backend's project turns it on itself, and
+      # in the environment for the SDK tests' own builds.
       - name: Build
-        run: >
-          dotnet build BinaryVibrance.Kaldra.Tests -c Release
-          -p:SlangCompiler="$SLANGC" -p:KaldraEmitDxil=false
+        env:
+          KaldraEmitDxil: 'false'
+        run: dotnet build BinaryVibrance.Kaldra.Tests -c Release -p:KaldraEmitDxil=false
 
       - name: Test
+        env:
+          KaldraEmitDxil: 'false'
         run: dotnet run --project BinaryVibrance.Kaldra.Tests -c Release --no-build
 
       - name: Keep the test report

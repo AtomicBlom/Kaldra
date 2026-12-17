@@ -48,7 +48,7 @@ internal sealed partial class MetalRenderContext(MetalEngine engine, RecordValid
 	public double DeltaTime { get; private set; }
 	public double Time { get; private set; }
 	public long Frame { get; private set; } = -1;
-	public bool HdrOutput => false;
+	public bool HdrOutput => engine.HdrOutput;
 
 	/// <summary>Whether a pass's encoder is open, which an abandoned frame must end before it is dropped.</summary>
 	public bool Encoding => _encoder.Handle != 0 || _compute.Handle != 0;

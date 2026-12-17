@@ -264,12 +264,13 @@ public abstract class KaldraApplication : IHostedApplication
 	/// </summary>
 	protected Task<byte[]> ReadContentAsync(string path) => _host.ReadContentAsync(ContentPath(path)); // a bad path fails at the call, not inside the task
 
-	// A content path is relative and stays under the content root: forward slashes, no leading slash, no "..".
+	// A content path is relative and stays under the content root: forward slashes, no leading slash, no "..", and no
+	// colon, so a drive ("C:/...") or a URI is refused on every system, not only where the platform calls it rooted.
 	private static string ContentPath(string path)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(path);
 		var normalized = path.Replace('\\', '/');
-		if (normalized.StartsWith('/') || Path.IsPathRooted(normalized) || normalized.Split('/').Contains(".."))
+		if (normalized.StartsWith('/') || normalized.Contains(':') || Path.IsPathRooted(normalized) || normalized.Split('/').Contains(".."))
 			throw new ArgumentException($"A content path is relative to the content root and stays under it: '{path}'.", nameof(path));
 		return normalized;
 	}

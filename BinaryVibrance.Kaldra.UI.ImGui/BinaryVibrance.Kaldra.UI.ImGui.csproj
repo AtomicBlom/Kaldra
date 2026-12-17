@@ -16,6 +16,8 @@
     <!-- Loose .spv/.json (+ signed DXIL when the build includes DirectX12) copied to shaders\ and flowed to the app. -->
     <KaldraShaderSourceDir>$(MSBuildProjectDirectory)\Shaders</KaldraShaderSourceDir>
     <KaldraShaderOutputMode>Content</KaldraShaderOutputMode>
+    <!-- And Metal source beside the SPIR-V, for a Mac -->
+    <KaldraEmitMetal>true</KaldraEmitMetal>
   </PropertyGroup>
 
   <PropertyGroup Label="NuGet">

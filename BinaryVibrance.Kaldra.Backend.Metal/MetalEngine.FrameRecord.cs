@@ -26,7 +26,7 @@ internal sealed partial class MetalEngine
 		var pool = ObjC.PushPool();
 		try
 		{
-			var capturePath = TakeCapturePath(CaptureLayout.Bgra8, BackbufferFormat);
+			var capturePath = TakeCapturePath(CaptureLayout, BackbufferFormat);
 			if (!_presentTarget.Acquire(_slot, capturePath is not null, out var image))
 			{
 				KaldraLog.Warning("[metal] The layer had no drawable free; the frame is skipped.");

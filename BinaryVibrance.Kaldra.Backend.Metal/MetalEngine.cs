@@ -22,8 +22,14 @@ internal sealed partial class MetalEngine : EngineBase
 	/// <summary>Frames the CPU may record ahead of the GPU.</summary>
 	private const int FrameSlots = 2;
 
-	/// <summary>The backbuffer's format: 8-bit sRGB, as the other backends present, so shaders write linear colour.</summary>
-	private const Mtl.PixelFormat BackbufferFormat = Mtl.PixelFormat.Bgra8UnormSrgb;
+	// What the frame draws into and a capture copies out of: linear half floats for HDR output, which this backend gives
+	// offscreen, sRGB bytes otherwise.
+	private Mtl.PixelFormat BackbufferFormat { get; }
+
+	/// <summary>Whether the frame is HDR: <see cref="EngineSettings.HdrOutput"/> asked for, on an offscreen surface.</summary>
+	internal bool HdrOutput { get; }
+
+	private CaptureLayout CaptureLayout => HdrOutput ? CaptureLayout.Rgba16Float : CaptureLayout.Bgra8;
 
 	private readonly MetalEngineSettings _settings;
 	private readonly MtlDevice _device;
@@ -63,6 +69,12 @@ internal sealed partial class MetalEngine : EngineBase
 		ObjC.SetLabel(_queue, "Kaldra");
 		_width = Math.Max(1, width);
 		_height = Math.Max(1, height);
+
+		// A CAMetalLayer shows HDR only once it is set up for extended range, which this backend doesn't do, so a window is SDR.
+		HdrOutput = settings.HdrOutput && surface is OffscreenSurface;
+		if (settings.HdrOutput && !HdrOutput)
+			KaldraLog.Warning("[metal] HDR output is offscreen only on Metal; the layer is drawn in SDR.");
+		BackbufferFormat = HdrOutput ? Mtl.PixelFormat.Rgba16Float : Mtl.PixelFormat.Bgra8UnormSrgb;
 
 		_presentTarget = surface switch
 		{
