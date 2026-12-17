@@ -13,6 +13,9 @@ namespace BinaryVibrance.Kaldra.Assets;
 /// </summary>
 public sealed class ModelMaterial
 {
+	/// <summary>What the modelling tool called it, or null if it has no name.</summary>
+	public string? Name { get; init; }
+
 	/// <summary>Base-colour / albedo texture (sRGB), or null.</summary>
 	public TextureData? BaseColor { get; init; }
 

@@ -20,7 +20,7 @@ public class GltfModelTests
 				{ "translation": [5, 5, 5] }
 			],
 			"meshes": [{ "primitives": [{ "attributes": { "POSITION": 0 }, "material": 0 }] }],
-			"materials": [{ "pbrMetallicRoughness": { "baseColorFactor": [0.25, 0.5, 0.75, 1], "roughnessFactor": 0.4, "metallicFactor": 0 }, "emissiveFactor": [0, 1, 0] }],
+			"materials": [{ "name": "Plain", "pbrMetallicRoughness": { "baseColorFactor": [0.25, 0.5, 0.75, 1], "roughnessFactor": 0.4, "metallicFactor": 0 }, "emissiveFactor": [0, 1, 0] }],
 			"accessors": [{ "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0, 0, 0], "max": [1, 1, 0] }],
 			"bufferViews": [{ "buffer": 0, "byteLength": 36 }],
 			"buffers": [{ "byteLength": 36, "uri": "model.bin" }]
@@ -42,11 +42,12 @@ public class GltfModelTests
 	}
 
 	[Test]
-	public void A_material_with_no_textures_still_gives_its_colour()
+	public void A_material_with_no_textures_still_gives_its_name_and_colour()
 	{
 		var primitive = Load().Primitives.ShouldHaveSingleItem();
 
 		primitive.Material.ShouldBeNull();
+		primitive.Factors.Name.ShouldBe("Plain");
 		primitive.Factors.BaseColorFactor.ShouldBe(new Vector4(0.25f, 0.5f, 0.75f, 1f));
 		primitive.Factors.RoughnessFactor.ShouldBe(0.4f);
 		primitive.Factors.EmissiveFactor.ShouldBe(Vector3.UnitY);
