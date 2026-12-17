@@ -1,0 +1,11 @@
+<Solution>
+  <!-- The iOS half of Kaldra: the iOS host, the sample that runs on it, and the engine layers they reference. Kept separate
+       from BinaryVibrance.Kaldra.slnx so the ios workload stays off the desktop build, but present here so Roslyn tooling can
+       load and analyse them. -->
+  <Project Path="BinaryVibrance.Kaldra.Assets/BinaryVibrance.Kaldra.Assets.csproj" />
+  <Project Path="BinaryVibrance.Kaldra.Backend.Vulkan/BinaryVibrance.Kaldra.Backend.Vulkan.csproj" />
+  <Project Path="BinaryVibrance.Kaldra.Core/BinaryVibrance.Kaldra.Core.csproj" />
+  <Project Path="BinaryVibrance.Kaldra.Graph/BinaryVibrance.Kaldra.Graph.csproj" />
+  <Project Path="BinaryVibrance.Kaldra.Hosting.iOS/BinaryVibrance.Kaldra.Hosting.iOS.csproj" />
+  <Project Path="BinaryVibrance.Kaldra.Input/BinaryVibrance.Kaldra.Input.csproj" />
+</Solution>

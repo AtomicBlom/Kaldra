@@ -38,7 +38,7 @@ public sealed class VulkanBackend : IRenderBackend
 	{
 		try
 		{
-			var vk = Vk.GetApi();
+			var vk = VulkanLoader.GetApi();
 			var appInfo = new ApplicationInfo
 			{
 				SType = StructureType.ApplicationInfo,

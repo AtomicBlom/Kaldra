@@ -110,7 +110,7 @@ public sealed unsafe class VulkanContext : IDisposable
 
 	private VulkanContext(IVkSurface? surface, bool offscreen, bool enableValidation, bool preferDiscreteGpu, bool preferSoftwareAdapter)
 	{
-		Vk = Vk.GetApi();
+		Vk = VulkanLoader.GetApi();
 		_preferDiscreteGpu = preferDiscreteGpu;
 		_preferSoftwareAdapter = preferSoftwareAdapter;
 		_offscreen = offscreen;
@@ -548,6 +548,15 @@ public sealed unsafe class VulkanContext : IDisposable
 		if (_offscreen)
 			return true; // no swapchain device extension needed without a surface to present to
 
+		var names = AvailableDeviceExtensions(device);
+		foreach (var required in RequiredDeviceExtensions)
+			if (!names.Contains(required))
+				return false;
+		return true;
+	}
+
+	private HashSet<string> AvailableDeviceExtensions(PhysicalDevice device)
+	{
 		uint count = 0;
 		Vk.EnumerateDeviceExtensionProperties(device, (byte*)null, ref count, null);
 		var available = new ExtensionProperties[count];
@@ -558,11 +567,7 @@ public sealed unsafe class VulkanContext : IDisposable
 			for (uint i = 0; i < count; i++)
 				names.Add(SilkMarshal.PtrToString((nint)pAvailable[i].ExtensionName) ?? "");
 		}
-
-		foreach (var required in RequiredDeviceExtensions)
-			if (!names.Contains(required))
-				return false;
-		return true;
+		return names;
 	}
 
 	// Why each candidate was turned down, appended to the no-suitable-device throw. Built only on the failure path,
@@ -675,6 +680,11 @@ public sealed unsafe class VulkanContext : IDisposable
 
 		// No VK_KHR_swapchain for an offscreen device — there is no surface to present to.
 		string[] deviceExtensionNames = _offscreen ? [] : RequiredDeviceExtensions;
+		// A Vulkan layered over another API (MoltenVK over Metal) names this one, and Vulkan requires enabling it where it is
+		// named: it stands for the app knowing that some of Vulkan may be missing.
+		const string portabilitySubset = "VK_KHR_portability_subset";
+		if (AvailableDeviceExtensions(PhysicalDevice).Contains(portabilitySubset))
+			deviceExtensionNames = [.. deviceExtensionNames, portabilitySubset];
 		byte** deviceExtensions = deviceExtensionNames.Length > 0 ? (byte**)SilkMarshal.StringArrayToPtr(deviceExtensionNames) : null;
 		DeviceCreateInfo createInfo = new()
 		{
