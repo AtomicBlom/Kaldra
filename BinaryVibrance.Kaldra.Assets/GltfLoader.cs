@@ -330,6 +330,7 @@ public static class GltfLoader
 		var factors = FactorsOf(material);
 		var result = new ModelMaterial
 		{
+			Name = factors.Name,
 			BaseColor = baseColor,
 			Normal = normal,
 			MetallicRoughness = metallicRoughness,
@@ -346,7 +347,7 @@ public static class GltfLoader
 		return result;
 	}
 
-	// A material's scalars alone, with no textures.
+	// A material's name and scalars alone, with no textures.
 	private static ModelMaterial FactorsOf(GltfMaterial? material)
 	{
 		if (material is null)
@@ -354,6 +355,7 @@ public static class GltfLoader
 		var emissive = material.FindChannel("Emissive")?.Color ?? Vector4.Zero;
 		return new ModelMaterial
 		{
+			Name = material.Name,
 			BaseColorFactor = material.FindChannel("BaseColor")?.Color ?? Vector4.One,
 			MetallicFactor = Factor(material, "MetallicRoughness", "MetallicFactor", 1f),
 			RoughnessFactor = Factor(material, "MetallicRoughness", "RoughnessFactor", 1f),
