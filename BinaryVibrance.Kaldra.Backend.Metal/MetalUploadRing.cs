@@ -52,8 +52,9 @@ internal sealed class MetalUploadRing : IDisposable
 		var offset = (_head + Alignment - 1) & ~(Alignment - 1);
 		if (offset + length > buffer.Length)
 		{
+			var grown = Make(Math.Max(buffer.Length * 2, length + Alignment));
 			buffer.Release();
-			buffer = _buffers[_slot] = Make(Math.Max(buffer.Length * 2, length + Alignment));
+			buffer = _buffers[_slot] = grown;
 			offset = 0;
 		}
 		_head = offset + length;
