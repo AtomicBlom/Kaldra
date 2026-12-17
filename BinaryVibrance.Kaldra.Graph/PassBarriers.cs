@@ -25,7 +25,11 @@ public sealed class PassBarriers
 	/// <summary>Transitions to emit as barriers immediately before the pass records.</summary>
 	public ImmutableArray<ResourceTransition> Transitions { get; }
 
-	/// <summary>Load/store decisions for the pass's colour and depth attachments (raster passes only).</summary>
+	/// <summary>
+	/// Load/store decisions for the pass's colour and depth attachments (raster passes only). The colour ones
+	/// are in the order the pass names them, which is the order a backend numbers its render targets, and their
+	/// formats, in.
+	/// </summary>
 	public ImmutableArray<AttachmentAction> Attachments { get; }
 
 	/// <summary>Open debug-label groups to close before this pass (derived from the dotted pass name; see <see cref="DebugLabelScopes"/>).</summary>

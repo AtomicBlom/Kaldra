@@ -109,6 +109,54 @@ public class BarrierPlanTests
 		Attachment(Pass(plan, "ssao"), "ao").Load.ShouldBe(LoadAction.DontCare);
 	}
 
+	private static string[] ColourOutputs(PassBarriers pb) =>
+		[.. pb.Attachments.Where(a => a.State == ResourceState.ColorAttachment).Select(a => a.Resource.Name)];
+
+	[Test]
+	public void Colour_attachments_are_in_the_order_the_pass_names_them_not_the_order_they_were_declared()
+	{
+		// A shader's SV_Target0 is the first colour attachment, and a backend numbers them as the plan lists them. The only
+		// order the author can see at the pass is the one .Writes names.
+		var plan = BarrierPlan.Derive(GraphSchedule.Derive(RenderGraph.Define(g =>
+		{
+			var screen = g.Backbuffer;
+			var first = g.Screen.Color("first", Format.Rgba8Srgb);
+			var second = g.Screen.Color("second", Format.Rgba16F);
+			var depth = g.Screen.Depth("depth", Format.Depth32F);
+			g.Pass("declared").Writes(first, second).WritesDepth(depth);
+			g.Pass("reversed").Writes(second, first).ReadsDepth(depth);
+			g.Pass("screen last").Writes(second).Writes(screen);
+			g.Present(screen);
+		})));
+
+		ColourOutputs(Pass(plan, "declared")).ShouldBe(["first", "second"]);
+		ColourOutputs(Pass(plan, "reversed")).ShouldBe(["second", "first"]);
+		ColourOutputs(Pass(plan, "screen last")).ShouldBe(["second", "<backbuffer>"]);
+	}
+
+	[Test]
+	public void Blended_and_written_colour_attachments_share_one_order()
+	{
+		var plan = BarrierPlan.Derive(GraphSchedule.Derive(RenderGraph.Define(g =>
+		{
+			var world = g.Domain("world", 320, 180);
+			var a = world.Color("a", Format.Rgba16F);
+			var b = world.Color("b", Format.Rgba16F);
+			var c = world.Color("c", Format.Rgba16F);
+			g.Pass("seed").Writes(a, b, c);
+			g.Pass("blend first").Blends(c).Writes(a).Blends(b);
+			g.Pass("write first").Writes(b).Blends(a);
+			// Named twice, an image is still one attachment, where it was first named.
+			g.Pass("named twice").Blends(b).Blends(a).Writes(b);
+		})));
+
+		var blendFirst = Pass(plan, "blend first");
+		ColourOutputs(blendFirst).ShouldBe(["c", "a", "b"]);
+		blendFirst.Attachments.Select(x => x.Load).ShouldBe([LoadAction.Load, LoadAction.Load, LoadAction.Load]);
+		ColourOutputs(Pass(plan, "write first")).ShouldBe(["b", "a"]);
+		ColourOutputs(Pass(plan, "named twice")).ShouldBe(["b", "a"]);
+	}
+
 	[Test]
 	public void Present_target_gets_a_terminal_transition_to_present()
 	{

@@ -200,7 +200,8 @@ public sealed class BarrierPlan
 	/// </summary>
 	private static IEnumerable<Use> UsesOf(GraphPass pass)
 	{
-		var flags = new Dictionary<int, (ResourceHandle Res, bool Write, bool Blend, bool Sample, bool WriteDepth, bool ReadDepth, bool Storage, bool Vertex, bool Indirect, int Layer)>();
+		var flags = new Dictionary<int, (ResourceHandle Res, bool Write, bool Blend, bool Sample, bool WriteDepth, bool ReadDepth, bool Storage, bool Vertex, bool Indirect, int Layer, int? Output)>();
+		var outputs = 0;
 		foreach (var access in pass.Accesses)
 		{
 			// An app-written parameter or storage buffer is host-coherent and needs no layout/state transition — it
@@ -212,8 +213,8 @@ public sealed class BarrierPlan
 			f.Res = access.Resource;
 			switch (access.Kind)
 			{
-				case AccessKind.Write: f.Write = true; break;
-				case AccessKind.Blend: f.Blend = true; break;
+				case AccessKind.Write: f.Write = true; f.Output ??= outputs++; break;
+				case AccessKind.Blend: f.Blend = true; f.Output ??= outputs++; break;
 				case AccessKind.Sample: f.Sample = true; break;
 				case AccessKind.WriteDepth: f.WriteDepth = true; f.Layer = access.Layer; break;
 				case AccessKind.ReadDepth: f.ReadDepth = true; f.Layer = access.Layer; break;
@@ -225,8 +226,12 @@ public sealed class BarrierPlan
 			flags[access.Resource.Id] = f;
 		}
 
+		// The colour outputs first, as the pass names them: a backend numbers its render targets in this order, so it is
+		// what makes SV_Target0 the first image of .Writes/.Blends. An id says only when the graph declared the image. The
+		// rest have no order to keep and go by id, which depends on nothing the graph's hash leaves out.
 		return flags.Values
-			.OrderBy(f => f.Res.Id)
+			.OrderBy(f => f.Output ?? int.MaxValue)
+			.ThenBy(f => f.Res.Id)
 			.Select(f =>
 			{
 				// A handle both sampled and colour-written by the SAME pass is a GPU feedback hazard Kaldra does not

@@ -29,7 +29,7 @@ You declare intent; the engine derives ordering, barriers, and layout transition
 
 | Verb | Meaning |
 |---|---|
-| `.Writes(params ColorHandle[])` | Produce colour target(s) (the engine may clear). Multiple handles = MRT. |
+| `.Writes(params ColorHandle[])` | Produce colour target(s) (the engine may clear). Multiple handles = MRT: the shader's `SV_Target0` is the first image the pass names, across its `.Writes` and `.Blends` calls in the order they are made, `SV_Target1` the second, whatever order the graph declared them in. |
 | `.Blends(ColorHandle)` | Read-modify-write: load existing contents + blend onto them (the pass is last reader and next writer). |
 | `.Samples(params ITextureHandle[])` | Bind colour/depth image(s) as shader-read (sampled) inputs. |
 | `.WritesDepth(DepthHandle)` / `.ReadsDepth(DepthHandle)` | Depth write / depth test without write. |

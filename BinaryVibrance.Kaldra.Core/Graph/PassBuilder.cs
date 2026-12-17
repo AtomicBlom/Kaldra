@@ -23,7 +23,14 @@ public sealed class PassBuilder
 		_kind = kind;
 	}
 
-	/// <summary>Colour output(s). The pass produces these; the engine may clear them.</summary>
+	/// <summary>
+	/// Colour output(s). The pass produces these; the engine may clear them.
+	/// <para>
+	/// A shader's outputs are matched to them by position: <c>SV_Target0</c> is the first image the pass names, across its
+	/// <c>.Writes</c> and <see cref="Blends"/> calls in the order they are made, <c>SV_Target1</c> the second. The order the
+	/// graph declared the images in has no part in it.
+	/// </para>
+	/// </summary>
 	public PassBuilder Writes(params ReadOnlySpan<ColorHandle> resources)
 	{
 		foreach (var resource in resources)
@@ -33,7 +40,8 @@ public sealed class PassBuilder
 
 	/// <summary>
 	/// Read-modify-write colour: the existing contents are loaded (preserved), then the technique's blend
-	/// accumulates onto them. The pass is both the last reader and the next writer.
+	/// accumulates onto them. The pass is both the last reader and the next writer. It takes its place among the pass's
+	/// colour outputs as <see cref="Writes"/> does.
 	/// </summary>
 	public PassBuilder Blends(ColorHandle resource) => Add(AccessKind.Blend, resource);
 
