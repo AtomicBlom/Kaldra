@@ -19,6 +19,16 @@
 #define KALDRA_PUSH_CONSTANT [[vk::push_constant]]
 #endif
 
+// The semantic of a vertex shader's vertex index, for a shader that makes its own geometry from it in a draw that starts
+// at vertex 0, where every target counts from 0. SV_VertexID in SPIR-V subtracts the draw's base vertex, which needs
+// the DrawParameters capability; MoltenVK can't translate that for some Apple GPUs, the iOS simulator's among them.
+// SPIR-V (KALDRA_SPIRV) takes gl_VertexIndex as it is instead. DXIL and WGSL keep SV_VertexID, which they read directly.
+#ifdef KALDRA_SPIRV
+#define KALDRA_VERTEX_ID SV_VulkanVertexID
+#else
+#define KALDRA_VERTEX_ID SV_VertexID
+#endif
+
 // Clip space is Y-up on every backend: NDC y = +1 is the top row of the target and -1 the bottom (DirectX 12 and WebGPU
 // natively, Vulkan through a negative-height viewport). Texels, pixels and uvs run the other way, row 0 at the top, so
 // a shader that builds a clip position from one of them, or a uv from a clip position, negates Y. A camera's

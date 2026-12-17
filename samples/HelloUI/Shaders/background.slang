@@ -10,7 +10,7 @@ struct VsOut
 };
 
 [shader("vertex")]
-VsOut vertexMain(uint vertexId : SV_VertexID)
+VsOut vertexMain(uint vertexId : KALDRA_VERTEX_ID)
 {
 	// (0,0), (2,0), (0,2): a triangle whose middle covers the unit square, so the screen is covered by one draw.
 	float2 uv = float2((vertexId << 1) & 2, vertexId & 2);

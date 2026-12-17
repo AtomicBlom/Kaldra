@@ -11,7 +11,7 @@ struct VsOut
 };
 
 [shader("vertex")]
-VsOut vertexMain(uint vertexId : SV_VertexID)
+VsOut vertexMain(uint vertexId : KALDRA_VERTEX_ID)
 {
 	float2 positions[3] = { float2(0.0, 0.75), float2(-0.75, -0.75), float2(0.75, -0.75) };
 	float3 colors[3] = { float3(1.0, 0.2, 0.2), float3(0.2, 1.0, 0.2), float3(0.2, 0.4, 1.0) };

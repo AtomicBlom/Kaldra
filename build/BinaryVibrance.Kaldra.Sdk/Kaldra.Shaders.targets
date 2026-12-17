@@ -171,7 +171,7 @@
            descriptor-binding layout, so the app states only pipeline intent. -->
       <_KaldraSlangRun Include="%(_KaldraShader.ShaderName) SPIR-V"
                      Outputs="$(KaldraShaderOutDir)%(_KaldraShader.ShaderName).spv;$(KaldraShaderOutDir)%(_KaldraShader.ShaderName).json" Depfile="$(KaldraShaderOutDir)%(_KaldraShader.ShaderName).spv.d"
-                     Arguments="&quot;%(_KaldraShader.FullPath)&quot; -target spirv %(_KaldraShader.DefineArgs) -I &quot;$(KaldraShaderIncludeDir)&quot; -o &quot;$(KaldraShaderOutDir)%(_KaldraShader.ShaderName).spv&quot; -reflection-json &quot;$(KaldraShaderOutDir)%(_KaldraShader.ShaderName).json&quot;" />
+                     Arguments="&quot;%(_KaldraShader.FullPath)&quot; -target spirv -DKALDRA_SPIRV %(_KaldraShader.DefineArgs) -I &quot;$(KaldraShaderIncludeDir)&quot; -o &quot;$(KaldraShaderOutDir)%(_KaldraShader.ShaderName).spv&quot; -reflection-json &quot;$(KaldraShaderOutDir)%(_KaldraShader.ShaderName).json&quot;" />
     </ItemGroup>
 
     <!-- DirectX12: also emit SIGNED DXIL here (same target as SPIR-V, so the single KaldraCompileShaders dependency
