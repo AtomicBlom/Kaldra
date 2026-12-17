@@ -59,12 +59,11 @@ internal sealed partial class WebGpuTechniqueTemplate : IDisposable
 	public required int MaterialParameterBytes { get; init; }
 
 	/// <summary>
-	/// The WGSL <c>@location</c> Slang assigned to each vertex-input attribute, in the shader's field-declaration
-	/// order (which matches the technique's stream attribute order: per-vertex stream then per-instance). Slang's
-	/// WGSL target does not always number vertex inputs sequentially — with mixed HLSL semantics (e.g. the overlay's
+	/// The WGSL <c>@location</c> Slang assigned to each attribute of the technique's streams, per-vertex then
+	/// per-instance, or <see cref="VertexInputMap.Unread"/> for one the shader doesn't declare. Slang's WGSL target does
+	/// not always number vertex inputs sequentially — with mixed HLSL semantics (e.g. the overlay's
 	/// POSITION/TEXCOORD0/COLOR0/TEXCOORD1) it can permute them — so the pipeline must feed each attribute to the
-	/// location the emitted WGSL actually declared, not a running counter. Empty when the parse found no vertex input
-	/// (a fullscreen or compute technique), in which case a sequential assignment is used.
+	/// location the emitted WGSL actually declared, not a running counter.
 	/// </summary>
 	public required int[] VertexInputLocations { get; init; }
 
@@ -124,7 +123,8 @@ internal sealed partial class WebGpuTechniqueTemplate : IDisposable
 			Reflected = reflected,
 			VertexEntry = vertexEntry,
 			FragmentEntry = fragmentEntry,
-			VertexInputLocations = ParseVertexInputLocations(wgsl, vertexEntry),
+			VertexInputLocations = VertexInputMap.Match(reflectionJson is null ? [] : VertexInputMap.Declared(reflectionJson),
+				ParseVertexInputLocations(wgsl, vertexEntry), (layout?.Attributes.Length ?? 0) + (descriptor.Instance?.Attributes.Length ?? 0)),
 			HasVertexInput = descriptor.HasVertexInput,
 			Blend = descriptor.Blend,
 			LinearFilter = descriptor.LinearFilter,
@@ -190,7 +190,7 @@ internal sealed partial class WebGpuTechniqueTemplate : IDisposable
 	// Parse the vertex entry's input struct(s) and return the @location of each field in declaration order. Slang emits
 	// the vertex stage's input as one or more struct-typed parameters on the entry function (plus @builtin scalars,
 	// which are skipped); each struct's fields carry the @location attributes assigned for the WGSL target. The fields
-	// appear in source order, so the returned list lines up positionally with the technique's stream attributes.
+	// appear in source order, as they do in the reflection.
 	private static int[] ParseVertexInputLocations(string wgsl, string vertexEntry)
 	{
 		Match? entry = null;
