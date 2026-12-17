@@ -25,7 +25,8 @@ public sealed class IOSAppHost : IAppHost
 
 	public void Run(KaldraApplication app, string[] args)
 	{
-		Running = (app, args);
+		// Main's args are empty for an app UIKit starts: the launch arguments (simctl launch's, a debugger's) are the process's own.
+		Running = (app, args.Length > 0 ? args : NSProcessInfo.ProcessInfo.Arguments[1..]);
 		UIApplication.Main(args, null, typeof(KaldraAppDelegate));
 	}
 }
