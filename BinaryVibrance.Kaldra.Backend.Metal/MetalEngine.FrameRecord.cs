@@ -26,13 +26,17 @@ internal sealed partial class MetalEngine
 		var pool = ObjC.PushPool();
 		try
 		{
-			_drawable = _layer.NextDrawable();
-			if (_drawable == 0)
+			var capturePath = TakeCapturePath(CaptureLayout.Bgra8, BackbufferFormat);
+			if (!_presentTarget.Acquire(_slot, capturePath is not null, out var image))
 			{
 				KaldraLog.Warning("[metal] The layer had no drawable free; the frame is skipped.");
 				return;
 			}
-			_transients.SetBackbuffer(MetalLayer.DrawableTexture(_drawable));
+			_drawable = image.Drawable;
+			_backbuffer = image.Texture;
+			// A backbuffer a blit can't read leaves the request in CapturePath, for the next frame's.
+			_capturePath = image.Readable ? capturePath : null;
+			_transients.SetBackbuffer(image.Texture);
 			_commandBuffer = MtlCommandBuffer.From(_queue);
 			_context.BeginFrame(inputs.DeltaSeconds, inputs.Time, _slot);
 			RecordAndSubmitFrame();
@@ -48,9 +52,12 @@ internal sealed partial class MetalEngine
 
 	protected override void SubmitFrame()
 	{
-		_commandBuffer.Present(_drawable);
+		if (_drawable != 0)
+			_commandBuffer.Present(_drawable);
 		_inFlight[_slot] = new MtlCommandBuffer(ObjC.Retain(_commandBuffer.Handle));
 		_commandBuffer.Commit();
+		if (_capturePath is not null)
+			WriteCapture(_capturePath);
 	}
 
 	// Nothing was committed, so nothing reached the GPU. The CPU-written buffers hold what was written into them, which
@@ -65,6 +72,10 @@ internal sealed partial class MetalEngine
 		{
 			KaldraLog.Error($"[metal] Closing an abandoned frame's encoder failed: {e.Message}");
 		}
+
+		// CapturePath still holds the request, so the next frame takes the capture.
+		ReleaseCaptureBuffer();
+		_capturePath = null;
 	}
 
 	protected override int ShadowSlot => _slot;
@@ -166,16 +177,9 @@ internal sealed partial class MetalEngine
 		_context.EndPass();
 	}
 
-	// The drawable is presented by the command buffer (SubmitFrame). A capture would copy it out first, which this
-	// backend does not do: the request is dropped, with a warning the first time.
+	// The backbuffer needs no transition to be presented, and a capture's copy is recorded with the readbacks.
 	protected override void FinishFrame()
 	{
-		if (CapturePath is null)
-			return;
-		if (!_warnedCapture)
-			KaldraLog.Warning("[metal] Frame capture is not implemented on the Metal backend; the request is dropped.");
-		_warnedCapture = true;
-		CapturePath = null;
 	}
 
 	protected override void BeginLabel(string name)

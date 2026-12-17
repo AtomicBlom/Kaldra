@@ -1,5 +1,7 @@
 using BinaryVibrance.Kaldra.Backend.Metal.Interop;
+using BinaryVibrance.Kaldra.Core.Diagnostics;
 using BinaryVibrance.Kaldra.Core.Graph;
+using BinaryVibrance.Kaldra.Graph;
 
 namespace BinaryVibrance.Kaldra.Backend.Metal;
 
@@ -60,13 +62,20 @@ internal sealed partial class MetalEngine
 
 	protected override void RecordReadback()
 	{
-		if (_readbacks.Count == 0)
+		if (_readbacks.Count == 0 && _capturePath is null)
 			return;
 		var blit = _commandBuffer.BlitEncoder();
 		foreach (var target in _readbacks)
 		{
 			blit.CopyToBuffer(_transients!.SampledTexture(target.Id), target.Width, target.Height, target.Buffers[_slot].Handle, target.BytesPerRow);
 			target.Copied[_slot] = true;
+		}
+		if (_capturePath is not null)
+		{
+			var bytesPerRow = _width * CaptureWriter.BytesPerPixel(CaptureLayout.Bgra8);
+			_captureBuffer = _device.NewBuffer(bytesPerRow * _height, Mtl.ResourceOptions.StorageModeShared);
+			ObjC.SetLabel(_captureBuffer.Handle, "capture");
+			blit.CopyToBuffer(_backbuffer, _width, _height, _captureBuffer.Handle, bytesPerRow);
 		}
 		blit.End();
 	}
@@ -82,5 +91,35 @@ internal sealed partial class MetalEngine
 			var buffer = target.Buffers[slot];
 			StoreReadback(target.Id, new ReadOnlySpan<byte>(buffer.Contents, target.BytesPerRow * target.Height));
 		}
+	}
+
+	// The frame just committed copied its backbuffer out for a capture: wait for it, then write the file. A capture is a
+	// one-off, so the wait for this one frame is worth it, as it is on the other backends.
+	private unsafe void WriteCapture(string path)
+	{
+		try
+		{
+			_commandBuffer.WaitUntilCompleted();
+			if (_commandBuffer.Status == Mtl.CommandBufferStatus.Error)
+			{
+				KaldraLog.Error($"[metal] The captured frame failed on the GPU, so no capture was written: {_commandBuffer.ErrorDescription}");
+				return;
+			}
+			var bytesPerRow = _width * CaptureWriter.BytesPerPixel(CaptureLayout.Bgra8);
+			CaptureWriter.Write(path, CaptureLayout.Bgra8, _width, _height, new ReadOnlySpan<byte>(_captureBuffer.Contents, bytesPerRow * _height), bytesPerRow);
+		}
+		finally
+		{
+			ReleaseCaptureBuffer();
+			_capturePath = null;
+			CapturePath = null;
+		}
+	}
+
+	private void ReleaseCaptureBuffer()
+	{
+		if (_captureBuffer.Handle != 0)
+			_captureBuffer.Release();
+		_captureBuffer = default;
 	}
 }

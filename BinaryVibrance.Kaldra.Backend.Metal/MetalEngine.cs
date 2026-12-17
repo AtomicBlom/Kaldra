@@ -11,10 +11,11 @@ namespace BinaryVibrance.Kaldra.Backend.Metal;
 
 /// <summary>
 /// The Metal engine: the <see cref="EngineBase"/> that records the backend-neutral graph plan into Metal command
-/// buffers and presents into the host's <c>CAMetalLayer</c>. Metal tracks hazards between a queue's encoders itself, so,
-/// as on WebGPU, the plan's barriers are not emitted; only each attachment's load and store actions reach the render
-/// pass descriptors. Two frames are in flight: a frame slot's CPU-written buffers are rewritten only once the command
-/// buffer that last read them has completed.
+/// buffers and presents into the host's <c>CAMetalLayer</c>, or, offscreen, into textures of its own
+/// (<see cref="IMetalPresentTarget"/>). Metal tracks hazards between a queue's encoders itself, so, as on WebGPU, the
+/// plan's barriers are not emitted; only each attachment's load and store actions reach the render pass descriptors. Two
+/// frames are in flight: a frame slot's CPU-written buffers are rewritten only once the command buffer that last read
+/// them has completed.
 /// </summary>
 internal sealed partial class MetalEngine : EngineBase
 {
@@ -27,7 +28,7 @@ internal sealed partial class MetalEngine : EngineBase
 	private readonly MetalEngineSettings _settings;
 	private readonly MtlDevice _device;
 	private readonly nint _queue;
-	private readonly MetalLayer _layer;
+	private readonly IMetalPresentTarget _presentTarget;
 	private readonly MetalSamplerCache _samplers;
 	private readonly MetalMeshStore _meshes;
 	private readonly MetalTextureStore _textures;
@@ -42,13 +43,16 @@ internal sealed partial class MetalEngine : EngineBase
 	private MetalTransientResources? _transients;
 	private MtlCommandBuffer _commandBuffer;
 	private nint _drawable;
+	// This frame's backbuffer, and the capture it is copied out for: the path, and the shared buffer the copy lands in.
+	private nint _backbuffer;
+	private string? _capturePath;
+	private MtlBuffer _captureBuffer;
 	private long _frame;
 	private int _slot;
 	private int _width;
 	private int _height;
-	private bool _warnedCapture;
 
-	public MetalEngine(MetalSurface surface, int width, int height, MetalEngineSettings settings)
+	public MetalEngine(object surface, int width, int height, MetalEngineSettings settings)
 		: base(settings)
 	{
 		_settings = settings;
@@ -60,11 +64,12 @@ internal sealed partial class MetalEngine : EngineBase
 		_width = Math.Max(1, width);
 		_height = Math.Max(1, height);
 
-		_layer = new MetalLayer(surface.Layer);
-		_layer.SetDevice(_device);
-		_layer.SetPixelFormat(BackbufferFormat);
-		_layer.SetFramebufferOnly(true);
-		_layer.SetDrawableSize(_width, _height);
+		_presentTarget = surface switch
+		{
+			MetalSurface layer => new MetalLayerPresentTarget(layer, _device, BackbufferFormat, _width, _height),
+			OffscreenSurface => new MetalOffscreenTarget(_device, BackbufferFormat, FrameSlots, _width, _height),
+			_ => throw new ArgumentException($"The Metal backend draws into a {nameof(MetalSurface)} or offscreen; got {surface.GetType().Name}.", nameof(surface)),
+		};
 
 		_samplers = new MetalSamplerCache(_device);
 		_meshes = new MetalMeshStore(_device);
@@ -136,7 +141,7 @@ internal sealed partial class MetalEngine : EngineBase
 	}
 
 	// A logical shader's Metal source (required) or reflection sidecar (absent for a shader that binds nothing): the
-	// engine's own are embedded here, an app's come through the host's ShaderResolver.
+	// engine's own are embedded here, an app's are under the settings' ShaderDirectory or come through its ShaderResolver.
 	private byte[]? ResolveShaderAsset(string name, string extension)
 	{
 		using var embedded = typeof(MetalEngine).Assembly.GetManifestResourceStream(EmbeddedShaderPrefix + name + extension);
@@ -146,12 +151,15 @@ internal sealed partial class MetalEngine : EngineBase
 			embedded.ReadExactly(bytes);
 			return bytes;
 		}
+		var path = Path.Combine(_settings.ShaderDirectory, name + extension);
+		if (File.Exists(path))
+			return File.ReadAllBytes(path);
 		var resolved = _settings.ShaderResolver?.Invoke(name + extension);
 		if (resolved is not null || extension != ".metal")
 			return resolved;
-		throw new MetalException(
-			$"Shader '{name}{extension}' not found: neither embedded ('{EmbeddedShaderPrefix}{name}{extension}') nor resolved by the host's ShaderResolver. " +
-			"Is the app built with KaldraEmitMetal?");
+		throw new ShaderAssetMissingException(name,
+			$"Shader '{name}{extension}' not found: neither embedded ('{EmbeddedShaderPrefix}{name}{extension}'), on disk ('{path}'), " +
+			$"nor by the settings' ShaderResolver ({(_settings.ShaderResolver is null ? "none set" : "it returned null")}). Is the app built with KaldraEmitMetal?");
 	}
 
 	protected override void ResetPipelineCaches()
@@ -186,7 +194,7 @@ internal sealed partial class MetalEngine : EngineBase
 		_width = Math.Max(1, width);
 		_height = Math.Max(1, height);
 		WaitIdle();
-		_layer.SetDrawableSize(_width, _height);
+		_presentTarget.Resize(_width, _height);
 		_transients?.Resize(_width, _height);
 		RebuildReadbacks();
 	}
@@ -246,6 +254,7 @@ internal sealed partial class MetalEngine : EngineBase
 		_transients?.Dispose();
 		_uploads.Dispose();
 		_layerTargets.Dispose();
+		_presentTarget.Dispose();
 		_transients = null;
 		_context.Dispose();
 		foreach (var template in _templates.Values)
