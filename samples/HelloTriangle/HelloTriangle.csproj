@@ -63,6 +63,9 @@
     <ApplicationVersion>1</ApplicationVersion>
     <ApplicationDisplayVersion>1.0</ApplicationDisplayVersion>
     <AppBundleManifest>Platforms\iOS\Info.plist</AppBundleManifest>
+    <!-- A device build trims, and SharpGLTF, which Kaldra.Assets reads glTF with and this app never calls, makes JSON
+         values of types the trimmer can't see. Its warnings stay warnings rather than failing the build. -->
+    <WarningsNotAsErrors>$(WarningsNotAsErrors);IL2026</WarningsNotAsErrors>
   </PropertyGroup>
 
   <Import Project="..\..\build\BinaryVibrance.Kaldra.Sdk\Sdk\Sdk.targets" />
