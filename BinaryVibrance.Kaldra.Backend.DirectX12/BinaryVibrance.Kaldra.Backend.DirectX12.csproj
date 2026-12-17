@@ -39,7 +39,9 @@
          loose-file fallback. -->
     <KaldraShaderSourceDir>$(MSBuildProjectDirectory)\..\BinaryVibrance.Kaldra.Shaders\Shaders</KaldraShaderSourceDir>
     <KaldraShaderOutputMode>Embed</KaldraShaderOutputMode>
-    <KaldraEmitDxil>true</KaldraEmitDxil>
+    <!-- Signing DXIL takes Windows' DXC, so a build on another system (a Mac running the tests on Metal) carries none:
+         the backend registers only on Windows, where it is built with it. A package is built on Windows. -->
+    <KaldraEmitDxil>$([MSBuild]::IsOSPlatform('Windows'))</KaldraEmitDxil>
   </PropertyGroup>
 
   <ItemGroup>
