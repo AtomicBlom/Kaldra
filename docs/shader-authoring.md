@@ -78,6 +78,8 @@ Slang numbers them for each target in declaration order: SPIR-V bindings in one 
 
 What a shader does state is **order**. A pass's inputs fill a technique's slots kind by kind in declaration order: its `k`-th sampled input goes to the `k`-th `Sampler2D` declared, its `k`-th storage buffer to the `k`-th buffer, and its uniform slots are filled as §5 says. So a module that every lit shader includes declares its resources before the shader's own, and they come first in every pass that draws with it.
 
+A fragment shader's outputs go by the pass's order too: `SV_Target0` is the first image the pass names, across its `.Writes` and `.Blends` calls in the order they are made, `SV_Target1` the second. The order the graph declared the images in doesn't come into it.
+
 Don't write `[[vk::binding]]` or `: register(...)` yourself. They buy nothing, since every backend binds by whatever its reflection reports, and a register survives into the WGSL compile, where it becomes that parameter's WGSL binding (warning 39029) and registers of different kinds (`b1` and `t1`) collide.
 
 ---

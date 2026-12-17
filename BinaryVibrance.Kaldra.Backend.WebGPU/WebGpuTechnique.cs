@@ -4,6 +4,7 @@ using System.Text;
 
 using BinaryVibrance.Kaldra.Core.Geometry;
 using BinaryVibrance.Kaldra.Core.Graph;
+using BinaryVibrance.Kaldra.Graph;
 
 namespace BinaryVibrance.Kaldra.Backend.WebGPU;
 
@@ -98,17 +99,13 @@ internal sealed class WebGpuTechnique : IDisposable
 	}
 
 	// Vertex input built from the technique's declared streams: an optional per-vertex layout and an optional
-	// per-instance layout. WebGPU shader locations are one flat namespace across buffers, so attributes get
-	// sequential locations in stream order (per-vertex first, then per-instance) — matching the WGSL @location(n).
+	// per-instance layout. WebGPU shader locations are one flat namespace across buffers.
 	private static void AppendVertexBuffers(StringBuilder sb, WebGpuTechniqueTemplate template)
 	{
 		// The shader location each attribute feeds is the one Slang emitted for it (parsed from the WGSL vertex input),
 		// not a running counter: Slang's WGSL target can permute vertex-input locations relative to the stream order.
-		// The parsed list lines up positionally with the streams (per-vertex then per-instance); fall back to a
-		// sequential assignment when it is unavailable or its count disagrees (fullscreen/compute have no inputs).
-		var wgslLocations = template.VertexInputLocations;
-		var totalAttributes = (template.Layout?.Attributes.Length ?? 0) + (template.Instance?.Attributes.Length ?? 0);
-		var useParsed = wgslLocations.Length == totalAttributes;
+		// One the shader doesn't read is left out.
+		var locations = template.VertexInputLocations;
 
 		sb.Append('[');
 		var attribute = 0;
@@ -123,12 +120,15 @@ internal sealed class WebGpuTechnique : IDisposable
 			sb.Append("{\"arrayStride\":").Append(stream.Stride)
 				.Append(",\"stepMode\":\"").Append(stream.InputRate == VertexInputRate.PerInstance ? "instance" : "vertex")
 				.Append("\",\"attributes\":[");
+			var firstRead = true;
 			for (var i = 0; i < stream.Attributes.Length; i++)
 			{
-				if (i > 0)
+				var location = locations[attribute++];
+				if (location == VertexInputMap.Unread)
+					continue;
+				if (!firstRead)
 					sb.Append(',');
-				var location = useParsed ? wgslLocations[attribute] : attribute;
-				attribute++;
+				firstRead = false;
 				sb.Append("{\"shaderLocation\":").Append(location)
 					.Append(",\"offset\":").Append(stream.Offsets[i])
 					.Append(",\"format\":\"").Append(VertexFormatString(stream.Attributes[i].Format)).Append("\"}");

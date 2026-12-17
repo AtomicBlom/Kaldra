@@ -76,8 +76,9 @@ public sealed partial class RenderGraph
 	/// graphs with equal hashes therefore derive to the same schedule and barrier plan and need the same GPU resources,
 	/// which is what makes the hash usable as the bake key in <c>IEngine.SetGraph</c>. Record callbacks are excluded —
 	/// they are frame data, not structure — as is metadata that only records how a declaration was spelled. Accesses within a
-	/// pass are canonicalised by sorting, so reordering sibling reads/writes doesn't bust the cache; pass order is
-	/// preserved because program order is a real derivation input.
+	/// pass are canonicalised by sorting, so reordering sibling reads doesn't bust the cache, but for its colour outputs:
+	/// their order is which image each of the shader's outputs reaches. Pass order is preserved because program order is a
+	/// real derivation input.
 	/// </summary>
 	public string Hash()
 	{
@@ -122,7 +123,9 @@ public sealed partial class RenderGraph
 		foreach (var pass in Passes)
 		{
 			sb.Append($"  {pass.Name}|{pass.Kind}|{pass.Queue}\n");
-			foreach (var access in pass.Accesses.OrderBy(a => a.Kind).ThenBy(a => a.Resource.Id).ThenBy(a => a.Layer))
+			// The colour outputs stay as the pass names them, since that order is which image each of the shader's outputs
+			// reaches: every one sorts equal here, and the sort is stable.
+			foreach (var access in pass.Accesses.OrderBy(a => IsColourOutput(a.Kind) ? (-1, 0, 0) : ((int)a.Kind, a.Resource.Id, a.Layer)))
 				sb.Append(access.Resource.IsCube ? $"    {access.Kind}:{access.Resource.Id}@{access.Layer}\n" : $"    {access.Kind}:{access.Resource.Id}\n");
 		}
 
@@ -223,6 +226,8 @@ public sealed partial class RenderGraph
 	// Reads (resource -> pass) vs writes (pass -> resource); Blend/ReadWrite are both (read-modify-write).
 	private static bool IsRead(AccessKind kind) => kind is AccessKind.Sample or AccessKind.ReadDepth or AccessKind.ReadVertex or AccessKind.ReadIndirect;
 	private static bool IsWrite(AccessKind kind) => kind is AccessKind.Write or AccessKind.WriteDepth;
+
+	private static bool IsColourOutput(AccessKind kind) => kind is AccessKind.Write or AccessKind.Blend;
 
 	/// <summary>
 	/// A GraphViz DOT rendering of the graph's data-flow: a bipartite digraph of passes (boxes,

@@ -42,24 +42,40 @@ public class RenderGraphTests
 	}
 
 	[Test]
-	public void Hash_is_insensitive_to_access_order_within_a_pass()
+	public void Hash_is_insensitive_to_the_order_a_pass_names_its_inputs_in()
 	{
-		var ab = RenderGraph.Define(g =>
+		static RenderGraph Graph(bool swapped) => RenderGraph.Define(g =>
 		{
 			var world = g.Domain("world", 320, 180);
 			var a = world.Color("a", Format.Rgba8Srgb);
 			var b = world.Color("b", Format.Rgba8Srgb);
-			g.Pass("p").Writes(a, b);
-		});
-		var ba = RenderGraph.Define(g =>
-		{
-			var world = g.Domain("world", 320, 180);
-			var a = world.Color("a", Format.Rgba8Srgb);
-			var b = world.Color("b", Format.Rgba8Srgb);
-			g.Pass("p").Writes(b, a);
+			var lit = world.Color("lit", Format.Rgba16F);
+			g.Pass("seed").Writes(a, b);
+			// Which comes first of an input and an output says nothing either: only outputs are numbered.
+			_ = swapped ? g.Pass("p").Writes(lit).Samples(b, a) : g.Pass("p").Samples(a, b).Writes(lit);
 		});
 
-		ba.Hash().ShouldBe(ab.Hash());
+		Graph(swapped: true).Hash().ShouldBe(Graph(swapped: false).Hash());
+	}
+
+	[Test]
+	public void Hash_is_sensitive_to_the_order_a_pass_names_its_colour_outputs_in()
+	{
+		// The order is which image each of the shader's outputs reaches, across .Writes and .Blends alike.
+		static string Hash(Func<PassBuilder, ColorHandle, ColorHandle, PassBuilder> outputs) => RenderGraph.Define(g =>
+		{
+			var world = g.Domain("world", 320, 180);
+			var a = world.Color("a", Format.Rgba8Srgb);
+			var b = world.Color("b", Format.Rgba8Srgb);
+			g.Pass("seed").Writes(a, b);
+			outputs(g.Pass("p"), a, b);
+		}).Hash();
+
+		Hash((p, a, b) => p.Writes(b, a)).ShouldNotBe(Hash((p, a, b) => p.Writes(a, b)));
+		Hash((p, a, b) => p.Blends(b).Blends(a)).ShouldNotBe(Hash((p, a, b) => p.Blends(a).Blends(b)));
+		Hash((p, a, b) => p.Blends(b).Writes(a)).ShouldNotBe(Hash((p, a, b) => p.Writes(a).Blends(b)));
+		// Named in one .Writes or in two, the order is the same.
+		Hash((p, a, b) => p.Writes(b).Writes(a)).ShouldBe(Hash((p, a, b) => p.Writes(b, a)));
 	}
 
 	[Test]
