@@ -74,6 +74,12 @@ public sealed unsafe class VulkanContext : IDisposable
 	public bool Float32Filterable { get; private set; }
 
 	/// <summary>
+	/// Whether the device has <c>samplerMirrorClampToEdge</c>, which is enabled when it does. Most do; MoltenVK lacks it on
+	/// older Apple GPUs and in the iOS simulator.
+	/// </summary>
+	public bool SamplerMirrorClampToEdge { get; private set; }
+
+	/// <summary>
 	/// True if <c>VK_EXT_swapchain_colorspace</c> was enabled at instance creation — without it the surface
 	/// only reports the SDR sRGB colour space, so HDR swapchain colour spaces are unavailable. The
 	/// swapchain only attempts an HDR format when this is set.
@@ -631,13 +637,17 @@ public sealed unsafe class VulkanContext : IDisposable
 		if (!f13.DynamicRendering) missing.Add("dynamicRendering");
 		if (!f13.Synchronization2) missing.Add("synchronization2");
 		if (!f12.TimelineSemaphore) missing.Add("timelineSemaphore");
-		if (!f12.SamplerMirrorClampToEdge) missing.Add("samplerMirrorClampToEdge");
 		if (!f11.ShaderDrawParameters) missing.Add("shaderDrawParameters");
 		return missing;
 	}
 
 	private void CreateLogicalDevice()
 	{
+		PhysicalDeviceVulkan12Features has12 = new() { SType = StructureType.PhysicalDeviceVulkan12Features };
+		PhysicalDeviceFeatures2 has = new() { SType = StructureType.PhysicalDeviceFeatures2, PNext = &has12 };
+		Vk.GetPhysicalDeviceFeatures2(PhysicalDevice, &has);
+		SamplerMirrorClampToEdge = has12.SamplerMirrorClampToEdge;
+
 		uint[] uniqueFamilies = GraphicsFamily == PresentFamily
 			? [GraphicsFamily]
 			: [GraphicsFamily, PresentFamily];
@@ -667,7 +677,7 @@ public sealed unsafe class VulkanContext : IDisposable
 		{
 			SType = StructureType.PhysicalDeviceVulkan12Features,
 			TimelineSemaphore = true,
-			SamplerMirrorClampToEdge = true,
+			SamplerMirrorClampToEdge = SamplerMirrorClampToEdge,
 			PNext = &f11,
 		};
 		PhysicalDeviceVulkan13Features f13 = new()

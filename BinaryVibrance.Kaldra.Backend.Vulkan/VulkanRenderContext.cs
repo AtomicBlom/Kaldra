@@ -149,8 +149,10 @@ internal sealed unsafe partial class VulkanRenderContext : IRenderContext, IDisp
 		_mirrorNearestSampler = CreateSampler(Filter.Nearest, SamplerAddressMode.MirroredRepeat);
 		_borderLinearSampler = CreateSampler(Filter.Linear, SamplerAddressMode.ClampToBorder);
 		_borderNearestSampler = CreateSampler(Filter.Nearest, SamplerAddressMode.ClampToBorder);
-		_mirrorEdgeLinearSampler = CreateSampler(Filter.Linear, SamplerAddressMode.MirrorClampToEdge);
-		_mirrorEdgeNearestSampler = CreateSampler(Filter.Nearest, SamplerAddressMode.MirrorClampToEdge);
+		// Mirroring at every boundary samples the same as mirroring once wherever a coordinate is within [-1, 1].
+		var mirrorEdge = ctx.SamplerMirrorClampToEdge ? SamplerAddressMode.MirrorClampToEdge : SamplerAddressMode.MirroredRepeat;
+		_mirrorEdgeLinearSampler = CreateSampler(Filter.Linear, mirrorEdge);
+		_mirrorEdgeNearestSampler = CreateSampler(Filter.Nearest, mirrorEdge);
 	}
 
 	/// <summary>Bind the context to the active graph's transients — called by the engine on each <c>SetGraph</c>.</summary>
