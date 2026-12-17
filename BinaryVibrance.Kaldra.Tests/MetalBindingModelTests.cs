@@ -49,6 +49,15 @@ public class MetalBindingModelTests
 		model.Reflection.UniformBufferBytes.ShouldBe([64]);
 	}
 
+	// A push block holding a matrix comes out in Metal's natural layout, and Slang names its buffer for that.
+	[Test]
+	public void A_push_block_in_the_natural_layout_is_found_too()
+	{
+		var source = MixedSource.Replace("GlobalParams_0 constant*", "GlobalParams_natural_0 constant*", StringComparison.Ordinal);
+
+		MetalBindingModel.Parse(Encoding.UTF8.GetBytes(MixedReflection), source).PushBuffer.ShouldBe(0);
+	}
+
 	[Test]
 	public void A_bare_global_uniform_is_refused()
 	{

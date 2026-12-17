@@ -227,7 +227,8 @@ internal sealed partial class MetalBindingModel
 			: throw new MetalException($"Push block '{pushName}' is a global uniform, but the Metal source declares no GlobalParams buffer to find it in.");
 	}
 
-	[GeneratedRegex(@"GlobalParams_\d+\s+constant\s*\*\s*\w+\s*\[\[buffer\((?<n>\d+)\)\]\]")]
+	// GlobalParams_0, or GlobalParams_natural_0 where Slang lays the block out in Metal's natural layout (a matrix in it).
+	[GeneratedRegex(@"GlobalParams(?:_[A-Za-z]+)?_\d+\s+constant\s*\*\s*\w+\s*\[\[buffer\((?<n>\d+)\)\]\]")]
 	private static partial Regex GlobalParams();
 
 	[GeneratedRegex(@"depth2d(?:_array)?<[^>]*>\s+\w+\s*\[\[texture\((?<n>\d+)\)\]\]")]
