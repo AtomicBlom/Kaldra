@@ -6,8 +6,8 @@ namespace BinaryVibrance.Kaldra.Backend.Metal;
 /// Per-frame CPU data the GPU reads once (CPU instance streams, draw-list geometry, bone palettes, blocks too big for
 /// <c>set*Bytes</c>), bump-allocated from one shared buffer per frame slot. A slot's buffer is rewritten only once the
 /// engine has waited for the frame that last read it, so a write never lands under the GPU. A frame that outgrows its
-/// buffer moves to a bigger one; the command buffer already holds a reference to the old one for the draws encoded
-/// against it, so dropping ours frees it once those have run.
+/// buffer moves to a bigger one, which the slot keeps; the old one is held until the slot comes round again, because a
+/// handle already given out for it may not have been encoded yet.
 /// </summary>
 internal sealed class MetalUploadRing : IDisposable
 {
@@ -18,6 +18,9 @@ internal sealed class MetalUploadRing : IDisposable
 	private readonly MtlDevice _device;
 	private readonly string _label;
 	private readonly MtlBuffer[] _buffers;
+	// Each slot's buffers that a frame grew out of. A handle Reserve gave out may not be encoded yet (a draw list's vertices
+	// wait while its indices are written), so the old buffer stays alive until the slot's frame has finished on the GPU.
+	private readonly List<MtlBuffer>[] _retired;
 	private int _slot;
 	private int _head;
 
@@ -26,15 +29,26 @@ internal sealed class MetalUploadRing : IDisposable
 		_device = device;
 		_label = label;
 		_buffers = new MtlBuffer[slots];
+		_retired = new List<MtlBuffer>[slots];
 		for (var i = 0; i < slots; i++)
+		{
 			_buffers[i] = Make(initialBytes);
+			_retired[i] = [];
+		}
 	}
 
-	/// <summary>Start frame slot <paramref name="slot"/>'s writes from the beginning of its buffer.</summary>
+	/// <summary>
+	/// Start frame slot <paramref name="slot"/>'s writes from the beginning of its buffer, once the engine has waited for the
+	/// frame that last used the slot, and let go of any buffer that frame grew out of.
+	/// </summary>
 	public void Begin(int slot)
 	{
 		_slot = slot;
 		_head = 0;
+		var retired = _retired[slot];
+		foreach (var buffer in retired)
+			buffer.Release();
+		retired.Clear();
 	}
 
 	/// <summary>Copy <paramref name="bytes"/> in, returning the buffer and the offset they start at.</summary>
@@ -52,9 +66,8 @@ internal sealed class MetalUploadRing : IDisposable
 		var offset = (_head + Alignment - 1) & ~(Alignment - 1);
 		if (offset + length > buffer.Length)
 		{
-			var grown = Make(Math.Max(buffer.Length * 2, length + Alignment));
-			buffer.Release();
-			buffer = _buffers[_slot] = grown;
+			_retired[_slot].Add(buffer);
+			buffer = _buffers[_slot] = Make(Math.Max(buffer.Length * 2, length + Alignment));
 			offset = 0;
 		}
 		_head = offset + length;
@@ -72,5 +85,11 @@ internal sealed class MetalUploadRing : IDisposable
 	{
 		foreach (var buffer in _buffers)
 			buffer.Release();
+		foreach (var retired in _retired)
+		{
+			foreach (var buffer in retired)
+				buffer.Release();
+			retired.Clear();
+		}
 	}
 }
