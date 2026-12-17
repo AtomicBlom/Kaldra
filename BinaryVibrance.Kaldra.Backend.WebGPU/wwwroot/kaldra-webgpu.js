@@ -135,6 +135,12 @@ export function getCanvasSize(canvasSelector) {
 	return `${w},${h}`;
 }
 
+// Device pixels per CSS pixel, as getCanvasSize has them, which is how much to scale a UI by. It changes with the page's zoom
+// and when the window moves to another display.
+export function getDisplayScale() {
+	return Math.min(window.devicePixelRatio || 1, 2);
+}
+
 // An element padded by the page's safe-area insets, env(safe-area-inset-*), so they can be read back in CSS pixels: CSS
 // gives them to nothing else. It has no size of its own, so its border box is the insets alone, and a ResizeObserver on
 // it hears them change (startHostEventQueue).
