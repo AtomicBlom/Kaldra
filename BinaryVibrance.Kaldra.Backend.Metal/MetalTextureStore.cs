@@ -37,24 +37,26 @@ internal sealed class MetalTextureStore(MtlDevice device) : IDisposable
 
 	public Texture Create(TextureData data)
 	{
-		if (data.IsCube)
-			throw new MetalException("The Metal backend does not upload cube textures.");
 		if (_textures.Count + 1 >= InspectableResource.DebugTextureBase)
 			throw new MetalException($"This engine has minted {_textures.Count} texture ids, the most it can: ids are never reused.");
 
 		var bytesPerTexel = MetalFormatMapping.BytesPerTexel(data.Format);
 		var mipCount = data.MipsPerFace;
-		var descriptor = MtlTextureDescriptor.Create(Mtl.TextureType.Type2D, MetalFormatMapping.ToMetal(data.Format), data.Width, data.Height,
-			Mtl.TextureUsage.ShaderRead, Mtl.StorageMode.Shared);
+		var descriptor = MtlTextureDescriptor.Create(data.IsCube ? Mtl.TextureType.TypeCube : Mtl.TextureType.Type2D,
+			MetalFormatMapping.ToMetal(data.Format), data.Width, data.Height, Mtl.TextureUsage.ShaderRead, Mtl.StorageMode.Shared);
 		descriptor.SetMipLevels(mipCount);
 		var texture = device.NewTexture(descriptor);
 		descriptor.Release();
-		ObjC.SetLabel(texture.Handle, "texture");
+		ObjC.SetLabel(texture.Handle, data.IsCube ? "cube texture" : "texture");
 
-		for (var mip = 0; mip < mipCount; mip++)
+		// The levels run face by face, each face's whole chain before the next: a cube's slice is its face.
+		for (var layer = 0; layer < data.LayerCount; layer++)
 		{
-			var level = data.Levels[mip];
-			texture.Replace(mip, 0, level.Width, level.Height, level.Pixels, level.Width * bytesPerTexel);
+			for (var mip = 0; mip < mipCount; mip++)
+			{
+				var level = data.Levels[layer * mipCount + mip];
+				texture.Replace(mip, layer, level.Width, level.Height, level.Pixels, level.Width * bytesPerTexel);
+			}
 		}
 
 		_textures.Add(new StoredTexture { Texture = texture, Width = data.Width, Height = data.Height, BytesPerTexel = bytesPerTexel, MipLevels = mipCount });

@@ -546,6 +546,22 @@
       </EmbeddedResource>
     </ItemGroup>
 
+    <!-- Content with KaldraEmbedMetal (a library's shaders, as BinaryVibrance.Kaldra.UI.Vysara's): the Metal source and its sidecar
+         are embedded as well as copied loose, because an iOS app bundle has no shader folder the backend looks in. The
+         Metal backend's EmbeddedShaders.Resolve finds them by the library's "<AssemblyName>.Shaders." prefix. -->
+    <ItemGroup Condition="'$(KaldraShaderOutputMode)' == 'Content' and '$(KaldraEmitMetal)' == 'true' and '$(KaldraEmbedMetal)' == 'true'">
+      <EmbeddedResource Include="@(_KaldraShader->'$(KaldraShaderOutDir)%(ShaderName).metal')">
+        <LogicalName>$(KaldraEmbedManifestPrefix)%(_KaldraShader.ShaderName).metal</LogicalName>
+        <WithCulture>false</WithCulture>
+        <Visible>false</Visible>
+      </EmbeddedResource>
+      <EmbeddedResource Include="@(_KaldraShader->'$(KaldraShaderOutDir)%(ShaderName).metal.json')">
+        <LogicalName>$(KaldraEmbedManifestPrefix)%(_KaldraShader.ShaderName).metal.json</LogicalName>
+        <WithCulture>false</WithCulture>
+        <Visible>false</Visible>
+      </EmbeddedResource>
+    </ItemGroup>
+
     <!-- Embed (engine): .spv/.json (+ HLSL) become EmbeddedResource with a STABLE flat manifest name the engine
          reads via Assembly.GetManifestResourceStream("<prefix><name>.spv"). The LogicalName is mandatory:
          without it MSBuild derives the name from the obj\shaders\ path (ugly + build-config-dependent). -->

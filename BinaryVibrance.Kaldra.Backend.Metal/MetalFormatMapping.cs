@@ -1,4 +1,5 @@
 using BinaryVibrance.Kaldra.Backend.Metal.Interop;
+using BinaryVibrance.Kaldra.Core.Geometry;
 using BinaryVibrance.Kaldra.Core.Graph;
 using BinaryVibrance.Kaldra.Core.Materials;
 
@@ -22,6 +23,18 @@ internal static class MetalFormatMapping
 		Format.Rg32F => Mtl.PixelFormat.Rg32Float,
 		Format.Rgba32F => Mtl.PixelFormat.Rgba32Float,
 		_ => throw new MetalException($"No Metal pixel format for {format}."),
+	};
+
+	public static Mtl.VertexFormat ToMetal(VertexFormat format) => format switch
+	{
+		VertexFormat.Float => Mtl.VertexFormat.Float,
+		VertexFormat.Float2 => Mtl.VertexFormat.Float2,
+		VertexFormat.Float3 => Mtl.VertexFormat.Float3,
+		VertexFormat.Float4 => Mtl.VertexFormat.Float4,
+		VertexFormat.UInt4 => Mtl.VertexFormat.UInt4,
+		VertexFormat.Half4 => Mtl.VertexFormat.Half4,
+		VertexFormat.UNorm4 => Mtl.VertexFormat.UChar4Normalized,
+		_ => throw new MetalException($"No Metal vertex format for {format}."),
 	};
 
 	public static Mtl.PixelFormat ToMetal(TextureFormat format) => format switch

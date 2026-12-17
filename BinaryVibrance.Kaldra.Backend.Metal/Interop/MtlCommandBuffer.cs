@@ -25,7 +25,7 @@ internal readonly struct MtlCommandBuffer(nint handle)
 
 	public MtlRenderEncoder RenderEncoder(MtlRenderPass pass) => new(ObjC.Send(Handle, SelRenderEncoder, pass.Handle));
 
-	public nint ComputeEncoder() => ObjC.Send(Handle, SelComputeEncoder);
+	public MtlComputeEncoder ComputeEncoder() => new(ObjC.Send(Handle, SelComputeEncoder));
 
 	public MtlBlitEncoder BlitEncoder() => new(ObjC.Send(Handle, SelBlitEncoder));
 

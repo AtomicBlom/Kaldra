@@ -31,6 +31,8 @@ internal sealed partial class MetalEngine : EngineBase
 	private readonly MetalSamplerCache _samplers;
 	private readonly MetalMeshStore _meshes;
 	private readonly MetalTextureStore _textures;
+	private readonly MetalUploadRing _uploads;
+	private readonly MetalLayerTargets _layerTargets;
 	private readonly MetalRenderContext _context;
 	private readonly Dictionary<string, MetalTechniqueTemplate> _templates = [];
 	private readonly MtlCommandBuffer[] _inFlight = new MtlCommandBuffer[FrameSlots];
@@ -67,6 +69,8 @@ internal sealed partial class MetalEngine : EngineBase
 		_samplers = new MetalSamplerCache(_device);
 		_meshes = new MetalMeshStore(_device);
 		_textures = new MetalTextureStore(_device);
+		_uploads = new MetalUploadRing(_device, FrameSlots, 1 << 20, "per-frame uploads");
+		_layerTargets = new MetalLayerTargets(_device);
 		_context = new MetalRenderContext(this, Validation);
 		DeviceName = _device.Name;
 		Capabilities = new EngineCapabilities
@@ -89,6 +93,22 @@ internal sealed partial class MetalEngine : EngineBase
 	public override EngineCapabilities Capabilities { get; }
 
 	internal MetalSamplerCache Samplers => _samplers;
+
+	internal MetalMeshStore Meshes => _meshes;
+
+	/// <summary>This frame slot's per-frame uploads: CPU instance streams, draw-list geometry, bone palettes, large blocks.</summary>
+	internal MetalUploadRing Uploads => _uploads;
+
+	internal MetalLayerTargets LayerTargets => _layerTargets;
+
+	/// <summary>The command buffer the frame is recording into, for a pass that opens an encoder of its own.</summary>
+	internal MtlCommandBuffer CommandBuffer => _commandBuffer;
+
+	internal ReadOnlySpan<int> MaterialTextures(int materialId) => Materials.TexturesOf(materialId);
+
+	internal void ValidateMaterial(Material material, string technique) => Materials.ValidateAgainst(material, technique);
+
+	internal ReadOnlySpan<byte> MaterialParameters(int materialId) => Materials.ParametersOf(materialId);
 
 	internal MetalTransientResources Transients => _transients ?? throw new MetalException("No active graph: SetGraph must run before a pass records.");
 
@@ -144,15 +164,15 @@ internal sealed partial class MetalEngine : EngineBase
 
 	protected override void ReleaseGraphResources()
 	{
+		ReleaseReadbacks();
 		_transients?.Dispose();
 		_transients = null;
 	}
 
 	protected override void RebuildGraphResources(RenderGraph authored, RenderGraph executed)
 	{
-		if (executed.ReadbackTargets.FirstOrDefault() is { } readback)
-			throw new MetalException($"The graph reads '{readback.Name}' back to the CPU, which the Metal backend does not do.");
 		_transients = new MetalTransientResources(_device, executed, Barriers, Histories, BackbufferFormat, _width, _height, FrameSlots);
+		RebuildReadbacks();
 	}
 
 	protected override void GrowStorage(int id, int newByteSize)
@@ -168,6 +188,7 @@ internal sealed partial class MetalEngine : EngineBase
 		WaitIdle();
 		_layer.SetDrawableSize(_width, _height);
 		_transients?.Resize(_width, _height);
+		RebuildReadbacks();
 	}
 
 	public override void WaitIdle()
@@ -185,6 +206,8 @@ internal sealed partial class MetalEngine : EngineBase
 		commandBuffer.WaitUntilCompleted();
 		if (commandBuffer.Status == Mtl.CommandBufferStatus.Error)
 			KaldraLog.Error($"[metal] A frame failed on the GPU: {commandBuffer.ErrorDescription}");
+		else
+			DeliverReadbacks(slot);
 		ObjC.Release(commandBuffer.Handle);
 		_inFlight[slot] = default;
 	}
@@ -219,7 +242,10 @@ internal sealed partial class MetalEngine : EngineBase
 	public override void Dispose()
 	{
 		WaitIdle();
+		ReleaseReadbacks();
 		_transients?.Dispose();
+		_uploads.Dispose();
+		_layerTargets.Dispose();
 		_transients = null;
 		_context.Dispose();
 		foreach (var template in _templates.Values)

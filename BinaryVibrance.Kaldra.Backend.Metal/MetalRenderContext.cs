@@ -12,24 +12,28 @@ using BinaryVibrance.Kaldra.Graph;
 namespace BinaryVibrance.Kaldra.Backend.Metal;
 
 /// <summary>
-/// The <see cref="IRenderContext"/> the Metal backend hands each pass closure. It encodes the closure's verbs into the
-/// pass's render command encoder, with a pipeline baked for the pass's attachment formats (cached per technique and
-/// format set) and each resource bound at the index the technique's reflection gives it. Metal binds per draw with no
-/// descriptor sets, so nothing is cached between draws but the pipelines, and nothing on this path allocates.
-/// <para>
-/// A verb the backend does not implement throws, so a graph that needs it fails where it asks rather than drawing
-/// without it.
-/// </para>
+/// The <see cref="IRenderContext"/> the Metal backend hands each pass closure. A raster pass's verbs encode into its
+/// render command encoder, with a pipeline baked for the pass's attachment formats (cached per technique and format set);
+/// a compute pass's into its compute command encoder. Each resource binds at the index the technique's reflection gives
+/// it. Metal binds per draw with no descriptor sets, so nothing is cached between draws but the pipelines; small blocks
+/// ride the command stream (<c>set*Bytes</c>) and larger per-frame data the engine's upload ring, so nothing on this path
+/// allocates.
 /// </summary>
-internal sealed class MetalRenderContext(MetalEngine engine, RecordValidator validation) : IRenderContext, IDisposable
+internal sealed partial class MetalRenderContext(MetalEngine engine, RecordValidator validation) : IRenderContext, IDisposable
 {
 	public const int MaxUniformBuffers = GraphLimits.MaxUniformBuffersPerPass;
 	public const int MaxStorageBuffers = GraphLimits.MaxStorageBuffersPerPass;
-	private const int MaxColorAttachments = 8;
+	private const int MaxColorAttachments = MetalPassScope.MaxColors;
+
+	// The most set*Bytes copies into the command stream; a larger block goes through the upload ring.
+	private const int MaxInlineBytes = 4096;
 
 	private readonly Dictionary<PipelineKey, nint> _pipelines = [];
 
 	private MtlRenderEncoder _encoder;
+	private MtlComputeEncoder _compute;
+	private GraphPass? _pass;
+	private MetalPassScope _scope;
 	private FormatBuffer _colorFormats;
 	private int _colorCount;
 	private Mtl.PixelFormat _depthFormat;
@@ -47,7 +51,7 @@ internal sealed class MetalRenderContext(MetalEngine engine, RecordValidator val
 	public bool HdrOutput => false;
 
 	/// <summary>Whether a pass's encoder is open, which an abandoned frame must end before it is dropped.</summary>
-	public bool Encoding => _encoder.Handle != 0;
+	public bool Encoding => _encoder.Handle != 0 || _compute.Handle != 0;
 
 	public void BeginFrame(double deltaTime, double time, int slot)
 	{
@@ -57,76 +61,141 @@ internal sealed class MetalRenderContext(MetalEngine engine, RecordValidator val
 		Frame++;
 	}
 
-	/// <summary>Open a render pass's recording on its encoder, with the formats its pipelines bake against and the
-	/// app-written buffers it reads.</summary>
-	public void BeginPass(GraphPass pass, MtlRenderEncoder encoder, ReadOnlySpan<Mtl.PixelFormat> colorFormats, Mtl.PixelFormat depthFormat, bool depthReadOnly,
-		int samples, ReadOnlySpan<int> constantsIds, ReadOnlySpan<int> storageIds)
+	/// <summary>Open a render pass's recording on its encoder, with the attachments it draws into (to close and reopen it
+	/// around a draw list's layers), the formats its pipelines bake against and the app-written buffers it reads.</summary>
+	public void BeginPass(GraphPass pass, MtlRenderEncoder encoder, in MetalPassScope scope, ReadOnlySpan<Mtl.PixelFormat> colorFormats,
+		Mtl.PixelFormat depthFormat, bool depthReadOnly, int samples, ReadOnlySpan<int> constantsIds, ReadOnlySpan<int> storageIds)
 	{
 		validation.BeginPass(pass);
 		if (colorFormats.Length > MaxColorAttachments)
 			throw new MetalException($"Pass '{pass.Name}' has {colorFormats.Length} colour attachments; Metal takes {MaxColorAttachments}.");
+		_pass = pass;
 		_encoder = encoder;
+		_scope = scope;
 		_colorCount = colorFormats.Length;
 		for (var i = 0; i < _colorCount; i++)
 			_colorFormats[i] = colorFormats[i];
 		_depthFormat = depthFormat;
 		_depthReadOnly = depthReadOnly;
 		_samples = samples;
+		SetPassBuffers(constantsIds, storageIds);
+	}
+
+	/// <summary>Open a compute pass's recording on its encoder.</summary>
+	public void BeginComputePass(GraphPass pass, MtlComputeEncoder encoder, ReadOnlySpan<int> constantsIds, ReadOnlySpan<int> storageIds)
+	{
+		validation.BeginPass(pass);
+		_pass = pass;
+		_compute = encoder;
+		SetPassBuffers(constantsIds, storageIds);
+	}
+
+	private void SetPassBuffers(ReadOnlySpan<int> constantsIds, ReadOnlySpan<int> storageIds)
+	{
 		_constantsCount = constantsIds.Length;
 		constantsIds.CopyTo(_constantsIds);
 		_storageCount = storageIds.Length;
 		storageIds.CopyTo(_storageIds);
 	}
 
-	/// <summary>Close the pass's encoder.</summary>
+	/// <summary>Close the pass's encoder, storing each attachment as the graph derived.</summary>
 	public void EndPass()
 	{
+		if (_compute.Handle != 0)
+		{
+			_compute.End();
+			_compute = default;
+		}
 		if (_encoder.Handle == 0)
 			return;
+		for (var i = 0; i < _scope.ColorCount; i++)
+			_encoder.SetColorStoreAction(_scope.ColorStores[i], i);
+		if (_scope.DepthTexture != 0)
+			_encoder.SetDepthStoreAction(_scope.DepthStore);
 		_encoder.End();
 		_encoder = default;
 	}
 
-	public void FullScreen(string technique, params ReadOnlySpan<ResourceHandle> inputs) => FullScreen(technique, default, inputs);
-
-	public void FullScreen(string technique, ReadOnlySpan<float> push, params ReadOnlySpan<ResourceHandle> inputs)
+	// Close the pass's encoder for a moment, keeping everything it drew: a draw list's layer draws in a render pass of its
+	// own, and the pass is opened again after it (ResumePass).
+	private void SuspendPass()
 	{
-		var template = engine.Template(technique);
-		validation.FullScreen(technique, inputs);
-		SetPipeline(technique, template);
+		for (var i = 0; i < _scope.ColorCount; i++)
+			_encoder.SetColorStoreAction(_scope.ResolveTextures[i] != 0 ? Mtl.StoreAction.StoreAndMultisampleResolve : Mtl.StoreAction.Store, i);
+		if (_scope.DepthTexture != 0)
+			_encoder.SetDepthStoreAction(Mtl.StoreAction.Store);
+		_encoder.End();
+		_encoder = default;
+	}
 
-		var bindings = template.Bindings;
-		var transients = engine.Transients;
-		var sampler = engine.Samplers.Get(template.Descriptor.LinearFilter, template.Descriptor.Address);
-		for (var i = 0; i < inputs.Length && i < bindings.SampledTextures.Length; i++)
+	// Open the pass again over what it held, its store actions again left to be decided.
+	private void ResumePass()
+	{
+		var descriptor = MtlRenderPass.Create();
+		for (var i = 0; i < _scope.ColorCount; i++)
 		{
-			var texture = transients.SampledTexture(inputs[i].Id);
-			BindTexture(bindings.SampledTextures[i], texture);
-			var slotSampler = bindings.SampledCompared[i] ? engine.Samplers.GetComparison(template.Descriptor.SampleCompare!.Value) : sampler;
-			BindSampler(bindings.SampledSamplers[i], slotSampler);
+			var color = descriptor.Color(i);
+			color.SetTexture(_scope.ColorTextures[i]);
+			color.SetSlice(_scope.ColorSlices[i]);
+			color.SetLoadAction(Mtl.LoadAction.Load);
+			color.SetStoreAction(Mtl.StoreAction.Unknown);
+			if (_scope.ResolveTextures[i] != 0)
+				color.SetResolveTexture(_scope.ResolveTextures[i]);
 		}
-		foreach (var loose in bindings.LooseSamplers)
-			BindSampler(loose, sampler);
+		if (_scope.DepthTexture != 0)
+		{
+			var depth = descriptor.Depth;
+			depth.SetTexture(_scope.DepthTexture);
+			depth.SetSlice(_scope.DepthSlice);
+			depth.SetLoadAction(Mtl.LoadAction.Load);
+			depth.SetStoreAction(Mtl.StoreAction.Unknown);
+		}
+		_encoder = engine.CommandBuffer.RenderEncoder(descriptor);
+		SetArea(_scope.Width, _scope.Height);
+	}
 
-		BindPassBuffers(template, technique);
-		BindPush(bindings, push);
-		_encoder.Draw(0, 3, 1); // three fabricated vertices cover the target; no vertex buffer
+	// Open a layer's own render pass over its offscreen target, cleared to transparent.
+	private void BeginLayerPass(nint target)
+	{
+		var descriptor = MtlRenderPass.Create();
+		var color = descriptor.Color(0);
+		color.SetTexture(target);
+		color.SetLoadAction(Mtl.LoadAction.Clear);
+		color.SetClearColor(new Mtl.ClearColor(0, 0, 0, 0));
+		color.SetStoreAction(Mtl.StoreAction.Store);
+		_encoder = engine.CommandBuffer.RenderEncoder(descriptor);
+		SetArea(_scope.Width, _scope.Height);
+	}
+
+	private void SetArea(int width, int height)
+	{
+		_encoder.SetViewport(new Mtl.Viewport(0, 0, width, height, 0, 1));
+		_encoder.SetScissor(new Mtl.ScissorRect(0, 0, (nuint)width, (nuint)height));
 	}
 
 	// The pipeline for the pass's formats, and the technique's fixed-function state that Metal sets on the encoder.
-	private void SetPipeline(string technique, MetalTechniqueTemplate template)
+	private void SetPipeline(string technique, MetalTechniqueTemplate template) =>
+		SetPipeline(technique, template, ((ReadOnlySpan<Mtl.PixelFormat>)_colorFormats)[.._colorCount], _depthFormat, _samples);
+
+	// The pipeline for a layer target: the pass's first colour format, no depth, one sample.
+	private void SetLayerPipeline(string technique, MetalTechniqueTemplate template) =>
+		SetPipeline(technique, template, ((ReadOnlySpan<Mtl.PixelFormat>)_colorFormats)[..1], Mtl.PixelFormat.Invalid, 1);
+
+	private void SetPipeline(string technique, MetalTechniqueTemplate template, ReadOnlySpan<Mtl.PixelFormat> colors, Mtl.PixelFormat depth, int samples)
 	{
-		var key = new PipelineKey(technique, ((ReadOnlySpan<Mtl.PixelFormat>)_colorFormats)[.._colorCount], _depthFormat, _samples);
+		if (_encoder.Handle == 0)
+			throw new MetalException($"Technique '{technique}' draws outside a raster pass; a compute pass dispatches.");
+		var key = new PipelineKey(technique, colors, depth, samples);
 		if (!_pipelines.TryGetValue(key, out var pipeline))
 		{
-			pipeline = template.BakeRender(technique, ((ReadOnlySpan<Mtl.PixelFormat>)_colorFormats)[.._colorCount], _depthFormat, _samples);
+			pipeline = template.BakeRender(technique, colors, depth, samples);
 			_pipelines[key] = pipeline;
 		}
 		_encoder.SetPipeline(pipeline);
 		_encoder.SetCullMode(MetalFormatMapping.ToMetal(template.Descriptor.Cull));
 		// Kaldra's front faces wind counter-clockwise in its Y-up clip space, as Metal's default viewport sees them.
 		_encoder.SetFrontFacing(Mtl.Winding.CounterClockwise);
-		if (_depthFormat != Mtl.PixelFormat.Invalid)
+		if (depth != Mtl.PixelFormat.Invalid)
 		{
 			_encoder.SetDepthStencil(template.DepthState(write: !_depthReadOnly));
 			var bias = template.Descriptor.Bias;
@@ -134,46 +203,123 @@ internal sealed class MetalRenderContext(MetalEngine engine, RecordValidator val
 		}
 	}
 
-	// The pass's .Reads constants fill the technique's uniform slots in order, and its .Reads storage its read-only storage
-	// slots, each this frame slot's copy.
-	private void BindPassBuffers(MetalTechniqueTemplate template, string technique)
+	// Each sampled input at its texture index, with the technique's sampler at its sampler index (a comparison sampler
+	// for a slot the shader reads by comparison), and the technique's sampler at every loose sampler index.
+	private void BindSampled(MetalTechniqueTemplate template, ReadOnlySpan<nint> textures)
 	{
 		var bindings = template.Bindings;
-		var transients = engine.Transients;
-		for (var u = 0; u < bindings.UniformBuffers.Length && u < _constantsCount; u++)
-			BindBuffer(bindings.UniformBuffers[u], transients.Buffer(_constantsIds[u], _slot));
-
-		var next = 0;
-		for (var s = 0; s < bindings.StorageBuffers.Length; s++)
+		var sampler = engine.Samplers.Get(template.Descriptor.LinearFilter, template.Descriptor.Address);
+		for (var i = 0; i < textures.Length && i < bindings.SampledTextures.Length; i++)
 		{
-			if (!bindings.StorageBufferReadOnly[s])
-				throw new MetalException($"Technique '{technique}' writes a storage buffer from a draw, which the Metal backend does not bind.");
-			if (next >= _storageCount)
-				throw new MetalException($"Technique '{technique}' reads {bindings.StorageBuffers.Length} storage buffer(s); its pass reads {_storageCount}.");
-			BindBuffer(bindings.StorageBuffers[s], transients.Buffer(_storageIds[next++], _slot));
+			BindTexture(bindings.SampledTextures[i], textures[i]);
+			var slotSampler = bindings.SampledCompared[i] ? engine.Samplers.GetComparison(template.Descriptor.SampleCompare!.Value) : sampler;
+			BindSampler(bindings.SampledSamplers[i], slotSampler);
+		}
+		foreach (var loose in bindings.LooseSamplers)
+			BindSampler(loose, sampler);
+	}
+
+	// The uniform slots in the shader's order: the material's parameter block at the slot reflection names for it, the
+	// pass's .Reads constants (this frame slot's copies) at the others in order, then the per-draw block, and zeros at any
+	// left over, so the shader reads defined memory.
+	private void BindUniforms(MetalTechniqueTemplate template, ReadOnlySpan<byte> perDraw, ReadOnlySpan<byte> material)
+	{
+		var bindings = template.Bindings;
+		var reflection = bindings.Reflection;
+		var materialSlot = material.Length > 0 ? reflection.MaterialUniformSlot : null;
+		var transients = engine.Transients;
+		var constant = 0;
+		var perDrawPending = perDraw.Length > 0;
+		for (var j = 0; j < bindings.UniformBuffers.Length; j++)
+		{
+			var index = bindings.UniformBuffers[j];
+			var declared = reflection.UniformSlotBytes(j);
+			if (j == materialSlot)
+			{
+				BindBlock(index, material, declared);
+			}
+			else if (constant < _constantsCount)
+			{
+				BindBuffer(index, transients.Buffer(_constantsIds[constant++], _slot), 0);
+			}
+			else if (perDrawPending)
+			{
+				BindBlock(index, perDraw, declared);
+				perDrawPending = false;
+			}
+			else
+			{
+				BindBlock(index, default, declared);
+			}
 		}
 	}
 
-	// The push floats, padded to the fixed push block, copied into the command stream for both stages.
-	private void BindPush(MetalBindingModel bindings, ReadOnlySpan<float> push)
+	// The storage buffers a draw reads: the pass's .Reads storage, in order, this frame slot's copies.
+	private void BindReadStorage(MetalTechniqueTemplate template, string technique)
 	{
-		if (bindings.PushBuffer < 0)
+		var bindings = template.Bindings;
+		if (bindings.StorageBuffers.Length == 0)
 			return;
-		Span<byte> block = stackalloc byte[MetalBindingModel.PushBlockSize];
-		block.Clear();
-		var bytes = MemoryMarshal.AsBytes(push);
-		if (bytes.Length > block.Length)
-			throw new MetalException($"{push.Length} push floats; the push channel holds {MetalBindingModel.PushBlockSize / sizeof(float)}.");
-		bytes.CopyTo(block);
-		_encoder.SetVertexBytes(block, bindings.PushBuffer);
-		_encoder.SetFragmentBytes(block, bindings.PushBuffer);
+		if (bindings.StorageBuffers.Length > _storageCount)
+			throw new MetalException($"Technique '{technique}' reads {bindings.StorageBuffers.Length} storage buffer(s); its pass reads {_storageCount}. The pass must .Reads each one.");
+		template.Reflected.CheckPassStorage(technique, _pass!);
+		for (var s = 0; s < bindings.StorageBuffers.Length; s++)
+		{
+			if (!bindings.StorageBufferReadOnly[s])
+				throw new MetalException($"Technique '{technique}' writes a storage buffer from a draw; only a dispatch writes storage.");
+			BindBuffer(bindings.StorageBuffers[s], engine.Transients.Buffer(_storageIds[s], _slot), 0);
+		}
 	}
 
-	// Slang gives every stage the module's whole parameter list at the same indices, so each resource binds to both.
+	// The push floats, padded to the fixed push block.
+	private void BindPush(MetalTechniqueTemplate template, string technique, ReadOnlySpan<float> push, uint? tag = null)
+	{
+		var bindings = template.Bindings;
+		if (bindings.PushBuffer < 0)
+			return;
+		var bytes = MemoryMarshal.AsBytes(push);
+		validation.PushFits(technique, bytes.Length + (tag.HasValue ? sizeof(uint) : 0), routesToUniform: false, 0, bindings.PushByteSize);
+		Span<byte> block = stackalloc byte[MetalBindingModel.PushBlockSize];
+		block.Clear();
+		bytes.CopyTo(block);
+		if (tag is { } t)
+			MemoryMarshal.Write(block[bytes.Length..], in t);
+		BindBytes(bindings.PushBuffer, block);
+	}
+
+	// A uniform block of at least its declared size, zero-padded: in the command stream when it fits, else in the ring.
+	private void BindBlock(int index, ReadOnlySpan<byte> data, int declared)
+	{
+		var size = Math.Max(16, (Math.Max(data.Length, declared) + 15) & ~15);
+		if (size <= MaxInlineBytes)
+		{
+			Span<byte> block = stackalloc byte[size];
+			block.Clear();
+			data.CopyTo(block);
+			BindBytes(index, block);
+			return;
+		}
+		var (buffer, offset) = engine.Uploads.Reserve(size);
+		var target = new MtlBuffer(buffer);
+		target.Write(data, offset);
+		unsafe
+		{
+			new Span<byte>(target.Contents + offset + data.Length, size - data.Length).Clear();
+		}
+		BindBuffer(index, buffer, offset);
+	}
+
+	// Slang gives every stage the module's whole parameter list at the same indices, so in a render pass each resource
+	// binds to both stages; in a compute pass, to the kernel.
 	private void BindTexture(int index, nint texture)
 	{
 		if (index < 0)
 			return;
+		if (_compute.Handle != 0)
+		{
+			_compute.SetTexture(texture, index);
+			return;
+		}
 		_encoder.SetVertexTexture(texture, index);
 		_encoder.SetFragmentTexture(texture, index);
 	}
@@ -182,30 +328,40 @@ internal sealed class MetalRenderContext(MetalEngine engine, RecordValidator val
 	{
 		if (index < 0)
 			return;
+		if (_compute.Handle != 0)
+		{
+			_compute.SetSampler(sampler, index);
+			return;
+		}
 		_encoder.SetVertexSampler(sampler, index);
 		_encoder.SetFragmentSampler(sampler, index);
 	}
 
-	private void BindBuffer(int index, nint buffer)
+	private void BindBuffer(int index, nint buffer, int offset)
 	{
 		if (index < 0 || buffer == 0)
 			return;
-		_encoder.SetVertexBuffer(buffer, 0, index);
-		_encoder.SetFragmentBuffer(buffer, 0, index);
+		if (_compute.Handle != 0)
+		{
+			_compute.SetBuffer(buffer, offset, index);
+			return;
+		}
+		_encoder.SetVertexBuffer(buffer, offset, index);
+		_encoder.SetFragmentBuffer(buffer, offset, index);
 	}
 
-	public void Draw(in DrawCall call) =>
-		throw new MetalException($"The Metal backend does not draw meshes (technique '{call.Technique}').");
-
-	public void Dispatch(string technique, (uint X, uint Y, uint Z) groups, ReadOnlySpan<float> push, ReadOnlySpan<ResourceHandle> sampled, ReadOnlySpan<ResourceHandle> storage) =>
-		throw new MetalException($"The Metal backend does not dispatch compute (technique '{technique}').");
-
-	public void DispatchSkin(string technique, Mesh skinnedMesh, ReadOnlySpan<Matrix4x4> palette, BufferHandle output, int vertexCount) =>
-		throw new MetalException($"The Metal backend does not skin meshes (technique '{technique}').");
-
-	public void DrawList<TVertex>(string technique, DrawListIdentity identity, ReadOnlySpan<TextureRef> textures, ReadOnlySpan<TVertex> vertices,
-		ReadOnlySpan<ushort> indices, ReadOnlySpan<DrawCommand> commands, ReadOnlySpan<float> push) where TVertex : unmanaged =>
-		throw new MetalException($"The Metal backend does not draw draw lists (technique '{technique}').");
+	private void BindBytes(int index, ReadOnlySpan<byte> bytes)
+	{
+		if (index < 0)
+			return;
+		if (_compute.Handle != 0)
+		{
+			_compute.SetBytes(bytes, index);
+			return;
+		}
+		_encoder.SetVertexBytes(bytes, index);
+		_encoder.SetFragmentBytes(bytes, index);
+	}
 
 	public Texture? ResolveInspectable(int resourceId) => null;
 

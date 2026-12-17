@@ -39,6 +39,7 @@ internal static class Mtl
 		Store = 1,
 		MultisampleResolve = 2,
 		StoreAndMultisampleResolve = 3,
+		Unknown = 4,
 	}
 
 	/// <summary>MTLStorageMode, as a texture descriptor takes it.</summary>
@@ -162,6 +163,25 @@ internal static class Mtl
 		Scheduled = 3,
 		Completed = 4,
 		Error = 5,
+	}
+
+	public enum VertexFormat : ulong
+	{
+		Invalid = 0,
+		UChar4Normalized = 9,
+		Half4 = 27,
+		Float = 28,
+		Float2 = 29,
+		Float3 = 30,
+		Float4 = 31,
+		UInt4 = 39,
+	}
+
+	public enum VertexStepFunction : ulong
+	{
+		Constant = 0,
+		PerVertex = 1,
+		PerInstance = 2,
 	}
 
 	[StructLayout(LayoutKind.Sequential)]

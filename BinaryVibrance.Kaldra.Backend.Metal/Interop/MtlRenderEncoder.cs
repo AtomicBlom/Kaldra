@@ -78,5 +78,22 @@ internal readonly unsafe struct MtlRenderEncoder(nint handle)
 			Handle, SelDrawIndexed, (nuint)Mtl.PrimitiveType.Triangle, (nuint)indexCount, (nuint)indexType, indexBuffer, (nuint)indexBufferOffset,
 			(nuint)instanceCount, baseVertex, (nuint)baseInstance);
 
+	private static readonly nint SelDrawIndexedIndirect = ObjC.Selector("drawIndexedPrimitives:indexType:indexBuffer:indexBufferOffset:indirectBuffer:indirectBufferOffset:");
+
+	/// <summary>An indexed draw whose counts the GPU reads from <paramref name="arguments"/> at <paramref name="argumentsOffset"/>:
+	/// index count, instance count, first index, base vertex and first instance, as Kaldra lays them out too.</summary>
+	public void DrawIndexedIndirect(Mtl.IndexType indexType, nint indexBuffer, int indexBufferOffset, nint arguments, int argumentsOffset) =>
+		((delegate* unmanaged<nint, nint, nuint, nuint, nint, nuint, nint, nuint, void>)ObjC.MsgSend)(
+			Handle, SelDrawIndexedIndirect, (nuint)Mtl.PrimitiveType.Triangle, (nuint)indexType, indexBuffer, (nuint)indexBufferOffset, arguments, (nuint)argumentsOffset);
+
+	private static readonly nint SelSetColorStoreAction = ObjC.Selector("setColorStoreAction:atIndex:");
+	private static readonly nint SelSetDepthStoreAction = ObjC.Selector("setDepthStoreAction:");
+
+	/// <summary>Decide colour attachment <paramref name="index"/>'s store action, which its pass left <see cref="Mtl.StoreAction.Unknown"/>.</summary>
+	public void SetColorStoreAction(Mtl.StoreAction action, int index) => ObjC.SendVoid(Handle, SelSetColorStoreAction, (nint)action, (nuint)index);
+
+	/// <summary>Decide the depth attachment's store action, which its pass left <see cref="Mtl.StoreAction.Unknown"/>.</summary>
+	public void SetDepthStoreAction(Mtl.StoreAction action) => ObjC.SendVoid(Handle, SelSetDepthStoreAction, (nuint)action);
+
 	public void End() => ObjC.SendVoid(Handle, SelEndEncoding);
 }
