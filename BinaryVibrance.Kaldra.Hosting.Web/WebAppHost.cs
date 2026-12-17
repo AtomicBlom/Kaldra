@@ -298,6 +298,9 @@ public sealed partial class WebAppHost : IAppHost
 			engine.WaitIdle();
 		}
 
+		[SupportedOSPlatform("browser")]
+		public float DisplayScale => (float)GetDisplayScale();
+
 		/// <summary>
 		/// The text of a paste into the page in this frame, or null in a frame with none. Unlike the desktop host, this is not
 		/// the clipboard as it stands: a browser asks the player before letting a page read the clipboard (and refuses outright
@@ -466,6 +469,10 @@ public sealed partial class WebAppHost : IAppHost
 	[JSImport("getCanvasSize", Module)]
 	[SupportedOSPlatform("browser")]
 	private static partial string GetCanvasSize(string canvasSelector);
+
+	[JSImport("getDisplayScale", Module)]
+	[SupportedOSPlatform("browser")]
+	private static partial double GetDisplayScale();
 
 	// How far in from each of the canvas's edges the screen hides it, "left,top,right,bottom" in device pixels
 	[JSImport("getSafeArea", Module)]
