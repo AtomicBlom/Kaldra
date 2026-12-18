@@ -62,20 +62,13 @@ internal sealed partial class MetalEngine
 
 	protected override void RecordReadback()
 	{
-		if (_readbacks.Count == 0 && _capturePath is null)
+		if (_readbacks.Count == 0)
 			return;
 		var blit = _commandBuffer.BlitEncoder();
 		foreach (var target in _readbacks)
 		{
 			blit.CopyToBuffer(_transients!.SampledTexture(target.Id), target.Width, target.Height, target.Buffers[_slot].Handle, target.BytesPerRow);
 			target.Copied[_slot] = true;
-		}
-		if (_capturePath is not null)
-		{
-			var bytesPerRow = _width * CaptureWriter.BytesPerPixel(CaptureLayout);
-			_captureBuffer = _device.NewBuffer(bytesPerRow * _height, Mtl.ResourceOptions.StorageModeShared);
-			ObjC.SetLabel(_captureBuffer.Handle, "capture");
-			blit.CopyToBuffer(_backbuffer, _width, _height, _captureBuffer.Handle, bytesPerRow);
 		}
 		blit.End();
 	}
@@ -91,6 +84,20 @@ internal sealed partial class MetalEngine
 			var buffer = target.Buffers[slot];
 			StoreReadback(target.Id, new ReadOnlySpan<byte>(buffer.Contents, target.BytesPerRow * target.Height));
 		}
+	}
+
+	// A requested capture copies the backbuffer into a shared buffer at the frame's tail, after the readbacks; the file is
+	// written once the frame has been submitted and has completed (WriteCapture).
+	private void RecordCapture()
+	{
+		if (_capturePath is null)
+			return;
+		var bytesPerRow = _width * CaptureWriter.BytesPerPixel(CaptureLayout);
+		_captureBuffer = _device.NewBuffer(bytesPerRow * _height, Mtl.ResourceOptions.StorageModeShared);
+		ObjC.SetLabel(_captureBuffer.Handle, "capture");
+		var blit = _commandBuffer.BlitEncoder();
+		blit.CopyToBuffer(_backbuffer, _width, _height, _captureBuffer.Handle, bytesPerRow);
+		blit.End();
 	}
 
 	// The frame just committed copied its backbuffer out for a capture: wait for it, then write the file. A capture is a

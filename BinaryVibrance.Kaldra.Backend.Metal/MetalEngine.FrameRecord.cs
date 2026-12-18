@@ -41,6 +41,10 @@ internal sealed partial class MetalEngine
 			_context.BeginFrame(inputs.DeltaSeconds, inputs.Time, _slot);
 			RecordAndSubmitFrame();
 			_frame++;
+			// After the frame is submitted, so a capture that fails to write fails the call without unwinding a frame the
+			// GPU already has.
+			if (_capturePath is not null)
+				WriteCapture(_capturePath);
 		}
 		finally
 		{
@@ -56,8 +60,6 @@ internal sealed partial class MetalEngine
 			_commandBuffer.Present(_drawable);
 		_inFlight[_slot] = new MtlCommandBuffer(ObjC.Retain(_commandBuffer.Handle));
 		_commandBuffer.Commit();
-		if (_capturePath is not null)
-			WriteCapture(_capturePath);
 	}
 
 	// Nothing was committed, so nothing reached the GPU. The CPU-written buffers hold what was written into them, which
@@ -177,10 +179,9 @@ internal sealed partial class MetalEngine
 		_context.EndPass();
 	}
 
-	// The backbuffer needs no transition to be presented, and a capture's copy is recorded with the readbacks.
-	protected override void FinishFrame()
-	{
-	}
+	// The frame's tail: a requested capture's copy. Metal tracks hazards itself, so the backbuffer needs no final
+	// transition to be presented.
+	protected override void FinishFrame() => RecordCapture();
 
 	protected override void BeginLabel(string name)
 	{
