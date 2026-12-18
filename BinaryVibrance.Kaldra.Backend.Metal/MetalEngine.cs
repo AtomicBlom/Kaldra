@@ -1,3 +1,4 @@
+using BinaryVibrance.Kaldra.Assets;
 using BinaryVibrance.Kaldra.Backend.Metal.Interop;
 using BinaryVibrance.Kaldra.Core.Animation;
 using BinaryVibrance.Kaldra.Core.Diagnostics;
@@ -45,6 +46,7 @@ internal sealed partial class MetalEngine : EngineBase
 	private readonly MtlCommandBuffer[] _inFlight = new MtlCommandBuffer[FrameSlots];
 	// Debug-group names as NSStrings, made once each, so a labelled frame allocates nothing.
 	private readonly Dictionary<string, nint> _labels = [];
+	private readonly AssetWatcher? _shaderWatcher;
 
 	private MetalTransientResources? _transients;
 	private MtlCommandBuffer _commandBuffer;
@@ -101,6 +103,26 @@ internal sealed partial class MetalEngine : EngineBase
 			// Filtering a 32-bit float texture is an Apple7 feature; not every device the backend runs on has it.
 			Float32Filterable = false,
 		};
+
+		// Shader hot-reload, opt-in: an external process rewrites an app's loose .metal source or its .metal.json sidecar
+		// under ShaderDirectory, and the techniques that use it are rebuilt before the next frame records. Off by default.
+		if (settings.WatchShaderDirectory)
+		{
+			var source = new LayeredAssetSource(settings.ShaderDirectory);
+			_shaderWatcher = new AssetWatcher(source, [".metal", ".json"], debounceMs: 150);
+			_shaderWatcher.Changed += OnShaderArtifactChanged;
+			KaldraLog.Info($"watching shaders for hot-reload: {settings.ShaderDirectory}");
+		}
+	}
+
+	// Background-thread watcher callback: map the changed artifact back to its shader name and, if a technique uses it,
+	// queue it for the render thread to reload. No GPU work here.
+	private void OnShaderArtifactChanged(string leaf)
+	{
+		var shader = Path.GetFileNameWithoutExtension(leaf); // "gbuffer.metal" → "gbuffer"; "gbuffer.metal.json" → "gbuffer.metal"
+		if (shader.EndsWith(".metal", StringComparison.OrdinalIgnoreCase))
+			shader = shader[..^".metal".Length];
+		QueueShaderReload(shader);
 	}
 
 	public override string BackendName => "Metal";
@@ -261,6 +283,7 @@ internal sealed partial class MetalEngine : EngineBase
 
 	public override void Dispose()
 	{
+		_shaderWatcher?.Dispose(); // stop the hot-reload watcher before tearing the device down
 		WaitIdle();
 		ReleaseReadbacks();
 		_transients?.Dispose();
