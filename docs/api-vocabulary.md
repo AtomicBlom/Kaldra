@@ -179,7 +179,7 @@ own binding (`Sdl3`) is `[LibraryImport]` over blittable signatures only.
 | `PreferredBackend` | The backend `Name` to select (null = the first available). |
 | `WatchShaderDirectory` | Hot-reload loose shaders rebuilt on disk (dev-only; off by default). |
 
-`VulkanEngineSettings` adds `ShaderDirectory` and `PreferDiscreteGpu`. `DirectX12EngineSettings` adds `ShaderDirectory`, `PreferDiscreteGpu`, and `GpuBasedValidation` (on in Debug, off in Release).
+`VulkanEngineSettings` adds `ShaderDirectory` and `PreferDiscreteGpu`. `DirectX12EngineSettings` adds `ShaderDirectory`, `PreferDiscreteGpu`, and `GpuBasedValidation` (on in Debug, off in Release). `MetalEngineSettings` adds `ShaderDirectory` (an app's loose `.metal` shaders, a `shaders` folder beside the app by default) and `ShaderResolver` (for an app with no shader folder, such as on iOS, where its shaders are embedded).
 
 ### `IEngine` members
 

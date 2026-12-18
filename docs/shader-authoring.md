@@ -161,6 +161,20 @@ Name them `vertexMain` / `fragmentMain` / `computeMain` and mark them with `[sha
 
 A compute technique states its entry once via `TechniqueDescriptor.Compute("shader")` (with `sampleCompare:` when it reads a depth target by comparison, through `SampleCmpLevelZero`, since compute has no derivatives for `SampleCmp`). What the compiled artifact ends up calling that entry internally is the backend's problem — Vulkan resolves the real SPIR-V entry from the module, so a toolchain that renames the sole entry to `main` is handled without the author knowing.
 
+**Depth output goes out in a struct.** A fragment entry that writes depth returns it as a field, not as the function's own semantic:
+
+```slang
+struct DepthOut
+{
+	float depth : SV_Depth;   // or SV_DepthGreaterEqual / SV_DepthLessEqual
+};
+
+[shader("fragment")]
+DepthOut fragmentMain(VsOut input) { … }
+```
+
+`float fragmentMain(VsOut input) : SV_Depth` is fine on SPIR-V and DXIL, but Slang's Metal target writes a bare depth return to colour 0, so the depth never lands. The Metal backend refuses such a shader at `DefineTechnique` rather than draw without it.
+
 **Variants.** One source compiled again with macros defined, under a name of its own, is a `KaldraSlangVariant`, not a second file that defines the macro and includes the first:
 
 ```xml
