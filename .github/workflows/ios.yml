@@ -5,7 +5,7 @@ name: iOS
 # with their own Apple account.
 on:
   push:
-    branches: [master, ios-host, metal-backend]
+    branches: [master]
   pull_request:
   workflow_dispatch:
 

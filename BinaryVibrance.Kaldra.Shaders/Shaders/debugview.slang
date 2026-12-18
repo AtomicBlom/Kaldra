@@ -32,7 +32,7 @@ struct VsOut
 };
 
 [shader("vertex")]
-VsOut vertexMain(uint vertexId : KALDRA_VERTEX_ID)
+VsOut vertexMain(uint vertexId : SV_VertexID)
 {
 	float2 uv = float2((vertexId << 1) & 2, vertexId & 2);
 	VsOut output;

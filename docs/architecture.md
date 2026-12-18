@@ -43,10 +43,13 @@ No graphics-API type leaks into `BinaryVibrance.Kaldra.Core` or `BinaryVibrance.
 ```
                        ┌──► BinaryVibrance.Kaldra.Backend.Vulkan    ─┐
 your app ──► host ─────┼──► BinaryVibrance.Kaldra.Backend.DirectX12 ─┼──► BinaryVibrance.Kaldra.Graph ──► BinaryVibrance.Kaldra.Core
-             │         └──► BinaryVibrance.Kaldra.Backend.WebGPU    ─┘
+             │         ├──► BinaryVibrance.Kaldra.Backend.WebGPU    ─┤
+             │         └──► BinaryVibrance.Kaldra.Backend.Metal     ─┘
              │
              └── BinaryVibrance.Kaldra.Hosting.Desktop (window, surface, frame loop, CLI flags)
                  BinaryVibrance.Kaldra.Hosting.Web     (browser, paired with the WebGPU backend)
+                 BinaryVibrance.Kaldra.Hosting.Android (Android, paired with the Vulkan backend)
+                 BinaryVibrance.Kaldra.Hosting.iOS     (iPhone and iPad, paired with the Metal backend)
 ```
 
 Beside the engine tiers, all backend-neutral and free of graphics-API references:

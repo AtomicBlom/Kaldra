@@ -1,0 +1,19 @@
+<linker>
+  <!-- SharpGLTF, which Kaldra.Assets reads glTF with and this app never calls, makes JSON values of types the trimmer
+       can't see (IL2026) and reflects over its own types for validation messages (IL2075). Those are suppressed inside
+       its own assembly only, so a trim warning from any other assembly still fails the build. -->
+  <assembly fullname="SharpGLTF.Core">
+    <attribute fullname="System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessageAttribute">
+      <argument>Trimming</argument>
+      <argument>IL2026</argument>
+      <property name="Scope">module</property>
+      <property name="Justification">The app never reads glTF; SharpGLTF's JSON extras are unreachable from it.</property>
+    </attribute>
+    <attribute fullname="System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessageAttribute">
+      <argument>Trimming</argument>
+      <argument>IL2075</argument>
+      <property name="Scope">module</property>
+      <property name="Justification">The app never reads glTF; SharpGLTF's validation messages are unreachable from it.</property>
+    </attribute>
+  </assembly>
+</linker>

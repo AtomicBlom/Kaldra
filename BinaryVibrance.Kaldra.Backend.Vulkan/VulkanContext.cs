@@ -74,12 +74,6 @@ public sealed unsafe class VulkanContext : IDisposable
 	public bool Float32Filterable { get; private set; }
 
 	/// <summary>
-	/// Whether the device has <c>samplerMirrorClampToEdge</c>, which is enabled when it does. Most do; MoltenVK lacks it on
-	/// older Apple GPUs and in the iOS simulator.
-	/// </summary>
-	public bool SamplerMirrorClampToEdge { get; private set; }
-
-	/// <summary>
 	/// True if <c>VK_EXT_swapchain_colorspace</c> was enabled at instance creation — without it the surface
 	/// only reports the SDR sRGB colour space, so HDR swapchain colour spaces are unavailable. The
 	/// swapchain only attempts an HDR format when this is set.
@@ -116,7 +110,7 @@ public sealed unsafe class VulkanContext : IDisposable
 
 	private VulkanContext(IVkSurface? surface, bool offscreen, bool enableValidation, bool preferDiscreteGpu, bool preferSoftwareAdapter)
 	{
-		Vk = VulkanLoader.GetApi();
+		Vk = Vk.GetApi();
 		_preferDiscreteGpu = preferDiscreteGpu;
 		_preferSoftwareAdapter = preferSoftwareAdapter;
 		_offscreen = offscreen;
@@ -554,15 +548,6 @@ public sealed unsafe class VulkanContext : IDisposable
 		if (_offscreen)
 			return true; // no swapchain device extension needed without a surface to present to
 
-		var names = AvailableDeviceExtensions(device);
-		foreach (var required in RequiredDeviceExtensions)
-			if (!names.Contains(required))
-				return false;
-		return true;
-	}
-
-	private HashSet<string> AvailableDeviceExtensions(PhysicalDevice device)
-	{
 		uint count = 0;
 		Vk.EnumerateDeviceExtensionProperties(device, (byte*)null, ref count, null);
 		var available = new ExtensionProperties[count];
@@ -573,7 +558,11 @@ public sealed unsafe class VulkanContext : IDisposable
 			for (uint i = 0; i < count; i++)
 				names.Add(SilkMarshal.PtrToString((nint)pAvailable[i].ExtensionName) ?? "");
 		}
-		return names;
+
+		foreach (var required in RequiredDeviceExtensions)
+			if (!names.Contains(required))
+				return false;
+		return true;
 	}
 
 	// Why each candidate was turned down, appended to the no-suitable-device throw. Built only on the failure path,
@@ -637,17 +626,13 @@ public sealed unsafe class VulkanContext : IDisposable
 		if (!f13.DynamicRendering) missing.Add("dynamicRendering");
 		if (!f13.Synchronization2) missing.Add("synchronization2");
 		if (!f12.TimelineSemaphore) missing.Add("timelineSemaphore");
+		if (!f12.SamplerMirrorClampToEdge) missing.Add("samplerMirrorClampToEdge");
 		if (!f11.ShaderDrawParameters) missing.Add("shaderDrawParameters");
 		return missing;
 	}
 
 	private void CreateLogicalDevice()
 	{
-		PhysicalDeviceVulkan12Features has12 = new() { SType = StructureType.PhysicalDeviceVulkan12Features };
-		PhysicalDeviceFeatures2 has = new() { SType = StructureType.PhysicalDeviceFeatures2, PNext = &has12 };
-		Vk.GetPhysicalDeviceFeatures2(PhysicalDevice, &has);
-		SamplerMirrorClampToEdge = has12.SamplerMirrorClampToEdge;
-
 		uint[] uniqueFamilies = GraphicsFamily == PresentFamily
 			? [GraphicsFamily]
 			: [GraphicsFamily, PresentFamily];
@@ -677,7 +662,7 @@ public sealed unsafe class VulkanContext : IDisposable
 		{
 			SType = StructureType.PhysicalDeviceVulkan12Features,
 			TimelineSemaphore = true,
-			SamplerMirrorClampToEdge = SamplerMirrorClampToEdge,
+			SamplerMirrorClampToEdge = true,
 			PNext = &f11,
 		};
 		PhysicalDeviceVulkan13Features f13 = new()
@@ -690,11 +675,6 @@ public sealed unsafe class VulkanContext : IDisposable
 
 		// No VK_KHR_swapchain for an offscreen device — there is no surface to present to.
 		string[] deviceExtensionNames = _offscreen ? [] : RequiredDeviceExtensions;
-		// A Vulkan layered over another API (MoltenVK over Metal) names this one, and Vulkan requires enabling it where it is
-		// named: it stands for the app knowing that some of Vulkan may be missing.
-		const string portabilitySubset = "VK_KHR_portability_subset";
-		if (AvailableDeviceExtensions(PhysicalDevice).Contains(portabilitySubset))
-			deviceExtensionNames = [.. deviceExtensionNames, portabilitySubset];
 		byte** deviceExtensions = deviceExtensionNames.Length > 0 ? (byte**)SilkMarshal.StringArrayToPtr(deviceExtensionNames) : null;
 		DeviceCreateInfo createInfo = new()
 		{
