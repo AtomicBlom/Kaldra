@@ -4,7 +4,7 @@ name: Metal
 # offscreen on Metal, as they draw on Vulkan and DirectX 12 on Windows. Nothing else here has Metal to test against.
 on:
   push:
-    branches: [master, metal-backend, metal-offscreen]
+    branches: [master]
   pull_request:
   workflow_dispatch:
 
@@ -51,9 +51,16 @@ jobs:
           # MSBuild reads the environment as properties, so the SDK tests' own builds find slangc too.
           echo "SlangCompiler=$RUNNER_TEMP/slang/bin/slangc" >> "$GITHUB_ENV"
 
-      # The DirectX 12 backend signs its DXIL with Windows' DXC, which a Mac doesn't have; that backend never registers
-      # here, so no shader is compiled to DXIL. A global property, since that backend's project turns it on itself, and
-      # in the environment for the SDK tests' own builds.
+      # nuget.config maps BinaryVibrance.* to GitHub Packages as well as nuget.org. Without a token GitHub Packages answers
+      # 401, and a restore that runs out of retries on it fails (NU1301) even though nuget.org has the package. Everything
+      # this build restores is on nuget.org (Vysara is built from the checkout beside it, not from its package), so the
+      # job leaves GitHub Packages out.
+      - name: Restore from nuget.org only
+        run: dotnet nuget disable source github --configfile nuget.config
+
+      # Signing DXIL takes Windows' DXC, which a Mac doesn't have, and the DirectX 12 backend never registers here, so no
+      # shader is compiled to DXIL. The repo's projects make DXIL by default (Directory.Build.props turns UseDirectX12 on),
+      # so it is turned off as a global property, and in the environment for the SDK tests' own builds.
       - name: Build
         env:
           KaldraEmitDxil: 'false'
