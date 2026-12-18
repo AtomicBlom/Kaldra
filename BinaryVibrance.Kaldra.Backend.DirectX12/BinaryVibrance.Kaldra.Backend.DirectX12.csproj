@@ -40,9 +40,15 @@
     <KaldraShaderSourceDir>$(MSBuildProjectDirectory)\..\BinaryVibrance.Kaldra.Shaders\Shaders</KaldraShaderSourceDir>
     <KaldraShaderOutputMode>Embed</KaldraShaderOutputMode>
     <!-- Signing DXIL takes Windows' DXC, so a build on another system (a Mac running the tests on Metal) carries none:
-         the backend registers only on Windows, where it is built with it. A package is built on Windows. -->
+         the backend registers only on Windows, where it is built with it. A package is built on Windows (below). -->
     <KaldraEmitDxil>$([MSBuild]::IsOSPlatform('Windows'))</KaldraEmitDxil>
   </PropertyGroup>
+
+  <!-- A package without the DXIL would install and register on Windows, then fail at its first engine shader: refused at
+       pack time instead. -->
+  <Target Name="_KaldraRequireDxilToPack" BeforeTargets="GenerateNuspec" Condition="'$(KaldraEmitDxil)' != 'true'">
+    <Error Text="The DirectX 12 backend is packed with its engine shaders as signed DXIL, which takes Windows' DXC (KaldraEmitDxil is false here): pack it on Windows." />
+  </Target>
 
   <ItemGroup>
     <ProjectReference Include="..\BinaryVibrance.Kaldra.Graph\BinaryVibrance.Kaldra.Graph.csproj" />
