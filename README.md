@@ -39,7 +39,7 @@ You declare *what* each render pass reads and writes; Kaldra derives ordering, b
 
 **2D / pixel-art** — sprite & tilemap batching, 2D deferred normal-mapped lighting, parallax layers, sprite-sheet animation, and a low-res world domain + nearest upscale (the upscale *is* the pixelation). Stylized toon/ramp lighting and a sky + day/night cycle.
 
-**Debug & profiling spine** — per-pass GPU timing HUD (both backends), a resource / G-buffer channel viewer, shader/asset hot-reload, render-graph export (`Dump`/DOT/JSON), a detached debug camera + frustum freeze, and a Dear ImGui debug HUD.
+**Debug & profiling spine** — per-pass GPU timing HUD (Vulkan, DirectX 12, and Metal on Apple GPUs), a resource / G-buffer channel viewer, shader/asset hot-reload, render-graph export (`Dump`/DOT/JSON), a detached debug camera + frustum freeze, and a Dear ImGui debug HUD.
 
 **Draw throughput** — 10,000 *discrete* draws (own model matrix, own material — not one instanced call) render on both backends with **zero managed allocations per frame**. Materials keep their descriptor tables rather than rewriting them per draw, redundant pipeline/geometry re-binds are elided, each pass's barriers go in one submission, resource uploads batch into the frame instead of draining the GPU per resource, and compiled pipelines persist between runs. The `Draw Scale` demo is the workload; `DrawScaleTests` is the headless gate and prints µs/draw — reported, never asserted, since it moves with machine and driver.
 

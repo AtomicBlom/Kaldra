@@ -64,6 +64,7 @@ internal sealed partial class MetalEngine
 			_commandBuffer.Present(_drawable);
 		_inFlight[_slot] = new MtlCommandBuffer(ObjC.Retain(_commandBuffer.Handle));
 		_commandBuffer.Commit();
+		_timestamps?.Submitted();
 	}
 
 	// Nothing was committed, so nothing reached the GPU. The CPU-written buffers hold what was written into them, which
@@ -82,6 +83,7 @@ internal sealed partial class MetalEngine
 		// CapturePath still holds the request, so the next frame takes the capture.
 		ReleaseCaptureBuffer();
 		_capturePath = null;
+		_timestamps?.Abandoned();
 	}
 
 	protected override int ShadowSlot => _slot;
@@ -103,7 +105,7 @@ internal sealed partial class MetalEngine
 		Span<int> storageIds = stackalloc int[MetalRenderContext.MaxStorageBuffers];
 		var storageCount = pass.Pass.ResourceIdsWith(AccessKind.ReadStorage, storageIds);
 
-		_context.BeginComputePass(pass.Pass, _commandBuffer.ComputeEncoder(), constantsIds[..constantsCount], storageIds[..storageCount]);
+		_context.BeginComputePass(pass.Pass, OpenComputeEncoder(), constantsIds[..constantsCount], storageIds[..storageCount]);
 		pass.Pass.Record?.Invoke(_context);
 		_context.EndPass();
 	}
@@ -174,7 +176,7 @@ internal sealed partial class MetalEngine
 			}
 		}
 
-		var encoder = _commandBuffer.RenderEncoder(descriptor);
+		var encoder = OpenRenderEncoder(descriptor);
 		encoder.SetViewport(new Mtl.Viewport(0, 0, scope.Width, scope.Height, 0, 1));
 		encoder.SetScissor(new Mtl.ScissorRect(0, 0, (nuint)scope.Width, (nuint)scope.Height));
 		_context.BeginPass(pass.Pass, encoder, in scope, colorFormats[..scope.ColorCount], depthFormat, depthReadOnly, samples,
