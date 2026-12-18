@@ -179,7 +179,7 @@ own binding (`Sdl3`) is `[LibraryImport]` over blittable signatures only.
 | `PreferredBackend` | The backend `Name` to select (null = the first available). |
 | `WatchShaderDirectory` | Hot-reload loose shaders rebuilt on disk (dev-only; off by default). |
 
-`VulkanEngineSettings` adds `ShaderDirectory` and `PreferDiscreteGpu`. `DirectX12EngineSettings` adds `ShaderDirectory`, `PreferDiscreteGpu`, and `GpuBasedValidation` (on in Debug, off in Release). `MetalEngineSettings` adds `ShaderResolver`, a `Func<string, byte[]?>` that returns an app shader's `.metal` source or `.metal.json` sidecar by file name, or null when there is none; the iOS host sets it to read the shaders the SDK embeds in the app. The engine's own shaders are embedded in the backend and found without it.
+`VulkanEngineSettings` adds `ShaderDirectory` and `PreferDiscreteGpu`. `DirectX12EngineSettings` adds `ShaderDirectory`, `PreferDiscreteGpu`, and `GpuBasedValidation` (on in Debug, off in Release). `MetalEngineSettings` adds `ShaderDirectory` (an app's loose `.metal` shaders, a `shaders` folder beside the app by default) and `ShaderResolver`, a `Func<string, byte[]?>` that returns an app shader's `.metal` source or `.metal.json` sidecar by file name when it isn't under `ShaderDirectory`, or null when there is none; the iOS host sets it to read the shaders the SDK embeds in the app. The engine's own shaders are embedded in the backend and found without either.
 
 ### `IEngine` members
 

@@ -63,6 +63,18 @@ public class MetalBindingModelTests
 	}
 
 	[Test]
+	[Arguments("depth2d")]
+	[Arguments("depth2d_array")]
+	[Arguments("depthcube")]
+	[Arguments("depthcube_array")]
+	public void A_depth_texture_of_any_shape_is_read_by_comparison(string depthType)
+	{
+		var source = MixedSource.Replace("texture2d<float, access::sample> tex_texture_1", $"{depthType}<float, access::sample> tex_texture_1", StringComparison.Ordinal);
+
+		MetalBindingModel.Parse(Encoding.UTF8.GetBytes(MixedReflection), source).SampledCompared.ShouldBe([true]);
+	}
+
+	[Test]
 	public void A_bare_global_uniform_is_refused()
 	{
 		var json = MixedReflection.Replace("""
@@ -71,6 +83,26 @@ public class MetalBindingModelTests
 
 		Should.Throw<MetalException>(() => MetalBindingModel.Parse(Encoding.UTF8.GetBytes(json), MixedSource))
 			.Message.ShouldContain("bare global uniform");
+	}
+
+	[Test]
+	[Arguments("SV_DEPTH")]
+	[Arguments("SV_DEPTHGREATEREQUAL")]
+	[Arguments("SV_DEPTHLESSEQUAL")]
+	public void A_depth_returned_bare_is_refused_and_one_in_a_struct_is_not(string semantic)
+	{
+		// Slang's reflection, the semantic upper-cased as Slang reports it, for a fragment entry returning its depth bare and
+		// one returning it in a struct
+		var bare = """
+			{"parameters":[],"entryPoints":[{"name":"fragmentMain","stage":"fragment","result":{"semanticName":"SEMANTIC","type":{"kind":"scalar","scalarType":"float32"}}}]}
+			""".Replace("SEMANTIC", semantic, StringComparison.Ordinal);
+		var inStruct = """
+			{"parameters":[],"entryPoints":[{"name":"fragmentMain","stage":"fragment","result":{"type":{"kind":"struct","name":"DepthOut","fields":[{"name":"depth","semanticName":"SEMANTIC","type":{"kind":"scalar","scalarType":"float32"}}]}}}]}
+			""".Replace("SEMANTIC", semantic, StringComparison.Ordinal);
+
+		Should.Throw<MetalException>(() => MetalBindingModel.Parse(Encoding.UTF8.GetBytes(bare), ""))
+			.Message.ShouldContain($"returns its depth bare (': {semantic}'");
+		Should.NotThrow(() => MetalBindingModel.Parse(Encoding.UTF8.GetBytes(inStruct), ""));
 	}
 
 	private static MetalBindingModel Engine(string shader)
