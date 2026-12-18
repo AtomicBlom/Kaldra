@@ -87,7 +87,7 @@ A failure is shown on the screen in place of the frame, with its stack trace.
 
 On Android, also:
 
-- Rotating the phone resizes and re-centres the page. The page stays upright: the compositor rotates the frame. Pre-rotation, which would save that compositor pass, is not done yet.
+- Rotating the phone resizes and re-centres the page. The page stays upright: the compositor rotates the frame.
 - Pressing Home and coming back resumes where it was, with the counter kept. The engine let its surface go and took the new one (`IReattachableSurface`); the log shows `surface detached` and `surface attached`.
 
 On an iPhone or iPad, also:

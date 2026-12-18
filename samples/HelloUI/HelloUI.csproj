@@ -60,6 +60,12 @@
     <WarningsNotAsErrors>$(WarningsNotAsErrors);IL2026</WarningsNotAsErrors>
   </PropertyGroup>
 
+  <!-- The iOS SDK imports CoreGraphics, Foundation and UIKit into every file. This app's source is the same on every
+       platform and calls none of them, and UIKit's UIView would make Vysara's UIView ambiguous. -->
+  <ItemGroup Condition="'$([MSBuild]::GetTargetPlatformIdentifier($(TargetFramework)))' == 'ios'">
+    <Using Remove="CoreGraphics;Foundation;UIKit" />
+  </ItemGroup>
+
   <!-- Packaged content, read with KaldraApplication.ReadContent("messages/greeting.txt") on every target. -->
   <ItemGroup>
     <KaldraContent Include="Content\**" />
