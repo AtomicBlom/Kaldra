@@ -7,8 +7,8 @@
     repository a build takes in at once. Directory.Build.props imports this for the engine's own projects, and the SDK's
     Sdk.targets for an app.
 
-    VysaraSource none takes Vysara's released package instead, at the version Directory.Packages.props pins: how the
-    engine's packages are packed for release (tools/pack-local.ps1 -VysaraFromPackage), so that the Vysara adapter's
+    VysaraSource none takes Vysara's published package instead, at the version Directory.Packages.props pins: how the
+    engine's packages are packed to publish (tools/pack-local.ps1 -VysaraFromPackage), so that the Vysara adapter's
     dependency is on a Vysara that exists. Only the packable projects support it; the tests take Vysara's rasterizer,
     which no package carries.
   -->
