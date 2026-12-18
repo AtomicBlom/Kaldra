@@ -30,7 +30,7 @@ internal sealed partial class MetalBindingModel
 	/// <summary>Each sampled texture's sampler index (its combined sampler's), or -1 for a texture declared with none.</summary>
 	public int[] SampledSamplers { get; private init; } = [];
 
-	/// <summary>Whether each sampled texture is read by comparison (a <c>depth2d</c> in the Metal source).</summary>
+	/// <summary>Whether each sampled texture is read by comparison (a <c>depth2d</c> or <c>depthcube</c> in the Metal source).</summary>
 	public bool[] SampledCompared { get; private init; } = [];
 
 	/// <summary>Samplers declared on their own (a <c>SamplerState</c>), which take the technique's sampler.</summary>

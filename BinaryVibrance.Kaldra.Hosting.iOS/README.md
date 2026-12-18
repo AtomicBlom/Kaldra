@@ -15,6 +15,6 @@ Windows, `dotnet publish` says it made an `.ipa` and makes none. The `iOS` workf
 
 ## What it doesn't do yet
 
-Keyboards (the on-screen one and a real one), pointers and game controllers. The Metal backend draws fullscreen passes
-only: meshes, compute and draw lists (and so Vysara UI) are still to come. Touches, the Apple Pencil, the safe area and
-the clipboard are there.
+Keyboards (the on-screen one and a real one), pointers and game controllers. The Metal backend draws meshes, compute and draw
+lists (and so Vysara UI), and takes captures (`RequestCapture`), but has no GPU timing, and draws the layer in SDR: its
+HDR output is offscreen only. Touches, the Apple Pencil, the safe area and the clipboard are there.

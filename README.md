@@ -14,10 +14,12 @@ You declare *what* each render pass reads and writes; Kaldra derives ordering, b
 - Reusable sub-graphs compose as plain extension methods, and `using (g.Scope("left"))` instantiates one twice in a graph without the fragment taking a prefix parameter; ping-pong is two handles swapped in a normal loop.
 - GPU→CPU readback as a first-class edge (`g.Readback`), resolving 1–2 frames later.
 
-**Two backends at pixel parity**
+**Two backends at pixel parity, and two more**
 - **Vulkan 1.3** — dynamic rendering (no renderpass/framebuffer objects), synchronization2, timeline semaphores.
 - **DirectX 12** — PSOs, fences, placed-resource aliasing, signed offline DXIL.
 - An automated parity test plus golden-image regression keep the two backends pixel-identical.
+- **WebGPU** — in the browser under .NET WebAssembly, a frame's GPU work crossing to JavaScript once.
+- **Metal** — on iPhone and iPad, through the Objective-C runtime with no per-frame allocation, Metal Shading Language compiled from the same Slang.
 
 **Lighting & shadows** — deferred G-buffer + multi-light lighting; forward alpha-blend transparency; single shadow map **and** cascaded shadow maps (per-pixel cascade selection); omnidirectional (point-light) shadows through cube depth targets — `Domain.DepthCube`, rendered a face per pass and sampled whole by direction (`SamplerCube` or `SamplerCubeShadow`), with `CubeFaceProjection` building the six face matrices and the depth a shader compares against; SSAO + blur; tangent-space normal mapping.
 
@@ -267,7 +269,7 @@ engine.DefineTechnique("foliage", new TechniqueDescriptor("foliage",
 | `Address` | sampler wrap mode — `Clamp` / `Repeat` / … |
 | `HasFragmentPush` | a small inline per-pass scalar block (JFA step, exposure rate, …) |
 
-Shaders are authored in **Slang** and compiled offline by the Kaldra shader SDK to SPIR-V (Vulkan), signed DXIL (DirectX 12) and WGSL (WebGPU).
+Shaders are authored in **Slang** and compiled offline by the Kaldra shader SDK to SPIR-V (Vulkan), signed DXIL (DirectX 12), WGSL (WebGPU) and Metal Shading Language source (Metal, compiled by the device when a technique is defined).
 
 Clip space is **Y-up** on every backend: NDC y = +1 is the top row of the target, as DirectX 12 and WebGPU define it natively and Vulkan renders it through a negative-height viewport. A camera's view-projection lands there as it is (`Camera.ViewProjection` composes `IEngineClipSpace.ClipSpaceCorrection`, identity on every backend). A shader that builds a clip position by hand — a fullscreen triangle, an overlay in pixels, a uv turned back into clip space — goes through the macros in `kaldra_platform.module.slang` (`KALDRA_FULLSCREEN_POS`, `KALDRA_OVERLAY_POS`, `KALDRA_CLIP_POS`, `KALDRA_CLIP_TO_UV`, `KALDRA_UV_TO_CLIP`), which flip between uv rows and NDC y; see [shader authoring](docs/shader-authoring.md).
 
@@ -358,6 +360,8 @@ Android builds from the same app source, with the `android` workload installed: 
 
 On Android, each finger is a touch contact as on Windows and in the browser (a pen is a pointer), a keyboard sends keys and text as on the desktop, the system's Back arrives as Escape (the app decides whether to leave), a mouse's buttons and a pen's barrel buttons are their own, and game controllers are pads with rumble. The on-screen keyboard opens while an input layer asks for text (`InputContext.RequestTextInput`, which Vysara's layer does while a `TextBox` has focus); its height reaches the app as `KaldraApplication.InputPaneHeight`, and in Vysara `UIRoot.InputPaneHeight` plus `vysara:InputPane.AvoidsKeyboard="True"` on an element arranges that element clear of it, while a `ScrollViewer` keeps its focused field in view and pans by touch.
 
+iPhone and iPad build from the same app source on a Mac with the `ios` workload: `samples/HelloTriangle` builds for iOS with `-p:KaldraTriangleIOS=true` (`net11.0-ios`, the Metal backend, hosted by `BinaryVibrance.Kaldra.Hosting.iOS`), and [`BinaryVibrance.Kaldra.Hosting.iOS/README.md`](BinaryVibrance.Kaldra.Hosting.iOS/README.md) has the rest. The iOS host lives in `BinaryVibrance.Kaldra.iOS.slnx`, so `BinaryVibrance.Kaldra.slnx` never needs the workload. On an iPhone or iPad each finger is a touch contact and the Apple Pencil is a pen pointer, as on Android.
+
 What a game needs on every host:
 - **Content.** List the files as `<KaldraContent Include="Content\**" />` and read them with `KaldraApplication.OpenContent`/`ReadContent`/`ReadContentAsync("levels/1.json")`. The SDK packs them as a `content` folder beside a desktop exe, as an APK's assets, and as a `content` folder beside a browser app's page. A browser can only fetch files, so its host fetches them all before `LoadContent`. Give an item `Load="OnDemand"` to leave it until `ReadContentAsync` reads it.
 - **Suspend and resume.** `OnSuspending` runs when the app leaves the screen (minimized, backgrounded, the phone locked). A phone may end the app after it without another call, so save there. `OnResumed` runs as it comes back.
@@ -379,6 +383,7 @@ An app is a `KaldraApplication` on the desktop host: every run is interactive. D
 | `BinaryVibrance.Kaldra.Backend.Vulkan` | Vulkan 1.3 backend |
 | `BinaryVibrance.Kaldra.Backend.DirectX12` | DirectX 12 backend |
 | `BinaryVibrance.Kaldra.Backend.WebGPU` | WebGPU backend (browser) |
+| `BinaryVibrance.Kaldra.Backend.Metal` | Metal backend (iPhone, iPad) |
 | `BinaryVibrance.Kaldra.Concepts` | App-side helpers — `Camera`, `Frustum`, `Scene`. Not part of the engine |
 | `BinaryVibrance.Kaldra.Input` | Neutral input: actions, bindings, layered event routing |
 | `BinaryVibrance.Kaldra.Hosting.Desktop` | Desktop host — window, surface, frame loop, CLI flags; gamepads through SDL 3, fetched by the build |
@@ -408,7 +413,7 @@ Three layers, kept strictly separate — `app → {backends} → Graph → Core`
 - **Execute** (`BinaryVibrance.Kaldra.Graph`) — derives barriers, layout transitions, and aliasing; backend-neutral, no graphics-API types.
 - **Bake + record** (the backends) — the marshaling seam: native structs, cached pipelines, real GPU work.
 
-`BinaryVibrance.Kaldra.Core` and `BinaryVibrance.Kaldra.Graph` carry no Vulkan/DX12/Silk.NET reference — that isolation is what keeps the engine backend-portable (and is why a Metal or WebGPU backend can be added without touching authoring code). See [`Planning.md`](Planning.md) for the design rationale, the Pillars of Design, and the roadmap.
+`BinaryVibrance.Kaldra.Core` and `BinaryVibrance.Kaldra.Graph` carry no Vulkan/DX12/Silk.NET reference — that isolation is what keeps the engine backend-portable (and is what let the WebGPU and Metal backends join without touching authoring code). See [`Planning.md`](Planning.md) for the design rationale, the Pillars of Design, and the roadmap.
 
 ## Links
 

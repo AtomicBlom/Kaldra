@@ -1,5 +1,5 @@
 // Per-target macros, and the clip-space helpers every target shares. The same Slang source compiles to SPIR-V, DXIL,
-// and WGSL.
+// WGSL and Metal.
 //
 // Macros only. A shader #includes this file, so anything else declared here would be compiled inside that shader, where
 // the shader's own names hide the built-ins a function body calls (a ConstantBuffer named `mul` turns every mul() into a
@@ -7,8 +7,9 @@
 // kaldra_depth.module.slang: a module resolves its names in its own scope.
 //
 // Resources name no binding, slot or register. Slang gives each target its own numbers in declaration order, written to
-// a reflection sidecar per target (<name>.json, .dxil.json, .wgsl.json), and every backend binds by what that sidecar
-// says: Vulkan by SPIR-V binding, DirectX 12 by register (its root signature built at them), WebGPU by WGSL binding.
+// a reflection sidecar per target (<name>.json, .dxil.json, .wgsl.json, .metal.json), and every backend binds by what
+// that sidecar says: Vulkan by SPIR-V binding, DirectX 12 by register (its root signature built at them), WebGPU by WGSL
+// binding, Metal by texture, sampler and buffer index.
 // What a pass supplies fills a shader's slots in declaration order, kind by kind (sampled textures, storage buffers,
 // uniform buffers), so declaration order is the one thing a shader states.
 //
@@ -24,16 +25,6 @@ struct KaldraPushConstantAttribute {};
 #define KALDRA_PUSH_CONSTANT [KaldraPushConstant] uniform
 #else
 #define KALDRA_PUSH_CONSTANT [[vk::push_constant]]
-#endif
-
-// The semantic of a vertex shader's vertex index, for a shader that makes its own geometry from it in a draw that starts
-// at vertex 0, where every target counts from 0. SV_VertexID in SPIR-V subtracts the draw's base vertex, which needs
-// the DrawParameters capability; MoltenVK can't translate that for some Apple GPUs, the iOS simulator's among them.
-// SPIR-V (KALDRA_SPIRV) takes gl_VertexIndex as it is instead. DXIL and WGSL keep SV_VertexID, which they read directly.
-#ifdef KALDRA_SPIRV
-#define KALDRA_VERTEX_ID SV_VulkanVertexID
-#else
-#define KALDRA_VERTEX_ID SV_VertexID
 #endif
 
 // Clip space is Y-up on every backend: NDC y = +1 is the top row of the target and -1 the bottom (DirectX 12 and WebGPU

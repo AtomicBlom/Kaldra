@@ -20,6 +20,7 @@ internal sealed partial class MetalEngine
 		_slot = (int)(_frame % FrameSlots);
 		WaitForSlot(_slot);
 		_uploads.Begin(_slot);
+		_layerTargets.BeginFrame();
 
 		// What Metal hands back autoreleased this frame (the command buffer, its encoders, the drawable, the pass
 		// descriptors) is freed when this pool drains, rather than whenever the host's run loop next drains its own.
@@ -27,7 +28,7 @@ internal sealed partial class MetalEngine
 		try
 		{
 			var capturePath = TakeCapturePath(CaptureLayout, BackbufferFormat);
-			if (!_presentTarget.Acquire(_slot, capturePath is not null, out var image))
+			if (!_presentTarget.Acquire(_slot, capturePath is not null || _readsBackbuffer, out var image))
 			{
 				KaldraLog.Warning("[metal] The layer had no drawable free; the frame is skipped.");
 				return;
@@ -38,8 +39,11 @@ internal sealed partial class MetalEngine
 			_capturePath = image.Readable ? capturePath : null;
 			_transients.SetBackbuffer(image.Texture);
 			_commandBuffer = MtlCommandBuffer.From(_queue);
+			FlushTexelWrites();
 			_context.BeginFrame(inputs.DeltaSeconds, inputs.Time, _slot);
 			RecordAndSubmitFrame();
+			// A frame abandoned part-way commits nothing, so its texture updates stay for the next one.
+			ForgetTexelWrites();
 			_frame++;
 			// After the frame is submitted, so a capture that fails to write fails the call without unwinding a frame the
 			// GPU already has.

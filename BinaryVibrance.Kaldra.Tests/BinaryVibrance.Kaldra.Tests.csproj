@@ -15,7 +15,8 @@
     <OutputType>Exe</OutputType>
     <KaldraShaderSourceDir>$(MSBuildProjectDirectory)\Shaders</KaldraShaderSourceDir>
     <KaldraShaderOutputMode>Content</KaldraShaderOutputMode>
-    <!-- Metal source too, beside the SPIR-V, for the GPU tests on a Mac -->
+    <!-- Metal source and its sidecar as well, which MetalBindingModelTests read against the SPIR-V of the same shaders, and
+         the GPU tests draw with on a Mac -->
     <KaldraEmitMetal>true</KaldraEmitMetal>
     <!-- ImGuiPainterTests clears ImGui's ini path, which ImGui.NET exposes only through a pointer -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>

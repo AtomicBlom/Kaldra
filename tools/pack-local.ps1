@@ -47,6 +47,7 @@ $projects = @(
 	"BinaryVibrance.Kaldra.Backend.Vulkan/BinaryVibrance.Kaldra.Backend.Vulkan.csproj",
 	"BinaryVibrance.Kaldra.Backend.DirectX12/BinaryVibrance.Kaldra.Backend.DirectX12.csproj",
 	"BinaryVibrance.Kaldra.Backend.WebGPU/BinaryVibrance.Kaldra.Backend.WebGPU.csproj",
+	"BinaryVibrance.Kaldra.Backend.Metal/BinaryVibrance.Kaldra.Backend.Metal.csproj",
 	"BinaryVibrance.Kaldra.Hosting.Desktop/BinaryVibrance.Kaldra.Hosting.Desktop.csproj",
 	"BinaryVibrance.Kaldra.Hosting.Web/BinaryVibrance.Kaldra.Hosting.Web.csproj",
 	"BinaryVibrance.Kaldra.UI.Vysara/BinaryVibrance.Kaldra.UI.Vysara.csproj",

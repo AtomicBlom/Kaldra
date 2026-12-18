@@ -42,6 +42,7 @@ internal sealed partial class MetalEngine : EngineBase
 	private readonly MetalUploadRing _uploads;
 	private readonly MetalLayerTargets _layerTargets;
 	private readonly MetalRenderContext _context;
+	private readonly bool _mirrorClampToEdge;
 	private readonly Dictionary<string, MetalTechniqueTemplate> _templates = [];
 	private readonly MtlCommandBuffer[] _inFlight = new MtlCommandBuffer[FrameSlots];
 	// Debug-group names as NSStrings, made once each, so a labelled frame allocates nothing.
@@ -59,6 +60,14 @@ internal sealed partial class MetalEngine : EngineBase
 	private int _slot;
 	private int _width;
 	private int _height;
+	// Whether the graph reads the backbuffer back, which a blit can do only from a drawable that isn't framebuffer-only.
+	private bool _readsBackbuffer;
+
+	// Texture updates made between frames: the texels, back to back, and where each update's lie. They are copied into the
+	// next frame's uploads and blitted at the start of its command buffer, so an update waits for no frame in flight.
+	private readonly List<PendingTexelWrite> _texelWrites = [];
+	private byte[] _texelBytes = [];
+	private int _texelBytesUsed;
 
 	public MetalEngine(object surface, int width, int height, MetalEngineSettings settings)
 		: base(settings)
@@ -91,6 +100,7 @@ internal sealed partial class MetalEngine : EngineBase
 		_uploads = new MetalUploadRing(_device, FrameSlots, 1 << 20, "per-frame uploads");
 		_layerTargets = new MetalLayerTargets(_device);
 		_context = new MetalRenderContext(this, Validation);
+		_mirrorClampToEdge = _device.SupportsMirrorClampToEdge;
 		DeviceName = _device.Name;
 		Capabilities = new EngineCapabilities
 		{
@@ -159,6 +169,10 @@ internal sealed partial class MetalEngine : EngineBase
 
 	protected override TechniqueShape BakeTechnique(string name, TechniqueDescriptor descriptor)
 	{
+		// The other backends require mirror-clamp of every device; here an older Apple GPU lacks it, and a technique that
+		// asks for it is refused rather than given another mode.
+		if (descriptor.Address == SamplerAddress.MirrorClampToEdge && !_mirrorClampToEdge)
+			throw new MetalException($"Technique '{name}' samples with SamplerAddress.MirrorClampToEdge, which this GPU ({DeviceName}) has no mode for; it takes it from the Apple7 family (A14, M1) on.");
 		var source = System.Text.Encoding.UTF8.GetString(ResolveShaderAsset(descriptor.Shader, ".metal")!);
 		var reflection = ResolveShaderAsset(descriptor.Shader, ".metal.json");
 		var template = MetalTechniqueTemplate.Create(_device, source, reflection, descriptor);
@@ -272,12 +286,45 @@ internal sealed partial class MetalEngine : EngineBase
 
 	protected override void RetireTexture(Texture texture) => _textures.Release(texture.Id);
 
-	// replaceRegion is not ordered with the GPU, so the frames that may still sample the texture finish first.
+	// Kept until the next frame, which blits it into the texture ahead of its passes (FlushTexelWrites). The scratch grows
+	// geometrically and stays, so steady updates allocate nothing.
 	protected override void WriteTexels(Texture texture, ReadOnlySpan<byte> texels)
 	{
-		WaitIdle();
-		_textures.Write(texture.Id, texels);
+		_textures.CheckWrite(texture.Id, texels.Length);
+		var needed = _texelBytesUsed + texels.Length;
+		if (needed > _texelBytes.Length)
+			Array.Resize(ref _texelBytes, Math.Max(needed, _texelBytes.Length * 2));
+		texels.CopyTo(_texelBytes.AsSpan(_texelBytesUsed));
+		_texelWrites.Add(new PendingTexelWrite(texture.Id, _texelBytesUsed, texels.Length));
+		_texelBytesUsed = needed;
 	}
+
+	// Blit the updates made since the last frame into their textures, first in this frame's command buffer. Metal orders
+	// the blit after the submitted frames that sample a texture and before this frame's passes. A texture released since
+	// its update is skipped.
+	private void FlushTexelWrites()
+	{
+		if (_texelWrites.Count == 0)
+			return;
+		var blit = _commandBuffer.BlitEncoder();
+		foreach (var write in _texelWrites)
+		{
+			if (!_textures.IsLive(write.TextureId))
+				continue;
+			var (buffer, offset) = _uploads.Write(_texelBytes.AsSpan(write.Offset, write.Length));
+			_textures.EncodeWrite(blit, write.TextureId, buffer, offset);
+		}
+		blit.End();
+	}
+
+	// The updates reached a committed command buffer.
+	private void ForgetTexelWrites()
+	{
+		_texelWrites.Clear();
+		_texelBytesUsed = 0;
+	}
+
+	private readonly record struct PendingTexelWrite(int TextureId, int Offset, int Length);
 
 	internal nint TextureHandle(int textureId) => _textures.Handle(textureId);
 
