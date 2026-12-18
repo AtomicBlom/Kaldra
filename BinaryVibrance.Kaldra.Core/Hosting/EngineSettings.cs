@@ -47,11 +47,12 @@ public class EngineSettings
 	public double MaxFramesPerSecond { get; set; }
 
 	/// <summary>
-	/// Request true HDR display output: negotiate an HDR-capable swapchain colour space (scRGB) and apply the
-	/// HDR output transform on the terminal pass, falling back to SDR where the surface can't present it.
-	/// Whether the monitor is in HDR is the host's to know: the desktop host turns this off before creating the
-	/// engine where the window's monitor isn't, on every backend alike, since a surface able to present scRGB
-	/// says nothing about the monitor.
+	/// Request true HDR display output: negotiate an HDR-capable swapchain colour space (scRGB, or on Metal its
+	/// counterpart, extended linear sRGB) and apply the HDR output transform on the terminal pass, falling back
+	/// to SDR where the surface can't present it. Whether the display can show HDR is the host's to know: the
+	/// desktop host turns this off before creating the engine where the window's monitor isn't in HDR, and the
+	/// iOS host where the screen has no headroom above SDR white, on every backend alike, since a surface able
+	/// to present HDR says nothing about the display.
 	/// </summary>
 	public bool HdrOutput { get; set; }
 

@@ -2,12 +2,27 @@ using BinaryVibrance.Kaldra.Backend.Metal.Interop;
 using BinaryVibrance.Kaldra.Core.Geometry;
 using BinaryVibrance.Kaldra.Core.Graph;
 using BinaryVibrance.Kaldra.Core.Materials;
+using BinaryVibrance.Kaldra.Graph;
 
 namespace BinaryVibrance.Kaldra.Backend.Metal;
 
 /// <summary>The neutral formats and fixed-function states, as Metal names them.</summary>
 internal static class MetalFormatMapping
 {
+	/// <summary>
+	/// The format a frame draws into and presents: half floats for HDR output, which keep the linear values above 1 that
+	/// extended-range sRGB shows as highlights, sRGB bytes otherwise, which encode the linear output as it is written.
+	/// </summary>
+	public static Mtl.PixelFormat Backbuffer(bool hdr) => hdr ? Mtl.PixelFormat.Rgba16Float : Mtl.PixelFormat.Bgra8UnormSrgb;
+
+	/// <summary>How a capture reads a backbuffer of <paramref name="format"/>, one of those <see cref="Backbuffer"/> names.</summary>
+	public static CaptureLayout CaptureLayoutOf(Mtl.PixelFormat format) => format switch
+	{
+		Mtl.PixelFormat.Bgra8Unorm or Mtl.PixelFormat.Bgra8UnormSrgb => CaptureLayout.Bgra8,
+		Mtl.PixelFormat.Rgba16Float => CaptureLayout.Rgba16Float,
+		_ => throw new MetalException($"No capture layout for a {format} backbuffer."),
+	};
+
 	public static Mtl.PixelFormat ToMetal(Format format) => format switch
 	{
 		Format.Rgba8Srgb => Mtl.PixelFormat.Rgba8UnormSrgb,

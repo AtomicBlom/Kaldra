@@ -53,3 +53,10 @@ the bottom instead, and `InputPaneHeight` is then what that covers.
 The keys come from UIKit's presses (`pressesBegan`, `pressesEnded`, `pressesCancelled`) rather than the Game Controller
 framework's `GCKeyboard`. Presses reach the first responder before the text system types anything from them, so the host
 knows which Backspace or Enter is a key it already sent. `GCKeyboard` reports keys on their own, in no order with the text.
+
+## HDR output
+
+An app that asks for HDR output (`EngineSettings.HdrOutput`) gets it on iOS 16 or later, on a screen that can show more
+than SDR white (`UIScreen.PotentialEdrHeadroom` above 1), as the desktop host gives it only on a monitor in HDR. The frame
+is then extended linear sRGB in half floats, where 1.0 is the screen's SDR white. Elsewhere the host turns the request
+off before the engine is made, with a warning in the device's log, and `IRenderContext.HdrOutput` is false.
