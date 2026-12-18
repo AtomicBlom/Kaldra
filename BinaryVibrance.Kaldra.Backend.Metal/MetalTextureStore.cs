@@ -6,10 +6,10 @@ using BinaryVibrance.Kaldra.Graph;
 namespace BinaryVibrance.Kaldra.Backend.Metal;
 
 /// <summary>
-/// The app's uploaded textures: each a shared-storage Metal texture holding its CPU-built mip chain, written with
-/// <c>replaceRegion</c>. Apple GPUs share memory with the CPU, so a shared texture costs nothing to sample. Ids are
-/// 1-based and never reused, so <c>default(Texture)</c> and a released texture's stale handle both fail rather than
-/// naming another texture.
+/// The app's uploaded textures: each a shared-storage Metal texture (managed on an Intel or AMD Mac) holding its CPU-built
+/// mip chain, written with <c>replaceRegion</c> when it is made (nothing on the GPU reads it yet) and by a blit when it is
+/// updated. Apple GPUs share memory with the CPU, so a shared texture costs nothing to sample. Ids are 1-based and never
+/// reused, so <c>default(Texture)</c> and a released texture's stale handle both fail rather than naming another texture.
 /// </summary>
 internal sealed class MetalTextureStore(MtlDevice device) : IDisposable
 {
@@ -21,6 +21,12 @@ internal sealed class MetalTextureStore(MtlDevice device) : IDisposable
 	}
 
 	private readonly List<StoredTexture> _textures = [];
+
+	// A Mac with an Intel or AMD GPU (one outside the Apple7 family) takes no shared texture, so there each is managed:
+	// Metal keeps the CPU's copy and the GPU's in step, and replaceRegion and the update blits work on it alike.
+	private readonly Mtl.StorageMode _storage = OperatingSystem.IsMacOS() && !device.SupportsFamily(Mtl.GpuFamily.Apple7)
+		? Mtl.StorageMode.Managed
+		: Mtl.StorageMode.Shared;
 
 	private int Slot(int textureId)
 	{
@@ -43,7 +49,7 @@ internal sealed class MetalTextureStore(MtlDevice device) : IDisposable
 		var bytesPerTexel = MetalFormatMapping.BytesPerTexel(data.Format);
 		var mipCount = data.MipsPerFace;
 		var descriptor = MtlTextureDescriptor.Create(data.IsCube ? Mtl.TextureType.TypeCube : Mtl.TextureType.Type2D,
-			MetalFormatMapping.ToMetal(data.Format), data.Width, data.Height, Mtl.TextureUsage.ShaderRead, Mtl.StorageMode.Shared);
+			MetalFormatMapping.ToMetal(data.Format), data.Width, data.Height, Mtl.TextureUsage.ShaderRead, _storage);
 		descriptor.SetMipLevels(mipCount);
 		var texture = device.NewTexture(descriptor);
 		descriptor.Release();
@@ -65,15 +71,24 @@ internal sealed class MetalTextureStore(MtlDevice device) : IDisposable
 
 	public nint Handle(int textureId) => _textures[Slot(textureId)].Texture.Handle;
 
-	/// <summary>
-	/// Write the top level of a texture in place. <c>replaceRegion</c> is not ordered with the GPU, so a frame still in
-	/// flight that samples this texture may see the new texels; the engine waits for its frames before calling this.
-	/// </summary>
-	public void Write(int textureId, ReadOnlySpan<byte> texels)
+	/// <summary>Throw unless <paramref name="length"/> bytes are a whole top level of the texture.</summary>
+	public void CheckWrite(int textureId, int length)
 	{
 		var texture = _textures[Slot(textureId)];
-		TextureUpdates.Check(textureId, texture.Width, texture.Height, texture.BytesPerTexel, texture.MipLevels, 1, texels.Length);
-		texture.Texture.Replace(0, 0, texture.Width, texture.Height, texels, texture.Width * texture.BytesPerTexel);
+		TextureUpdates.Check(textureId, texture.Width, texture.Height, texture.BytesPerTexel, texture.MipLevels, 1, length);
+	}
+
+	/// <summary>Whether <paramref name="textureId"/> names a texture that has not been released.</summary>
+	public bool IsLive(int textureId) => textureId >= 1 && textureId <= _textures.Count && !_textures[textureId - 1].Released;
+
+	/// <summary>
+	/// Copy a whole top level from <paramref name="buffer"/> at <paramref name="offset"/> into the texture, on the GPU's
+	/// timeline: the blit is ordered after the frames already submitted that sample it, and before the passes after it.
+	/// </summary>
+	public void EncodeWrite(MtlBlitEncoder blit, int textureId, nint buffer, int offset)
+	{
+		var texture = _textures[Slot(textureId)];
+		blit.CopyToTexture(buffer, offset, texture.Width * texture.BytesPerTexel, texture.Width, texture.Height, texture.Texture.Handle, 0, 0);
 	}
 
 	/// <summary>Release a texture. A command buffer in flight that samples it holds its own reference, so Metal frees it

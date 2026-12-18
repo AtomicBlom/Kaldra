@@ -62,8 +62,8 @@ internal sealed partial class MetalTechniqueTemplate : IDisposable
 	/// <summary>The buffer index the per-instance stream binds at, or -1.</summary>
 	public int InstanceBufferIndex { get; private init; } = -1;
 
-	/// <summary>The <c>[[attribute(n)]]</c> each stream attribute feeds, per-vertex then per-instance, in the order the
-	/// shader declares its vertex input.</summary>
+	/// <summary>The <c>[[attribute(n)]]</c> each stream attribute feeds, per-vertex then per-instance, or
+	/// <see cref="VertexInputMap.Unread"/> for one the shader doesn't read.</summary>
 	public int[] AttributeIndices { get; private init; } = [];
 
 	/// <summary>The sampled inputs the technique reads: what a pass supplies to <c>FullScreen</c> or <c>Draw</c>.</summary>
@@ -119,7 +119,8 @@ internal sealed partial class MetalTechniqueTemplate : IDisposable
 			Instance = instance,
 			VertexBufferIndex = layout is null ? -1 : TopBufferIndex,
 			InstanceBufferIndex = instance is null ? -1 : layout is null ? TopBufferIndex : TopBufferIndex - 1,
-			AttributeIndices = StageInAttributes(source, vertexEntry),
+			AttributeIndices = VertexInputMap.Match(reflectionJson is null ? [] : VertexInputMap.Declared(reflectionJson),
+				StageInAttributes(source, vertexEntry), (layout?.Attributes.Length ?? 0) + (instance?.Attributes.Length ?? 0)),
 		};
 	}
 
@@ -160,14 +161,11 @@ internal sealed partial class MetalTechniqueTemplate : IDisposable
 		}
 	}
 
-	// Each stream attribute at the [[attribute(n)]] the shader gave it: the parsed order when it accounts for every
-	// attribute of the streams, else one after another (a shader that reads only the first few of a layout's attributes
-	// declares just those, at 0, 1, …).
+	// Each stream attribute at the [[attribute(n)]] the shader reads it at (AttributeIndices); one it doesn't read is
+	// left out of the descriptor.
 	private MtlVertexDescriptor MakeVertexDescriptor()
 	{
 		var vertexDescriptor = MtlVertexDescriptor.Create();
-		var total = (Layout?.Attributes.Length ?? 0) + (Instance?.Attributes.Length ?? 0);
-		var parsed = AttributeIndices.Length == total;
 		var attribute = 0;
 		foreach (var (stream, bufferIndex) in (ReadOnlySpan<(VertexLayout?, int)>)[(Layout, VertexBufferIndex), (Instance, InstanceBufferIndex)])
 		{
@@ -177,8 +175,9 @@ internal sealed partial class MetalTechniqueTemplate : IDisposable
 			vertexDescriptor.SetLayout(bufferIndex, stream.Stride, step);
 			for (var i = 0; i < stream.Attributes.Length; i++)
 			{
-				var index = parsed ? AttributeIndices[attribute] : attribute;
-				attribute++;
+				var index = AttributeIndices[attribute++];
+				if (index == VertexInputMap.Unread)
+					continue;
 				vertexDescriptor.SetAttribute(index, MetalFormatMapping.ToMetal(stream.Attributes[i].Format), stream.Offsets[i], bufferIndex);
 			}
 		}
@@ -199,7 +198,7 @@ internal sealed partial class MetalTechniqueTemplate : IDisposable
 
 	// Each [[vertex]], [[fragment]] and [[kernel]] function the source declares, by stage. The emitted names, not the
 	// source's: Slang renames an entry point whose name Metal reserves.
-	private static List<(string Stage, string Name)> EntryPoints(string source)
+	internal static List<(string Stage, string Name)> EntryPoints(string source)
 	{
 		List<(string, string)> entries = [];
 		foreach (Match m in EntryPoint().Matches(source))
@@ -208,7 +207,7 @@ internal sealed partial class MetalTechniqueTemplate : IDisposable
 	}
 
 	// The stage's entry the descriptor names, or one Slang renamed from it, or the stage's only one.
-	private static string Pick(List<(string Stage, string Name)> entries, string stage, string wanted, string shader)
+	internal static string Pick(List<(string Stage, string Name)> entries, string stage, string wanted, string shader)
 	{
 		var ofStage = entries.Where(e => e.Stage == stage).Select(e => e.Name).ToList();
 		var match = ofStage.FirstOrDefault(n => n == wanted) ?? ofStage.FirstOrDefault(n => n.StartsWith(wanted + "_", StringComparison.Ordinal));
@@ -221,7 +220,7 @@ internal sealed partial class MetalTechniqueTemplate : IDisposable
 
 	// The [[attribute(n)]] of each field of the vertex entry's [[stage_in]] struct, in declaration order; empty when it
 	// reads no vertex buffer.
-	private static int[] StageInAttributes(string source, string vertexEntry)
+	internal static int[] StageInAttributes(string source, string vertexEntry)
 	{
 		var declaration = Regex.Match(source, @"\[\[vertex\]\]\s+[\w:<>]+\s+" + Regex.Escape(vertexEntry) + @"\s*\(");
 		if (!declaration.Success)
@@ -245,7 +244,7 @@ internal sealed partial class MetalTechniqueTemplate : IDisposable
 	}
 
 	// The kernel's threadgroup size, which Metal takes at the dispatch rather than from the function.
-	private static Mtl.Size ThreadGroupSize(byte[]? reflectionJson, string shader)
+	internal static Mtl.Size ThreadGroupSize(byte[]? reflectionJson, string shader)
 	{
 		if (reflectionJson is not null)
 		{

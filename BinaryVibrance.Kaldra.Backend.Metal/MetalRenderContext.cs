@@ -31,6 +31,8 @@ internal sealed partial class MetalRenderContext(MetalEngine engine, RecordValid
 	private readonly Dictionary<PipelineKey, nint> _pipelines = [];
 
 	private MtlRenderEncoder _encoder;
+	// Whether _encoder draws into a draw list's layer target rather than the pass's own attachments.
+	private bool _encoderIsLayer;
 	private MtlComputeEncoder _compute;
 	private GraphPass? _pass;
 	private MetalPassScope _scope;
@@ -48,7 +50,7 @@ internal sealed partial class MetalRenderContext(MetalEngine engine, RecordValid
 	public double DeltaTime { get; private set; }
 	public double Time { get; private set; }
 	public long Frame { get; private set; } = -1;
-	public bool HdrOutput => false;
+	public bool HdrOutput => engine.HdrOutput;
 
 	/// <summary>Whether a pass's encoder is open, which an abandoned frame must end before it is dropped.</summary>
 	public bool Encoding => _encoder.Handle != 0 || _compute.Handle != 0;
@@ -71,6 +73,7 @@ internal sealed partial class MetalRenderContext(MetalEngine engine, RecordValid
 			throw new MetalException($"Pass '{pass.Name}' has {colorFormats.Length} colour attachments; Metal takes {MaxColorAttachments}.");
 		_pass = pass;
 		_encoder = encoder;
+		_encoderIsLayer = false;
 		_scope = scope;
 		_colorCount = colorFormats.Length;
 		for (var i = 0; i < _colorCount; i++)
@@ -108,12 +111,19 @@ internal sealed partial class MetalRenderContext(MetalEngine engine, RecordValid
 		}
 		if (_encoder.Handle == 0)
 			return;
-		for (var i = 0; i < _scope.ColorCount; i++)
-			_encoder.SetColorStoreAction(_scope.ColorStores[i], i);
-		if (_scope.DepthTexture != 0)
-			_encoder.SetDepthStoreAction(_scope.DepthStore);
+		// A draw list's layer encoder (open only when a frame is abandoned part-way through a list) stores its one target
+		// as it was opened to, and Metal refuses a store action set on it now; the pass's own attachments were stored when
+		// the layer suspended it.
+		if (!_encoderIsLayer)
+		{
+			for (var i = 0; i < _scope.ColorCount; i++)
+				_encoder.SetColorStoreAction(_scope.ColorStores[i], i);
+			if (_scope.DepthTexture != 0)
+				_encoder.SetDepthStoreAction(_scope.DepthStore);
+		}
 		_encoder.End();
 		_encoder = default;
+		_encoderIsLayer = false;
 	}
 
 	// Close the pass's encoder for a moment, keeping everything it drew: a draw list's layer draws in a render pass of its
@@ -151,6 +161,7 @@ internal sealed partial class MetalRenderContext(MetalEngine engine, RecordValid
 			depth.SetStoreAction(Mtl.StoreAction.Unknown);
 		}
 		_encoder = engine.CommandBuffer.RenderEncoder(descriptor);
+		_encoderIsLayer = false;
 		SetArea(_scope.Width, _scope.Height);
 	}
 
@@ -164,6 +175,7 @@ internal sealed partial class MetalRenderContext(MetalEngine engine, RecordValid
 		color.SetClearColor(new Mtl.ClearColor(0, 0, 0, 0));
 		color.SetStoreAction(Mtl.StoreAction.Store);
 		_encoder = engine.CommandBuffer.RenderEncoder(descriptor);
+		_encoderIsLayer = true;
 		SetArea(_scope.Width, _scope.Height);
 	}
 

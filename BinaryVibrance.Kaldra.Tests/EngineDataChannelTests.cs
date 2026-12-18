@@ -137,7 +137,9 @@ public class EngineDataChannelTests
 				{
 					var screen = g.Backbuffer;
 					var readback = g.Screen.Color("probe.readback", format);
-					g.Pass("produce").Writes(readback).Draw(ctx => ctx.FullScreen("probe.opaque", Ramp));
+					// Cleared, not drawn: the probe writes floats, which an integer target can't take (Metal refuses the
+					// pipeline), and only the size of what comes back is checked.
+					g.Pass("produce").Writes(readback).Draw(_ => { });
 					g.Pass("view").Writes(screen).Draw(ctx => ctx.FullScreen("probe.opaque", Ramp));
 					target = g.Readback(readback);
 					g.Present(screen);

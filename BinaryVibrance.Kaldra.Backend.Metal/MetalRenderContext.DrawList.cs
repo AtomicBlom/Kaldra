@@ -24,6 +24,8 @@ internal sealed partial class MetalRenderContext
 		ReadOnlySpan<ushort> indices, ReadOnlySpan<DrawCommand> commands, ReadOnlySpan<float> push) where TVertex : unmanaged
 	{
 		validation.DrawList(technique, identity, textures);
+		CheckStreamRevision(identity);
+
 		if (commands.IsEmpty || vertices.IsEmpty || indices.IsEmpty || textures.IsEmpty)
 			return;
 
@@ -96,6 +98,23 @@ internal sealed partial class MetalRenderContext
 		_encoder.SetScissor(new Mtl.ScissorRect(0, 0, (nuint)width, (nuint)height));
 	}
 
+	// Each stable stream's last frame and revision. This backend uploads a list's geometry every frame, so two revisions in
+	// one frame would draw correctly here; they are refused anyway, as on the backends that keep a stream's buffers, so an
+	// app that breaks the rule finds out on every backend rather than on some.
+	private readonly Dictionary<int, (long Frame, uint Revision)> _streamRevisions = [];
+
+	private void CheckStreamRevision(in DrawListIdentity identity)
+	{
+		if (!identity.IsStable)
+			return;
+		if (_streamRevisions.TryGetValue(identity.Stream, out var last) && last.Frame == Frame && last.Revision != identity.Revision)
+			throw new MetalException(
+				$"Draw-list stream {identity.Stream} was submitted twice in one frame, at revisions {last.Revision} and {identity.Revision}. A " +
+				"stable stream holds one kept buffer per frame slot on the other backends, so the second submission would overwrite the " +
+				"first before it draws. Give the submissions distinct stream ids, or pass DrawListIdentity.Transient.");
+		_streamRevisions[identity.Stream] = (Frame, identity.Revision);
+	}
+
 	// Open whatever the just-closed layer drew over: the layer at parentDepth when it was nested, else the pass itself.
 	private void ReopenParent(string technique, MetalTechniqueTemplate template, int parentDepth)
 	{
@@ -107,6 +126,7 @@ internal sealed partial class MetalRenderContext
 			color.SetLoadAction(Mtl.LoadAction.Load);
 			color.SetStoreAction(Mtl.StoreAction.Store);
 			_encoder = engine.CommandBuffer.RenderEncoder(descriptor);
+			_encoderIsLayer = true;
 			SetArea(_scope.Width, _scope.Height);
 			SetLayerPipeline(technique, template);
 			return;

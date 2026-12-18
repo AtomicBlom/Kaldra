@@ -15,6 +15,9 @@
     <OutputType>Exe</OutputType>
     <KaldraShaderSourceDir>$(MSBuildProjectDirectory)\Shaders</KaldraShaderSourceDir>
     <KaldraShaderOutputMode>Content</KaldraShaderOutputMode>
+    <!-- Metal source and its sidecar as well, which MetalBindingModelTests read against the SPIR-V of the same shaders, and
+         the GPU tests draw with on a Mac -->
+    <KaldraEmitMetal>true</KaldraEmitMetal>
     <!-- ImGuiPainterTests clears ImGui's ini path, which ImGui.NET exposes only through a pointer -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
@@ -77,8 +80,8 @@
     <ProjectReference Include="..\BinaryVibrance.Kaldra.Backend.DirectX12\BinaryVibrance.Kaldra.Backend.DirectX12.csproj" />
   </ItemGroup>
 
-  <!-- The Metal backend, for the tests of how it reads its shaders' reflection, which need no Mac: it registers itself only
-       on an Apple system. -->
+  <!-- The Metal backend: the tests of how it reads its shaders' reflection need no Mac, and on a Mac, the one system where
+       it registers itself, the GPU tests draw offscreen on it. -->
   <ItemGroup>
     <ProjectReference Include="..\BinaryVibrance.Kaldra.Backend.Metal\BinaryVibrance.Kaldra.Backend.Metal.csproj" />
   </ItemGroup>

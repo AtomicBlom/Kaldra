@@ -1,5 +1,7 @@
 using BinaryVibrance.Kaldra.Backend.Metal.Interop;
+using BinaryVibrance.Kaldra.Core.Diagnostics;
 using BinaryVibrance.Kaldra.Core.Graph;
+using BinaryVibrance.Kaldra.Graph;
 
 namespace BinaryVibrance.Kaldra.Backend.Metal;
 
@@ -22,15 +24,21 @@ internal sealed partial class MetalEngine
 
 	private readonly List<ReadbackTarget> _readbacks = [];
 
-	// A buffer per frame slot for each target, at its size now: after a resize, made again.
+	// A buffer per frame slot for each target, at its size now: after a resize, made again. The layer's drawables are
+	// framebuffer-only, which lets Metal keep them in a form only a render pass can use, unless the graph reads the
+	// backbuffer back: a blit cannot copy from a framebuffer-only texture, so each frame then asks the present target
+	// for a readable one.
 	private void RebuildReadbacks()
 	{
 		ReleaseReadbacks();
+		_readsBackbuffer = false;
 		if (Graph is null || _transients is null)
 			return;
+		var readsBackbuffer = false;
 		foreach (var target in Graph.ReadbackTargets)
 		{
 			ref var texture = ref _transients.Texture(target.Id);
+			readsBackbuffer |= texture.IsBackbuffer;
 			var bytesPerRow = texture.Width * target.Format.BytesPerTexel;
 			var buffers = new MtlBuffer[FrameSlots];
 			for (var i = 0; i < FrameSlots; i++)
@@ -48,6 +56,7 @@ internal sealed partial class MetalEngine
 				Copied = new bool[FrameSlots],
 			});
 		}
+		_readsBackbuffer = readsBackbuffer;
 	}
 
 	private void ReleaseReadbacks()
@@ -82,5 +91,49 @@ internal sealed partial class MetalEngine
 			var buffer = target.Buffers[slot];
 			StoreReadback(target.Id, new ReadOnlySpan<byte>(buffer.Contents, target.BytesPerRow * target.Height));
 		}
+	}
+
+	// A requested capture copies the backbuffer into a shared buffer at the frame's tail, after the readbacks; the file is
+	// written once the frame has been submitted and has completed (WriteCapture).
+	private void RecordCapture()
+	{
+		if (_capturePath is null)
+			return;
+		var bytesPerRow = _width * CaptureWriter.BytesPerPixel(CaptureLayout);
+		_captureBuffer = _device.NewBuffer(bytesPerRow * _height, Mtl.ResourceOptions.StorageModeShared);
+		ObjC.SetLabel(_captureBuffer.Handle, "capture");
+		var blit = _commandBuffer.BlitEncoder();
+		blit.CopyToBuffer(_backbuffer, _width, _height, _captureBuffer.Handle, bytesPerRow);
+		blit.End();
+	}
+
+	// The frame just committed copied its backbuffer out for a capture: wait for it, then write the file. A capture is a
+	// one-off, so the wait for this one frame is worth it, as it is on the other backends.
+	private unsafe void WriteCapture(string path)
+	{
+		try
+		{
+			_commandBuffer.WaitUntilCompleted();
+			if (_commandBuffer.Status == Mtl.CommandBufferStatus.Error)
+			{
+				KaldraLog.Error($"[metal] The captured frame failed on the GPU, so no capture was written: {_commandBuffer.ErrorDescription}");
+				return;
+			}
+			var bytesPerRow = _width * CaptureWriter.BytesPerPixel(CaptureLayout);
+			CaptureWriter.Write(path, CaptureLayout, _width, _height, new ReadOnlySpan<byte>(_captureBuffer.Contents, bytesPerRow * _height), bytesPerRow);
+		}
+		finally
+		{
+			ReleaseCaptureBuffer();
+			_capturePath = null;
+			CapturePath = null;
+		}
+	}
+
+	private void ReleaseCaptureBuffer()
+	{
+		if (_captureBuffer.Handle != 0)
+			_captureBuffer.Release();
+		_captureBuffer = default;
 	}
 }

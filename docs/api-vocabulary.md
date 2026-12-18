@@ -125,7 +125,7 @@ Ping-pong (bloom, JFA) is just two handles and a `(read, write)` tuple swapped i
 | Type | Role |
 |---|---|
 | `Backends` | Static backend registry. `Backends.Available` is an `IReadOnlyList<IRenderBackend>` (registration order); each referenced backend assembly self-registers as it loads. |
-| `IRenderBackend` | A discoverable backend: `string Name` and `IEngine Create(object surface, int width, int height, EngineSettings settings)`. The surface is opaque (Vulkan `IVkSurface` / DX12 `HWND`). |
+| `IRenderBackend` | A discoverable backend: `string Name` and `IEngine Create(object surface, int width, int height, EngineSettings settings)`. The surface is opaque (Vulkan `IVkSurface` / DX12 `HWND` / Metal `MetalSurface`, the `CAMetalLayer`'s handle). |
 | `IEngine` | The live engine — owns the device and pipeline cache, survives graph swaps. See its members below. |
 | `IRenderContext` | The per-frame execution context passed to `.Draw` / `.Dispatch`. Closures *pull* from it rather than capturing. |
 | `EngineSettings` | Backend-neutral engine config (subclass per backend). |
@@ -140,7 +140,7 @@ var backend = Backends.Available.FirstOrDefault(b => b.Name == settings.Preferre
 using var engine = backend.Create(window.Surface, width, height, settings);
 ```
 
-`Backends.Available` is a list, not a dictionary — select by `Name`, never an indexer. Constructing a backend's `EngineSettings` subclass (`VulkanEngineSettings` / `DirectX12EngineSettings`) is what loads and registers that backend.
+`Backends.Available` is a list, not a dictionary — select by `Name`, never an indexer. Constructing a backend's `EngineSettings` subclass (`VulkanEngineSettings` / `DirectX12EngineSettings` / `MetalEngineSettings`) is what loads and registers that backend. Metal registers only where the system has a Metal device.
 
 ### Input on the desktop (`BinaryVibrance.Kaldra.Hosting.Desktop`)
 
@@ -179,7 +179,7 @@ own binding (`Sdl3`) is `[LibraryImport]` over blittable signatures only.
 | `PreferredBackend` | The backend `Name` to select (null = the first available). |
 | `WatchShaderDirectory` | Hot-reload loose shaders rebuilt on disk (dev-only; off by default). |
 
-`VulkanEngineSettings` adds `ShaderDirectory` and `PreferDiscreteGpu`. `DirectX12EngineSettings` adds `ShaderDirectory`, `PreferDiscreteGpu`, and `GpuBasedValidation` (on in Debug, off in Release).
+`VulkanEngineSettings` adds `ShaderDirectory` and `PreferDiscreteGpu`. `DirectX12EngineSettings` adds `ShaderDirectory`, `PreferDiscreteGpu`, and `GpuBasedValidation` (on in Debug, off in Release). `MetalEngineSettings` adds `ShaderDirectory` (an app's loose `.metal` shaders, a `shaders` folder beside the app by default) and `ShaderResolver`, a `Func<string, byte[]?>` that returns an app shader's `.metal` source or `.metal.json` sidecar by file name when it isn't under `ShaderDirectory`, or null when there is none; the iOS host sets it to read the shaders the SDK embeds in the app. The engine's own shaders are embedded in the backend and found without either.
 
 ### `IEngine` members
 

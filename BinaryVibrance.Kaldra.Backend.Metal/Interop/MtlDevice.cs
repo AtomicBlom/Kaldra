@@ -22,6 +22,7 @@ internal readonly unsafe struct MtlDevice(nint handle)
 	private static readonly nint SelNewBufferWithLength = ObjC.Selector("newBufferWithLength:options:");
 	private static readonly nint SelNewBufferWithBytes = ObjC.Selector("newBufferWithBytes:length:options:");
 	private static readonly nint SelSupportsSampleCount = ObjC.Selector("supportsTextureSampleCount:");
+	private static readonly nint SelSupportsFamily = ObjC.Selector("supportsFamily:");
 
 	public nint Handle { get; } = handle;
 
@@ -39,6 +40,14 @@ internal readonly unsafe struct MtlDevice(nint handle)
 	public nint NewCommandQueue() => ObjC.Send(Handle, SelNewCommandQueue);
 
 	public bool SupportsTextureSampleCount(int count) => ObjC.SendBool(Handle, SelSupportsSampleCount, (nuint)count);
+
+	public bool SupportsFamily(Mtl.GpuFamily family) => ObjC.SendBool(Handle, SelSupportsFamily, (nuint)(long)family);
+
+	/// <summary>
+	/// Whether the device samples with mirror-clamp-to-edge addressing: Apple GPUs from the Apple7 family (A14, M1) on, and
+	/// every Mac GPU.
+	/// </summary>
+	public bool SupportsMirrorClampToEdge => SupportsFamily(Mtl.GpuFamily.Apple7) || SupportsFamily(Mtl.GpuFamily.Mac2);
 
 	/// <summary>Compile Metal Shading Language source into a library, or throw with the compiler's message.</summary>
 	public nint NewLibrary(string source, string label)
@@ -79,9 +88,17 @@ internal readonly unsafe struct MtlDevice(nint handle)
 		return texture != 0 ? new MtlTexture(texture) : throw new MetalException("Metal could not make a texture (out of memory, or a size or format the device does not take).");
 	}
 
-	public nint NewSamplerState(MtlSamplerDescriptor descriptor) => ObjC.Send(Handle, SelNewSamplerState, descriptor.Handle);
+	public nint NewSamplerState(MtlSamplerDescriptor descriptor)
+	{
+		var sampler = ObjC.Send(Handle, SelNewSamplerState, descriptor.Handle);
+		return sampler != 0 ? sampler : throw new MetalException("Metal could not make a sampler (a mode the device does not take).");
+	}
 
-	public nint NewDepthStencilState(MtlDepthStencilDescriptor descriptor) => ObjC.Send(Handle, SelNewDepthStencilState, descriptor.Handle);
+	public nint NewDepthStencilState(MtlDepthStencilDescriptor descriptor)
+	{
+		var state = ObjC.Send(Handle, SelNewDepthStencilState, descriptor.Handle);
+		return state != 0 ? state : throw new MetalException("Metal could not make a depth-stencil state.");
+	}
 
 	public MtlBuffer NewBuffer(int length, Mtl.ResourceOptions options)
 	{
