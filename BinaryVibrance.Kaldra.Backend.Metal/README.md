@@ -22,10 +22,6 @@
 - Two frames in flight. Metal tracks hazards between encoders itself, so the graph's barriers aren't emitted: only each attachment's derived load and store actions reach the render pass, and a multisampled target resolves through its store action.
 - No per-frame allocation in steady state. CPU-written buffers are per frame slot, per-frame uploads come from a ring, and `UpdateTexture` copies into the next frame's uploads, blitted into the texture at the start of that frame's command buffer, so an update waits for no frame in flight.
 
-## Not supported
-
-- GPU timing, and filtering of 32-bit float textures (`EngineCapabilities.Float32Filterable` is false).
-
 ## Usage
 
 ```csharp

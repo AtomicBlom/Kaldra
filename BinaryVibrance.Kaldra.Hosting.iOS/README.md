@@ -3,7 +3,7 @@
 The iPhone and iPad host for the [Kaldra engine](https://github.com/AtomicBlom/Kaldra): a scene whose view is a `CAMetalLayer`,
 the Metal backend (`BinaryVibrance.Kaldra.Backend.Metal`) drawing to it, and frames paced by the display on the main
 thread. An app needs no code of its own for it: `KaldraApplication.Run(new MyGame(), args)` from `Main`
-starts it, as on a desktop.
+starts it, as on a desktop. The app gets touches, the Apple Pencil as a pen pointer, the safe area and the clipboard.
 
 It needs iOS 15. An app built with the Kaldra SDK for `net11.0-ios` takes it on its own. The app's `Info.plist` must have a
 `UIApplicationSceneManifest`, as `samples/HelloTriangle/Platforms/iOS/Info.plist` does.
@@ -17,9 +17,3 @@ off before the engine is made, with a warning in the device's log, and `IRenderC
 
 The C# compiles on any machine with the `ios` workload. Making the app takes a Mac with the Xcode the workload asks for; on
 Windows, `dotnet publish` says it made an `.ipa` and makes none. The `iOS` workflow does it on a GitHub-hosted Mac.
-
-## What it doesn't do yet
-
-Keyboards (the on-screen one and a real one), pointers and game controllers. The Metal backend draws meshes, compute and draw
-lists (and so Vysara UI), and takes captures (`RequestCapture`), but has no GPU timing. Touches, the Apple Pencil, the safe
-area and the clipboard are there.
