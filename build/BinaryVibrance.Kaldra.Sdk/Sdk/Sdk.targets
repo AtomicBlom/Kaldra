@@ -55,7 +55,7 @@
     <!-- Vysara's package version for packaged mode (BinaryVibrance.Vysara, from Vysara's repository): the Vysara the
          engine's packages were built against, pinned in the repo's Directory.Packages.props; _KaldraCheckVysaraVersion
          below fails the repo's own builds if the two drift apart. -->
-    <KaldraVysaraVersion Condition="'$(KaldraVysaraVersion)' == ''">0.1.0-preview.1.ci.13</KaldraVysaraVersion>
+    <KaldraVysaraVersion Condition="'$(KaldraVysaraVersion)' == ''">0.1.0-preview.1.ci.21</KaldraVysaraVersion>
   </PropertyGroup>
 
   <!-- slangc, to compile this app's own shaders. Only the Kaldra repo's own apps, whose central package management is

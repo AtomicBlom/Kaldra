@@ -30,7 +30,7 @@
          package, so its dependency names a Vysara that exists. A release goes to nuget.org, so publish.yml releases
          only on a Vysara that is there too. Moving to a newer Vysara is a change here, after Vysara has published it,
          and to KaldraVysaraVersion in the SDK's Sdk.targets, which _KaldraCheckVysaraVersion holds to the same. -->
-    <PackageVersion Include="BinaryVibrance.Vysara" Version="0.1.0-preview.1.ci.13" />
+    <PackageVersion Include="BinaryVibrance.Vysara" Version="0.1.0-preview.1.ci.21" />
   </ItemGroup>
 
   <ItemGroup Label="Shader toolchain + UI">
