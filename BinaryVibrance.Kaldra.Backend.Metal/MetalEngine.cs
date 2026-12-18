@@ -102,9 +102,10 @@ internal sealed partial class MetalEngine : EngineBase
 		_context = new MetalRenderContext(this, Validation);
 		_mirrorClampToEdge = _device.SupportsMirrorClampToEdge;
 		DeviceName = _device.Name;
+		SetUpTiming();
 		Capabilities = new EngineCapabilities
 		{
-			GpuTiming = false,
+			GpuTiming = _timestamps is not null,
 			AsyncCompute = false,
 			SampleCounts = SampleCounts.X1 | (_device.SupportsTextureSampleCount(4) ? SampleCounts.X4 : 0),
 			MaxColorAttachments = 8,
@@ -149,9 +150,6 @@ internal sealed partial class MetalEngine : EngineBase
 	internal MetalUploadRing Uploads => _uploads;
 
 	internal MetalLayerTargets LayerTargets => _layerTargets;
-
-	/// <summary>The command buffer the frame is recording into, for a pass that opens an encoder of its own.</summary>
-	internal MtlCommandBuffer CommandBuffer => _commandBuffer;
 
 	internal ReadOnlySpan<int> MaterialTextures(int materialId) => Materials.TexturesOf(materialId);
 
@@ -229,6 +227,7 @@ internal sealed partial class MetalEngine : EngineBase
 	{
 		_transients = new MetalTransientResources(_device, executed, Barriers, Histories, BackbufferFormat, _width, _height, FrameSlots);
 		RebuildReadbacks();
+		RebuildTiming();
 	}
 
 	protected override void GrowStorage(int id, int newByteSize)
@@ -253,17 +252,20 @@ internal sealed partial class MetalEngine : EngineBase
 			WaitForSlot(slot);
 	}
 
-	// Wait for the command buffer a frame slot last submitted, and report it if the GPU failed it.
+	// Wait for the command buffer a frame slot last submitted, and report it if the GPU failed it; then hand on what it
+	// read back and the pass timings it sampled.
 	private void WaitForSlot(int slot)
 	{
 		var commandBuffer = _inFlight[slot];
 		if (commandBuffer.Handle == 0)
 			return;
 		commandBuffer.WaitUntilCompleted();
-		if (commandBuffer.Status == Mtl.CommandBufferStatus.Error)
+		var failed = commandBuffer.Status == Mtl.CommandBufferStatus.Error;
+		if (failed)
 			KaldraLog.Error($"[metal] A frame failed on the GPU: {commandBuffer.ErrorDescription}");
 		else
 			DeliverReadbacks(slot);
+		DownloadTimings(slot, failed);
 		ObjC.Release(commandBuffer.Handle);
 		_inFlight[slot] = default;
 	}
@@ -333,6 +335,7 @@ internal sealed partial class MetalEngine : EngineBase
 		_shaderWatcher?.Dispose(); // stop the hot-reload watcher before tearing the device down
 		WaitIdle();
 		ReleaseReadbacks();
+		ReleaseTiming();
 		_transients?.Dispose();
 		_uploads.Dispose();
 		_layerTargets.Dispose();

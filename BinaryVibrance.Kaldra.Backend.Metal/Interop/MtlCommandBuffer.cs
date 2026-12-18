@@ -9,6 +9,7 @@ internal readonly struct MtlCommandBuffer(nint handle)
 	private static readonly nint SelCommandBuffer = ObjC.Selector("commandBuffer");
 	private static readonly nint SelRenderEncoder = ObjC.Selector("renderCommandEncoderWithDescriptor:");
 	private static readonly nint SelComputeEncoder = ObjC.Selector("computeCommandEncoder");
+	private static readonly nint SelComputeEncoderWithDescriptor = ObjC.Selector("computeCommandEncoderWithDescriptor:");
 	private static readonly nint SelBlitEncoder = ObjC.Selector("blitCommandEncoder");
 	private static readonly nint SelPresentDrawable = ObjC.Selector("presentDrawable:");
 	private static readonly nint SelCommit = ObjC.Selector("commit");
@@ -26,6 +27,8 @@ internal readonly struct MtlCommandBuffer(nint handle)
 	public MtlRenderEncoder RenderEncoder(MtlRenderPass pass) => new(ObjC.Send(Handle, SelRenderEncoder, pass.Handle));
 
 	public MtlComputeEncoder ComputeEncoder() => new(ObjC.Send(Handle, SelComputeEncoder));
+
+	public MtlComputeEncoder ComputeEncoder(MtlComputePass pass) => new(ObjC.Send(Handle, SelComputeEncoderWithDescriptor, pass.Handle));
 
 	public MtlBlitEncoder BlitEncoder() => new(ObjC.Send(Handle, SelBlitEncoder));
 

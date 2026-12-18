@@ -23,6 +23,16 @@ internal readonly unsafe struct MtlDevice(nint handle)
 	private static readonly nint SelNewBufferWithBytes = ObjC.Selector("newBufferWithBytes:length:options:");
 	private static readonly nint SelSupportsSampleCount = ObjC.Selector("supportsTextureSampleCount:");
 	private static readonly nint SelSupportsFamily = ObjC.Selector("supportsFamily:");
+	private static readonly nint SelSupportsCounterSampling = ObjC.Selector("supportsCounterSampling:");
+	private static readonly nint SelCounterSets = ObjC.Selector("counterSets");
+	private static readonly nint SelCount = ObjC.Selector("count");
+	private static readonly nint SelObjectAtIndex = ObjC.Selector("objectAtIndex:");
+	private static readonly nint SelIsEqualToString = ObjC.Selector("isEqualToString:");
+	private static readonly nint SelNewCounterSampleBuffer = ObjC.Selector("newCounterSampleBufferWithDescriptor:error:");
+	private static readonly nint SelSetCounterSet = ObjC.Selector("setCounterSet:");
+	private static readonly nint SelSetSampleCount = ObjC.Selector("setSampleCount:");
+	private static readonly nint SelSetStorageMode = ObjC.Selector("setStorageMode:");
+	private static readonly nint SelSampleTimestamps = ObjC.Selector("sampleTimestamps:gpuTimestamp:");
 
 	public nint Handle { get; } = handle;
 
@@ -48,6 +58,64 @@ internal readonly unsafe struct MtlDevice(nint handle)
 	/// every Mac GPU.
 	/// </summary>
 	public bool SupportsMirrorClampToEdge => SupportsFamily(Mtl.GpuFamily.Apple7) || SupportsFamily(Mtl.GpuFamily.Mac2);
+
+	/// <summary>Whether the device samples its counters at <paramref name="point"/>; false on a system too old to say.</summary>
+	public bool SupportsCounterSampling(Mtl.CounterSamplingPoint point) =>
+		ObjC.RespondsTo(Handle, SelSupportsCounterSampling) && ObjC.SendBool(Handle, SelSupportsCounterSampling, (nuint)point);
+
+	/// <summary>
+	/// The device's timestamp counter set (<c>MTLCommonCounterSetTimestamp</c>), held by the device; zero when it has none.
+	/// Call inside an autorelease pool.
+	/// </summary>
+	public nint TimestampCounterSet()
+	{
+		if (!ObjC.RespondsTo(Handle, SelCounterSets) || !NativeLibrary.TryLoad(MetalFramework, out var metal)
+			|| !NativeLibrary.TryGetExport(metal, "MTLCommonCounterSetTimestamp", out var name))
+			return 0;
+		var timestamp = *(nint*)name; // the export is the address of the NSString constant
+		var sets = ObjC.Send(Handle, SelCounterSets);
+		if (sets == 0)
+			return 0;
+		var count = ObjC.SendUInt(sets, SelCount);
+		for (nuint i = 0; i < count; i++)
+		{
+			var set = ObjC.Send(sets, SelObjectAtIndex, i);
+			if (ObjC.SendBool(ObjC.Send(set, SelName), SelIsEqualToString, timestamp))
+				return set;
+		}
+		return 0;
+	}
+
+	/// <summary>
+	/// A counter sample buffer of <paramref name="sampleCount"/> samples of <paramref name="counterSet"/>, owned, in shared
+	/// storage so the CPU resolves it; a zero handle, with Metal's reason in <paramref name="error"/>, when the device makes
+	/// none.
+	/// </summary>
+	public MtlCounterSampleBuffer NewCounterSampleBuffer(nint counterSet, int sampleCount, string label, out string? error)
+	{
+		var descriptor = ObjC.AllocInit(ObjC.Class("MTLCounterSampleBufferDescriptor"));
+		ObjC.SendVoid(descriptor, SelSetCounterSet, counterSet);
+		ObjC.SendVoid(descriptor, SelSetSampleCount, (nuint)sampleCount);
+		ObjC.SendVoid(descriptor, SelSetStorageMode, (nuint)Mtl.StorageMode.Shared);
+		ObjC.SetLabel(descriptor, label);
+		nint nsError = 0;
+		var buffer = ((delegate* unmanaged<nint, nint, nint, nint*, nint>)ObjC.MsgSend)(Handle, SelNewCounterSampleBuffer, descriptor, &nsError);
+		ObjC.Release(descriptor);
+		error = buffer == 0 ? ObjC.Describe(nsError) : null;
+		return new MtlCounterSampleBuffer(buffer);
+	}
+
+	/// <summary>
+	/// The CPU's clock, in nanoseconds, and the GPU's, in its own ticks, read together: two readings apart give the ratio
+	/// that turns GPU ticks into time. A reading can trap into the kernel, so it is taken sparingly.
+	/// </summary>
+	public void SampleTimestamps(out ulong cpuNanoseconds, out ulong gpuTicks)
+	{
+		ulong cpu, gpu;
+		((delegate* unmanaged<nint, nint, ulong*, ulong*, void>)ObjC.MsgSend)(Handle, SelSampleTimestamps, &cpu, &gpu);
+		cpuNanoseconds = cpu;
+		gpuTicks = gpu;
+	}
 
 	/// <summary>Compile Metal Shading Language source into a library, or throw with the compiler's message.</summary>
 	public nint NewLibrary(string source, string label)
