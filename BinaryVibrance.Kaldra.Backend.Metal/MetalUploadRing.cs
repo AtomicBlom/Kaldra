@@ -66,8 +66,11 @@ internal sealed class MetalUploadRing : IDisposable
 		var offset = (_head + Alignment - 1) & ~(Alignment - 1);
 		if (offset + length > buffer.Length)
 		{
+			// The new buffer is made before the old one is retired. If Metal refuses it, the exception leaves the slot as it
+			// was; retired first, the old buffer would be released at the slot's next Begin while the slot still used it.
+			var grown = Make(Math.Max(buffer.Length * 2, length + Alignment));
 			_retired[_slot].Add(buffer);
-			buffer = _buffers[_slot] = Make(Math.Max(buffer.Length * 2, length + Alignment));
+			buffer = _buffers[_slot] = grown;
 			offset = 0;
 		}
 		_head = offset + length;
