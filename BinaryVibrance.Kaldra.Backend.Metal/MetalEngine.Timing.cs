@@ -35,8 +35,8 @@ internal sealed partial class MetalEngine
 	private bool TimingActive => GpuTimingEnabled && _timestamps is not null;
 
 	// GPU timing takes the device's timestamp counter set, sampled at the boundaries of a pass's stages, which is how an
-	// Apple GPU samples (a Mac's AMD or Intel GPU samples between commands instead, which this backend doesn't), and the
-	// counter sample buffer made from it. Without any of them the engine can't time a pass, and says why.
+	// Apple GPU samples (a Mac's AMD or Intel GPU samples only between commands), and the counter sample buffer made from
+	// it. Without any of them the engine can't time a pass, and says why.
 	private void SetUpTiming()
 	{
 		var pool = ObjC.PushPool();
