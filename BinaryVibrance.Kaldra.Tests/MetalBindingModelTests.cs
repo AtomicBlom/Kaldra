@@ -82,17 +82,22 @@ public class MetalBindingModelTests
 	}
 
 	[Test]
-	public void A_depth_returned_bare_is_refused_and_one_in_a_struct_is_not()
+	[Arguments("SV_DEPTH")]
+	[Arguments("SV_DEPTHGREATEREQUAL")]
+	[Arguments("SV_DEPTHLESSEQUAL")]
+	public void A_depth_returned_bare_is_refused_and_one_in_a_struct_is_not(string semantic)
 	{
-		const string bare = """
-			{"parameters":[],"entryPoints":[{"name":"fragmentMain","stage":"fragment","result":{"semanticName":"SV_DEPTH","type":{"kind":"scalar","scalarType":"float32"}}}]}
-			""";
-		const string inStruct = """
-			{"parameters":[],"entryPoints":[{"name":"fragmentMain","stage":"fragment","result":{"type":{"kind":"struct","name":"DepthOut","fields":[{"name":"depth","semanticName":"SV_DEPTH","type":{"kind":"scalar","scalarType":"float32"}}]}}}]}
-			""";
+		// Slang's reflection, the semantic upper-cased as Slang reports it, for a fragment entry returning its depth bare and
+		// one returning it in a struct
+		var bare = """
+			{"parameters":[],"entryPoints":[{"name":"fragmentMain","stage":"fragment","result":{"semanticName":"SEMANTIC","type":{"kind":"scalar","scalarType":"float32"}}}]}
+			""".Replace("SEMANTIC", semantic, StringComparison.Ordinal);
+		var inStruct = """
+			{"parameters":[],"entryPoints":[{"name":"fragmentMain","stage":"fragment","result":{"type":{"kind":"struct","name":"DepthOut","fields":[{"name":"depth","semanticName":"SEMANTIC","type":{"kind":"scalar","scalarType":"float32"}}]}}}]}
+			""".Replace("SEMANTIC", semantic, StringComparison.Ordinal);
 
 		Should.Throw<MetalException>(() => MetalBindingModel.Parse(Encoding.UTF8.GetBytes(bare), ""))
-			.Message.ShouldContain("returns its depth bare");
+			.Message.ShouldContain($"returns its depth bare (': {semantic}'");
 		Should.NotThrow(() => MetalBindingModel.Parse(Encoding.UTF8.GetBytes(inStruct), ""));
 	}
 

@@ -171,22 +171,24 @@ internal sealed partial class MetalBindingModel
 		};
 	}
 
-	// Slang's Metal target writes a fragment entry's bare float returned as SV_Depth to colour 0, so the depth it means to
-	// write never reaches the depth target and nothing says so. Returned in a struct, it is written as depth.
+	// Slang's Metal target writes a fragment entry's bare float returned as a depth semantic (SV_Depth, or the conservative
+	// SV_DepthGreaterEqual and SV_DepthLessEqual) to colour 0, so the depth it means to write never reaches the depth target
+	// and nothing says so. Returned in a struct, it is written as depth.
 	private static void RejectBareDepthOutput(JsonElement root)
 	{
 		if (!root.TryGetProperty("entryPoints", out var entryPoints) || entryPoints.ValueKind != JsonValueKind.Array)
 			return;
 		foreach (var entry in entryPoints.EnumerateArray())
 		{
-			if (entry.TryGetProperty("result", out var result) && result.TryGetProperty("semanticName", out var semantic)
-				&& string.Equals(semantic.GetString(), "SV_DEPTH", StringComparison.OrdinalIgnoreCase))
-			{
-				var name = entry.TryGetProperty("name", out var n) ? n.GetString() : "?";
-				throw new MetalException(
-					$"Entry point '{name}' returns its depth bare (': SV_Depth' on the function), which Slang compiles for Metal as a colour output. " +
-					"Return a struct with a 'float depth : SV_Depth;' field instead.");
-			}
+			if (!entry.TryGetProperty("result", out var result) || !result.TryGetProperty("semanticName", out var semantic))
+				continue;
+			var semanticName = semantic.GetString();
+			if (semanticName is null || !semanticName.StartsWith("SV_DEPTH", StringComparison.OrdinalIgnoreCase))
+				continue;
+			var name = entry.TryGetProperty("name", out var n) ? n.GetString() : "?";
+			throw new MetalException(
+				$"Entry point '{name}' returns its depth bare (': {semanticName}' on the function), which Slang compiles for Metal as a colour output. " +
+				$"Return a struct with a 'float depth : {semanticName};' field instead.");
 		}
 	}
 
