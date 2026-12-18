@@ -8,6 +8,11 @@ namespace BinaryVibrance.Kaldra.Backend.Metal;
 /// engine has waited for the frame that last read it, so a write never lands under the GPU. A frame that outgrows its
 /// buffer moves to a bigger one, which the slot keeps; the old one is held until the slot comes round again, because a
 /// handle already given out for it may not have been encoded yet.
+/// <para>
+/// Releasing a retired buffer is safe only because nothing in the backend is keyed by a buffer's handle: Metal binds per
+/// draw, with no descriptor sets to cache. A released object's address can go to the next object made, so a cache keyed
+/// by handle could resolve to a different buffer, and would need the ring's buffers kept for the engine's life instead.
+/// </para>
 /// </summary>
 internal sealed class MetalUploadRing : IDisposable
 {
