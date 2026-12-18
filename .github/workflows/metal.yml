@@ -1,0 +1,80 @@
+name: Metal
+
+# Runs the engine's tests on a GitHub-hosted Mac, where the Metal backend is the one that registers: the GPU tests draw
+# offscreen on Metal, as they draw on Vulkan and DirectX 12 on Windows. Nothing else here has Metal to test against.
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: metal-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_VERSION: '11.0.100'
+  # Slang.Sdk packages slangc for Windows alone: this is the Slang release its version holds, from Slang itself.
+  SLANG_VERSION: '2025.13.2'
+  SLANG_SHA256: feffd9b440494d0c248ed313faddb3507531c010e466532810fb8a459620c418
+
+jobs:
+  tests:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check out VMASharp
+        run: git submodule update --init --recursive external/VMASharp
+
+      - name: Check out Vysara beside the engine
+        run: |
+          rm -rf ../Vysara
+          git clone --depth 1 https://github.com/AtomicBlom/Vysara.git ../Vysara
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Fetch slangc
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/slang.tar.gz" \
+            "https://github.com/shader-slang/slang/releases/download/v$SLANG_VERSION/slang-$SLANG_VERSION-macos-aarch64.tar.gz"
+          echo "$SLANG_SHA256  $RUNNER_TEMP/slang.tar.gz" | shasum -a 256 -c
+          mkdir "$RUNNER_TEMP/slang"
+          tar -xzf "$RUNNER_TEMP/slang.tar.gz" -C "$RUNNER_TEMP/slang"
+          "$RUNNER_TEMP/slang/bin/slangc" -version
+          # MSBuild reads the environment as properties, so the SDK tests' own builds find slangc too.
+          echo "SlangCompiler=$RUNNER_TEMP/slang/bin/slangc" >> "$GITHUB_ENV"
+
+      # nuget.config maps BinaryVibrance.* to GitHub Packages as well as nuget.org. Without a token GitHub Packages answers
+      # 401, and a restore that runs out of retries on it fails (NU1301) even though nuget.org has the package. Everything
+      # this build restores is on nuget.org (Vysara is built from the checkout beside it, not from its package), so the
+      # job leaves GitHub Packages out.
+      - name: Restore from nuget.org only
+        run: dotnet nuget disable source github --configfile nuget.config
+
+      # Signing DXIL takes Windows' DXC, which a Mac doesn't have, and the DirectX 12 backend never registers here, so no
+      # shader is compiled to DXIL. The repo's projects make DXIL by default (Directory.Build.props turns UseDirectX12 on),
+      # so it is turned off as a global property, and in the environment for the SDK tests' own builds.
+      - name: Build
+        env:
+          KaldraEmitDxil: 'false'
+        run: dotnet build BinaryVibrance.Kaldra.Tests -c Release -p:KaldraEmitDxil=false
+
+      - name: Test
+        env:
+          KaldraEmitDxil: 'false'
+        run: dotnet run --project BinaryVibrance.Kaldra.Tests -c Release --no-build
+
+      - name: Keep the test report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: metal-test-results
+          path: BinaryVibrance.Kaldra.Tests/bin/Release/net11.0/TestResults/
+          if-no-files-found: warn

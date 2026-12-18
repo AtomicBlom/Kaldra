@@ -1,3 +1,4 @@
+using BinaryVibrance.Kaldra.Assets;
 using BinaryVibrance.Kaldra.Backend.Metal.Interop;
 using BinaryVibrance.Kaldra.Core.Animation;
 using BinaryVibrance.Kaldra.Core.Diagnostics;
@@ -11,23 +12,30 @@ namespace BinaryVibrance.Kaldra.Backend.Metal;
 
 /// <summary>
 /// The Metal engine: the <see cref="EngineBase"/> that records the backend-neutral graph plan into Metal command
-/// buffers and presents into the host's <c>CAMetalLayer</c>. Metal tracks hazards between a queue's encoders itself, so,
-/// as on WebGPU, the plan's barriers are not emitted; only each attachment's load and store actions reach the render
-/// pass descriptors. Two frames are in flight: a frame slot's CPU-written buffers are rewritten only once the command
-/// buffer that last read them has completed.
+/// buffers and presents into the host's <c>CAMetalLayer</c>, or, offscreen, into textures of its own
+/// (<see cref="IMetalPresentTarget"/>). Metal tracks hazards between a queue's encoders itself, so, as on WebGPU, the
+/// plan's barriers are not emitted; only each attachment's load and store actions reach the render pass descriptors. Two
+/// frames are in flight: a frame slot's CPU-written buffers are rewritten only once the command buffer that last read
+/// them has completed.
 /// </summary>
 internal sealed partial class MetalEngine : EngineBase
 {
 	/// <summary>Frames the CPU may record ahead of the GPU.</summary>
 	private const int FrameSlots = 2;
 
-	/// <summary>The backbuffer's format: 8-bit sRGB, as the other backends present, so shaders write linear colour.</summary>
-	private const Mtl.PixelFormat BackbufferFormat = Mtl.PixelFormat.Bgra8UnormSrgb;
+	// What the frame draws into and a capture copies out of: linear half floats for HDR output, which this backend gives
+	// offscreen, sRGB bytes otherwise.
+	private Mtl.PixelFormat BackbufferFormat { get; }
+
+	/// <summary>Whether the frame is HDR: <see cref="EngineSettings.HdrOutput"/> asked for, on an offscreen surface.</summary>
+	internal bool HdrOutput { get; }
+
+	private CaptureLayout CaptureLayout => HdrOutput ? CaptureLayout.Rgba16Float : CaptureLayout.Bgra8;
 
 	private readonly MetalEngineSettings _settings;
 	private readonly MtlDevice _device;
 	private readonly nint _queue;
-	private readonly MetalLayer _layer;
+	private readonly IMetalPresentTarget _presentTarget;
 	private readonly MetalSamplerCache _samplers;
 	private readonly MetalMeshStore _meshes;
 	private readonly MetalTextureStore _textures;
@@ -39,14 +47,21 @@ internal sealed partial class MetalEngine : EngineBase
 	private readonly MtlCommandBuffer[] _inFlight = new MtlCommandBuffer[FrameSlots];
 	// Debug-group names as NSStrings, made once each, so a labelled frame allocates nothing.
 	private readonly Dictionary<string, nint> _labels = [];
+	private readonly AssetWatcher? _shaderWatcher;
 
 	private MetalTransientResources? _transients;
 	private MtlCommandBuffer _commandBuffer;
 	private nint _drawable;
+	// This frame's backbuffer, and the capture it is copied out for: the path, and the shared buffer the copy lands in.
+	private nint _backbuffer;
+	private string? _capturePath;
+	private MtlBuffer _captureBuffer;
 	private long _frame;
 	private int _slot;
 	private int _width;
 	private int _height;
+	// Whether the graph reads the backbuffer back, which a blit can do only from a drawable that isn't framebuffer-only.
+	private bool _readsBackbuffer;
 
 	// Texture updates made between frames: the texels, back to back, and where each update's lie. They are copied into the
 	// next frame's uploads and blitted at the start of its command buffer, so an update waits for no frame in flight.
@@ -54,7 +69,7 @@ internal sealed partial class MetalEngine : EngineBase
 	private byte[] _texelBytes = [];
 	private int _texelBytesUsed;
 
-	public MetalEngine(MetalSurface surface, int width, int height, MetalEngineSettings settings)
+	public MetalEngine(object surface, int width, int height, MetalEngineSettings settings)
 		: base(settings)
 	{
 		_settings = settings;
@@ -66,11 +81,18 @@ internal sealed partial class MetalEngine : EngineBase
 		_width = Math.Max(1, width);
 		_height = Math.Max(1, height);
 
-		_layer = new MetalLayer(surface.Layer);
-		_layer.SetDevice(_device);
-		_layer.SetPixelFormat(BackbufferFormat);
-		_layer.SetFramebufferOnly(true);
-		_layer.SetDrawableSize(_width, _height);
+		// A CAMetalLayer shows HDR only once it is set up for extended range, which this backend doesn't do, so a window is SDR.
+		HdrOutput = settings.HdrOutput && surface is OffscreenSurface;
+		if (settings.HdrOutput && !HdrOutput)
+			KaldraLog.Warning("[metal] HDR output is offscreen only on Metal; the layer is drawn in SDR.");
+		BackbufferFormat = HdrOutput ? Mtl.PixelFormat.Rgba16Float : Mtl.PixelFormat.Bgra8UnormSrgb;
+
+		_presentTarget = surface switch
+		{
+			MetalSurface layer => new MetalLayerPresentTarget(layer, _device, BackbufferFormat, _width, _height),
+			OffscreenSurface => new MetalOffscreenTarget(_device, BackbufferFormat, FrameSlots, _width, _height),
+			_ => throw new ArgumentException($"The Metal backend draws into a {nameof(MetalSurface)} or offscreen; got {surface.GetType().Name}.", nameof(surface)),
+		};
 
 		_samplers = new MetalSamplerCache(_device);
 		_meshes = new MetalMeshStore(_device);
@@ -91,6 +113,26 @@ internal sealed partial class MetalEngine : EngineBase
 			// Filtering a 32-bit float texture is an Apple7 feature; not every device the backend runs on has it.
 			Float32Filterable = false,
 		};
+
+		// Shader hot-reload, opt-in: an external process rewrites an app's loose .metal source or its .metal.json sidecar
+		// under ShaderDirectory, and the techniques that use it are rebuilt before the next frame records. Off by default.
+		if (settings.WatchShaderDirectory)
+		{
+			var source = new LayeredAssetSource(settings.ShaderDirectory);
+			_shaderWatcher = new AssetWatcher(source, [".metal", ".json"], debounceMs: 150);
+			_shaderWatcher.Changed += OnShaderArtifactChanged;
+			KaldraLog.Info($"watching shaders for hot-reload: {settings.ShaderDirectory}");
+		}
+	}
+
+	// Background-thread watcher callback: map the changed artifact back to its shader name and, if a technique uses it,
+	// queue it for the render thread to reload. No GPU work here.
+	private void OnShaderArtifactChanged(string leaf)
+	{
+		var shader = Path.GetFileNameWithoutExtension(leaf); // "gbuffer.metal" → "gbuffer"; "gbuffer.metal.json" → "gbuffer.metal"
+		if (shader.EndsWith(".metal", StringComparison.OrdinalIgnoreCase))
+			shader = shader[..^".metal".Length];
+		QueueShaderReload(shader);
 	}
 
 	public override string BackendName => "Metal";
@@ -147,7 +189,7 @@ internal sealed partial class MetalEngine : EngineBase
 	}
 
 	// A logical shader's Metal source (required) or reflection sidecar (absent for a shader that binds nothing): the
-	// engine's own are embedded here, an app's come through the host's ShaderResolver.
+	// engine's own are embedded here, an app's are under the settings' ShaderDirectory or come through its ShaderResolver.
 	private byte[]? ResolveShaderAsset(string name, string extension)
 	{
 		using var embedded = typeof(MetalEngine).Assembly.GetManifestResourceStream(EmbeddedShaderPrefix + name + extension);
@@ -157,12 +199,15 @@ internal sealed partial class MetalEngine : EngineBase
 			embedded.ReadExactly(bytes);
 			return bytes;
 		}
+		var path = Path.Combine(_settings.ShaderDirectory, name + extension);
+		if (File.Exists(path))
+			return File.ReadAllBytes(path);
 		var resolved = _settings.ShaderResolver?.Invoke(name + extension);
 		if (resolved is not null || extension != ".metal")
 			return resolved;
-		throw new MetalException(
-			$"Shader '{name}{extension}' not found: neither embedded ('{EmbeddedShaderPrefix}{name}{extension}') nor resolved by the host's ShaderResolver. " +
-			"Is the app built with KaldraEmitMetal?");
+		throw new ShaderAssetMissingException(name,
+			$"Shader '{name}{extension}' not found: neither embedded ('{EmbeddedShaderPrefix}{name}{extension}'), on disk ('{path}'), " +
+			$"nor by the settings' ShaderResolver ({(_settings.ShaderResolver is null ? "none set" : "it returned null")}). Is the app built with KaldraEmitMetal?");
 	}
 
 	protected override void ResetPipelineCaches()
@@ -197,7 +242,7 @@ internal sealed partial class MetalEngine : EngineBase
 		_width = Math.Max(1, width);
 		_height = Math.Max(1, height);
 		WaitIdle();
-		_layer.SetDrawableSize(_width, _height);
+		_presentTarget.Resize(_width, _height);
 		_transients?.Resize(_width, _height);
 		RebuildReadbacks();
 	}
@@ -285,11 +330,13 @@ internal sealed partial class MetalEngine : EngineBase
 
 	public override void Dispose()
 	{
+		_shaderWatcher?.Dispose(); // stop the hot-reload watcher before tearing the device down
 		WaitIdle();
 		ReleaseReadbacks();
 		_transients?.Dispose();
 		_uploads.Dispose();
 		_layerTargets.Dispose();
+		_presentTarget.Dispose();
 		_transients = null;
 		_context.Dispose();
 		foreach (var template in _templates.Values)

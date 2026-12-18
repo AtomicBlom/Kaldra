@@ -81,6 +81,8 @@ internal sealed partial class MetalBindingModel
 		var maxBuffer = -1;
 
 		using var doc = JsonDocument.Parse(reflectionJson);
+		RejectBareDepthOutput(doc.RootElement);
+
 		if (doc.RootElement.TryGetProperty("parameters", out var parameters) && parameters.ValueKind == JsonValueKind.Array)
 		{
 			var ordinal = 0;
@@ -167,6 +169,27 @@ internal sealed partial class MetalBindingModel
 			Reflection = ShaderReflection.FromBindings(neutral, ShaderBindingTarget.Metal),
 			ComparedBindings = comparedBindings,
 		};
+	}
+
+	// Slang's Metal target writes a fragment entry's bare float returned as a depth semantic (SV_Depth, or the conservative
+	// SV_DepthGreaterEqual and SV_DepthLessEqual) to colour 0, so the depth it means to write never reaches the depth target
+	// and nothing says so. Returned in a struct, it is written as depth.
+	private static void RejectBareDepthOutput(JsonElement root)
+	{
+		if (!root.TryGetProperty("entryPoints", out var entryPoints) || entryPoints.ValueKind != JsonValueKind.Array)
+			return;
+		foreach (var entry in entryPoints.EnumerateArray())
+		{
+			if (!entry.TryGetProperty("result", out var result) || !result.TryGetProperty("semanticName", out var semantic))
+				continue;
+			var semanticName = semantic.GetString();
+			if (semanticName is null || !semanticName.StartsWith("SV_DEPTH", StringComparison.OrdinalIgnoreCase))
+				continue;
+			var name = entry.TryGetProperty("name", out var n) ? n.GetString() : "?";
+			throw new MetalException(
+				$"Entry point '{name}' returns its depth bare (': {semanticName}' on the function), which Slang compiles for Metal as a colour output. " +
+				$"Return a struct with a 'float depth : {semanticName};' field instead.");
+		}
 	}
 
 	// A parameter's texture, sampler and buffer index: one "binding", or a "bindings" list for a combined texture-sampler.

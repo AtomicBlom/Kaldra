@@ -20,8 +20,16 @@ VsOut vertexMain(uint vertexId : SV_VertexID)
 	return output;
 }
 
-[shader("fragment")]
-float fragmentMain(VsOut input) : SV_Depth
+// The depth goes out in a struct: Slang's Metal target writes a bare float returned as SV_Depth to colour 0 instead.
+struct DepthOut
 {
-	return input.uv.x;
+	float depth : SV_Depth;
+};
+
+[shader("fragment")]
+DepthOut fragmentMain(VsOut input)
+{
+	DepthOut output;
+	output.depth = input.uv.x;
+	return output;
 }

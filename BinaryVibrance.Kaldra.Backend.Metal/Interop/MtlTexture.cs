@@ -5,6 +5,8 @@ internal readonly unsafe struct MtlTexture(nint handle)
 {
 	private static readonly nint SelReplaceRegion = ObjC.Selector("replaceRegion:mipmapLevel:slice:withBytes:bytesPerRow:bytesPerImage:");
 
+	private static readonly nint SelIsFramebufferOnly = ObjC.Selector("isFramebufferOnly");
+
 	public nint Handle { get; } = handle;
 
 	/// <summary>Write one 2D level of a CPU-visible (shared) texture. Unordered with the GPU: the caller makes sure no
@@ -16,6 +18,10 @@ internal readonly unsafe struct MtlTexture(nint handle)
 			((delegate* unmanaged<nint, nint, Mtl.Region, nuint, nuint, byte*, nuint, nuint, void>)ObjC.MsgSend)(
 				Handle, SelReplaceRegion, region, (nuint)level, (nuint)slice, p, (nuint)bytesPerRow, (nuint)(bytesPerRow * height));
 	}
+
+	/// <summary>Whether the texture can only be drawn into: a layer's drawable is, unless the layer was told otherwise. A
+	/// blit can't copy out of one.</summary>
+	public bool IsFramebufferOnly => ((delegate* unmanaged<nint, nint, byte>)ObjC.MsgSend)(Handle, SelIsFramebufferOnly) != 0;
 
 	public void Release() => ObjC.Release(Handle);
 }

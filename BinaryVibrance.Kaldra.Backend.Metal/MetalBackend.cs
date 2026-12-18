@@ -36,16 +36,14 @@ public sealed class MetalBackend : IRenderBackend
 	{
 		ArgumentNullException.ThrowIfNull(surface);
 		ArgumentNullException.ThrowIfNull(settings);
-		if (surface is OffscreenSurface)
-			throw new NotSupportedException("The Metal backend has no offscreen path: it presents into a CAMetalLayer.");
-		if (surface is not MetalSurface metalSurface)
-			throw new ArgumentException($"The Metal backend needs a {nameof(MetalSurface)} (the host's CAMetalLayer); got {surface.GetType().Name}.", nameof(surface));
+		if (surface is not (MetalSurface or OffscreenSurface))
+			throw new ArgumentException($"The Metal backend needs a {nameof(MetalSurface)} (the host's CAMetalLayer) or Surface.Offscreen; got {surface.GetType().Name}.", nameof(surface));
 
 		if (settings is not MetalEngineSettings metalSettings)
 		{
 			metalSettings = new MetalEngineSettings();
 			settings.CopyBaseSettingsTo(metalSettings);
 		}
-		return new MetalEngine(metalSurface, width, height, metalSettings);
+		return new MetalEngine(surface, width, height, metalSettings);
 	}
 }

@@ -61,6 +61,6 @@ knows which Backspace or Enter is a key it already sent. `GCKeyboard` reports ke
 
 Pointers (a trackpad's or mouse's cursor and buttons) and game controllers.
 
-The Metal backend draws meshes, compute and draw lists (and so Vysara UI), but has no offscreen path, GPU timing or HDR
-output, and the frame after a capture is requested (`RequestCapture`) throws. Touches, the Apple Pencil, the on-screen and
+The Metal backend draws meshes, compute and draw lists (and so Vysara UI), and takes captures (`RequestCapture`), but has
+no GPU timing, and draws the layer in SDR: its HDR output is offscreen only. Touches, the Apple Pencil, the on-screen and
 hardware keyboards, the safe area and the clipboard are there.
