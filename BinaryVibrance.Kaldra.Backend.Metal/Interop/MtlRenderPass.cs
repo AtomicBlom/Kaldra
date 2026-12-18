@@ -11,6 +11,12 @@ internal readonly struct MtlRenderPass(nint handle)
 	private static readonly nint SelDepthAttachment = ObjC.Selector("depthAttachment");
 	private static readonly nint SelObjectAtIndex = ObjC.Selector("objectAtIndexedSubscript:");
 	private static readonly nint DescriptorClass = ObjC.Class("MTLRenderPassDescriptor");
+	private static readonly nint SelSampleBufferAttachments = ObjC.Selector("sampleBufferAttachments");
+	private static readonly nint SelSetSampleBuffer = ObjC.Selector("setSampleBuffer:");
+	private static readonly nint SelSetStartOfVertexSampleIndex = ObjC.Selector("setStartOfVertexSampleIndex:");
+	private static readonly nint SelSetEndOfVertexSampleIndex = ObjC.Selector("setEndOfVertexSampleIndex:");
+	private static readonly nint SelSetStartOfFragmentSampleIndex = ObjC.Selector("setStartOfFragmentSampleIndex:");
+	private static readonly nint SelSetEndOfFragmentSampleIndex = ObjC.Selector("setEndOfFragmentSampleIndex:");
 
 	public nint Handle { get; } = handle;
 
@@ -20,6 +26,21 @@ internal readonly struct MtlRenderPass(nint handle)
 	public Attachment Color(int index) => new(ObjC.Send(ObjC.Send(Handle, SelColorAttachments), SelObjectAtIndex, (nuint)index));
 
 	public Attachment Depth => new(ObjC.Send(Handle, SelDepthAttachment));
+
+	/// <summary>
+	/// Sample the GPU's timestamp into <paramref name="sampleBuffer"/> as the pass's vertex stage starts and as its fragment
+	/// stage ends, each at its index, or not at all at <see cref="Mtl.CounterDontSample"/>. The two stage boundaries
+	/// between are not sampled.
+	/// </summary>
+	public void SampleTimestamps(nint sampleBuffer, nuint startOfVertex, nuint endOfFragment)
+	{
+		var attachment = ObjC.Send(ObjC.Send(Handle, SelSampleBufferAttachments), SelObjectAtIndex, (nuint)0);
+		ObjC.SendVoid(attachment, SelSetSampleBuffer, sampleBuffer);
+		ObjC.SendVoid(attachment, SelSetStartOfVertexSampleIndex, startOfVertex);
+		ObjC.SendVoid(attachment, SelSetEndOfVertexSampleIndex, Mtl.CounterDontSample);
+		ObjC.SendVoid(attachment, SelSetStartOfFragmentSampleIndex, Mtl.CounterDontSample);
+		ObjC.SendVoid(attachment, SelSetEndOfFragmentSampleIndex, endOfFragment);
+	}
 
 	/// <summary>One attachment of a render pass: colour (<c>MTLRenderPassColorAttachmentDescriptor</c>) or depth.</summary>
 	internal readonly unsafe struct Attachment(nint handle)
