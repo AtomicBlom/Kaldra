@@ -191,6 +191,22 @@ internal static class Mtl
 		PerInstance = 2,
 	}
 
+	/// <summary>MTLCounterSamplingPoint: where a device can sample its counters.</summary>
+	public enum CounterSamplingPoint : ulong
+	{
+		AtStageBoundary = 0,
+		AtDrawBoundary = 1,
+		AtDispatchBoundary = 2,
+		AtTileDispatchBoundary = 3,
+		AtBlitBoundary = 4,
+	}
+
+	/// <summary>MTLCounterDontSample: the sample index that takes no sample.</summary>
+	public static readonly nuint CounterDontSample = nuint.MaxValue;
+
+	/// <summary>MTLCounterErrorValue: what a resolved sample holds when the GPU could not take it.</summary>
+	public const ulong CounterErrorValue = ulong.MaxValue;
+
 	[StructLayout(LayoutKind.Sequential)]
 	public struct ClearColor(double red, double green, double blue, double alpha)
 	{
@@ -237,6 +253,14 @@ internal static class Mtl
 		public nuint Width = width;
 		public nuint Height = height;
 		public nuint Depth = depth;
+	}
+
+	/// <summary>Foundation's NSRange: a run of <see cref="Length"/> items from <see cref="Location"/>.</summary>
+	[StructLayout(LayoutKind.Sequential)]
+	public struct NSRange(nuint location, nuint length)
+	{
+		public nuint Location = location;
+		public nuint Length = length;
 	}
 
 	/// <summary>CGSize: a CAMetalLayer's drawable size, in pixels.</summary>

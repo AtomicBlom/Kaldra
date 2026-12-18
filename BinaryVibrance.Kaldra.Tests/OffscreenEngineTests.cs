@@ -160,6 +160,7 @@ public class OffscreenEngineTests
 			throw new TUnit.Core.Exceptions.SkipTestException("No GPU backend is available on this box (Backends.Available is empty).");
 
 		var failures = new List<string>();
+		var timed = 0;
 
 		foreach (var backend in Backends.Available)
 		{
@@ -168,6 +169,7 @@ public class OffscreenEngineTests
 			if (!engine.GpuTimingEnabled)
 				continue; // this device cannot time its queue; Capabilities.GpuTiming says so and the test above pins that
 
+			timed++;
 			engine.DefineTechnique("probe", new TechniqueDescriptor("probe", HasFragmentPush: true));
 
 			var graph = RenderGraph.Define(g =>
@@ -206,6 +208,11 @@ public class OffscreenEngineTests
 		}
 
 		failures.ShouldBeEmpty("GPU timing failures:\n  " + string.Join("\n  ", failures));
+
+		// A box none of whose backends can time (a GPU with no timestamp counters) would otherwise pass having timed nothing.
+		if (timed == 0)
+			throw new TUnit.Core.Exceptions.SkipTestException(
+				$"No available backend can time its passes ({string.Join(", ", Backends.Available.Select(b => b.Name))}: Capabilities.GpuTiming is false).");
 	}
 
 	[Test]

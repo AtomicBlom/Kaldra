@@ -160,7 +160,7 @@ internal sealed partial class MetalRenderContext(MetalEngine engine, RecordValid
 			depth.SetLoadAction(Mtl.LoadAction.Load);
 			depth.SetStoreAction(Mtl.StoreAction.Unknown);
 		}
-		_encoder = engine.CommandBuffer.RenderEncoder(descriptor);
+		_encoder = engine.OpenRenderEncoder(descriptor);
 		_encoderIsLayer = false;
 		SetArea(_scope.Width, _scope.Height);
 	}
@@ -174,7 +174,7 @@ internal sealed partial class MetalRenderContext(MetalEngine engine, RecordValid
 		color.SetLoadAction(Mtl.LoadAction.Clear);
 		color.SetClearColor(new Mtl.ClearColor(0, 0, 0, 0));
 		color.SetStoreAction(Mtl.StoreAction.Store);
-		_encoder = engine.CommandBuffer.RenderEncoder(descriptor);
+		_encoder = engine.OpenRenderEncoder(descriptor);
 		_encoderIsLayer = true;
 		SetArea(_scope.Width, _scope.Height);
 	}
