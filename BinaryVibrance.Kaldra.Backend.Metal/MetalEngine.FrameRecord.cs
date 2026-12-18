@@ -12,6 +12,12 @@ internal sealed partial class MetalEngine
 {
 	protected override void RenderFrame(FrameInputs inputs)
 	{
+		// The drawable is presented straight from the command buffer, and nothing copies it out for a capture.
+		if (CapturePath is not null)
+		{
+			CapturePath = null;
+			throw new NotSupportedException("Frame capture is not implemented on the Metal backend.");
+		}
 		DrainShaderReloads();
 		ServicePendingUploads();
 		if (Graph is null || _transients is null)
@@ -20,6 +26,7 @@ internal sealed partial class MetalEngine
 		_slot = (int)(_frame % FrameSlots);
 		WaitForSlot(_slot);
 		_uploads.Begin(_slot);
+		_layerTargets.BeginFrame();
 
 		// What Metal hands back autoreleased this frame (the command buffer, its encoders, the drawable, the pass
 		// descriptors) is freed when this pool drains, rather than whenever the host's run loop next drains its own.
@@ -34,8 +41,11 @@ internal sealed partial class MetalEngine
 			}
 			_transients.SetBackbuffer(MetalLayer.DrawableTexture(_drawable));
 			_commandBuffer = MtlCommandBuffer.From(_queue);
+			FlushTexelWrites();
 			_context.BeginFrame(inputs.DeltaSeconds, inputs.Time, _slot);
 			RecordAndSubmitFrame();
+			// A frame abandoned part-way commits nothing, so its texture updates stay for the next one.
+			ForgetTexelWrites();
 			_frame++;
 		}
 		finally
@@ -166,17 +176,9 @@ internal sealed partial class MetalEngine
 		_context.EndPass();
 	}
 
-	// The drawable is presented by the command buffer (SubmitFrame). A capture would copy it out first, which this
-	// backend does not do: the request is dropped, with a warning the first time.
-	protected override void FinishFrame()
-	{
-		if (CapturePath is null)
-			return;
-		if (!_warnedCapture)
-			KaldraLog.Warning("[metal] Frame capture is not implemented on the Metal backend; the request is dropped.");
-		_warnedCapture = true;
-		CapturePath = null;
-	}
+	// The drawable is presented by the command buffer (SubmitFrame), and a capture request is refused before the frame
+	// records (RenderFrame), so nothing is left to do here.
+	protected override void FinishFrame() { }
 
 	protected override void BeginLabel(string name)
 	{

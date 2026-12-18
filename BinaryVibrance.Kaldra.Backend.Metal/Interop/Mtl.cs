@@ -155,6 +155,13 @@ internal static class Mtl
 		ClampToBorderColor = 5,
 	}
 
+	// MTLGPUFamily, an NSInteger enum: the families the backend asks a device about.
+	public enum GpuFamily : long
+	{
+		Apple7 = 1007,
+		Mac2 = 2002,
+	}
+
 	public enum CommandBufferStatus : ulong
 	{
 		NotEnqueued = 0,

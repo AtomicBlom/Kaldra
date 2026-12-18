@@ -184,12 +184,16 @@ internal sealed partial class MetalRenderContext
 			BindTexture(bindings.StorageImages[nextImage++], transients.Texture(handle.Id).Texture.Handle);
 		}
 
+		// The constant buffers the technique declares take the pass's .Reads Constants in order, as on the other backends.
+		// One the pass doesn't read would be bound to zeros, so the dispatch is refused instead.
+		if (bindings.UniformBuffers.Length > _constantsCount)
+			throw new InvalidOperationException($"Metal: compute technique '{technique}' declares {bindings.UniformBuffers.Length} constant buffer(s) but its pass .Reads {_constantsCount}; the pass must .Reads each one the technique reads.");
 		var readOnly = 0;
 		for (var b = 0; b < bindings.StorageBuffers.Length; b++)
 			if (bindings.StorageBufferReadOnly[b])
 				readOnly++;
 		if (readOnly > _storageCount)
-			throw new MetalException($"Compute technique '{technique}' declares {readOnly} read-only storage buffer(s) but its pass .Reads {_storageCount}; the pass must .Reads each one the technique reads.");
+			throw new InvalidOperationException($"Metal: compute technique '{technique}' declares {readOnly} read-only storage buffer(s) but its pass .Reads {_storageCount}; the pass must .Reads each one the technique reads.");
 		if (readOnly > 0)
 			template.Reflected.CheckPassStorage(technique, _pass!, readOnlyOnly: true);
 		template.Reflected.CheckDispatchStorage(technique, storage);

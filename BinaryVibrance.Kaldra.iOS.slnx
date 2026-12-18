@@ -1,7 +1,8 @@
 <Solution>
-  <!-- The iOS half of Kaldra: the iOS host, the sample that runs on it, and the engine layers they reference. Kept separate
-       from BinaryVibrance.Kaldra.slnx so the ios workload stays off the desktop build, but present here so Roslyn tooling can
-       load and analyse them. -->
+  <!-- The iOS half of Kaldra: the iOS host and the engine layers it references. Kept separate from BinaryVibrance.Kaldra.slnx
+       so the ios workload stays off the desktop build, but present here so Roslyn tooling can load and analyse them. The
+       sample that runs on it, samples/HelloTriangle, is in BinaryVibrance.Kaldra.slnx and builds for iOS with
+       -p:KaldraTriangleIOS=true. -->
   <Project Path="BinaryVibrance.Kaldra.Assets/BinaryVibrance.Kaldra.Assets.csproj" />
   <Project Path="BinaryVibrance.Kaldra.Backend.Metal/BinaryVibrance.Kaldra.Backend.Metal.csproj" />
   <Project Path="BinaryVibrance.Kaldra.Core/BinaryVibrance.Kaldra.Core.csproj" />

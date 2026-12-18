@@ -1,3 +1,4 @@
+using BinaryVibrance.Kaldra.Core.Diagnostics;
 using BinaryVibrance.Kaldra.Core.Hosting;
 
 using Foundation;
@@ -11,9 +12,16 @@ namespace BinaryVibrance.Kaldra.Hosting.iOS;
 /// </summary>
 internal sealed class IOSHostControl(KaldraViewController controller) : IHostControl
 {
+	private bool _warnedExit;
+
+	// iOS gives an app no way to leave: only the user does that, and Apple turns down an app that ends itself. The request
+	// is turned down out loud, the first time, so an app that asks knows why it is still running.
 	public void RequestExit()
 	{
-		// iOS gives an app no way to leave: only the user does that, and Apple turns down an app that ends itself.
+		if (_warnedExit)
+			return;
+		_warnedExit = true;
+		KaldraLog.Warning("[ios] An app can't close itself on iOS; only the user closes it. The exit request is ignored.");
 	}
 
 	public float DisplayScale => controller.DisplayScale;

@@ -4,7 +4,7 @@ The Slang-side contract: what a shader must declare so Kaldra's backends can bin
 
 [`api-vocabulary.md`](api-vocabulary.md) documents the C# surface. This is the other half — the part written in `.slang` — and until now it lived only in backend source comments, which is a poor place for a contract app authors have to satisfy.
 
-One source compiles to **SPIR-V** (Vulkan), **signed DXIL** (DirectX 12), and **WGSL** (WebGPU). The targets number their bindings differently, so a shader numbers none of them: Slang does, per target, and each backend binds by what that target's reflection says (§2). What the targets still disagree about is quarantined in one file — `BinaryVibrance.Kaldra.Shaders/Shaders/kaldra_platform.module.slang` — behind a macro, and the same file holds the clip-space helpers every shader that builds a clip position by hand should use.
+One source compiles to **SPIR-V** (Vulkan), **signed DXIL** (DirectX 12), **WGSL** (WebGPU), and **Metal Shading Language** (Metal). The targets number their bindings differently, so a shader numbers none of them: Slang does, per target, and each backend binds by what that target's reflection says (§2). What the targets still disagree about is quarantined in one file — `BinaryVibrance.Kaldra.Shaders/Shaders/kaldra_platform.module.slang` — behind a macro, and the same file holds the clip-space helpers every shader that builds a clip position by hand should use.
 
 ---
 
@@ -14,7 +14,7 @@ One source compiles to **SPIR-V** (Vulkan), **signed DXIL** (DirectX 12), and **
 
 | Macro | Purpose |
 |---|---|
-| `KALDRA_PUSH_CONSTANT` | Marks the small inline scalar block. `[[vk::push_constant]]` for SPIR-V/DXIL; lowers to an ordinary `uniform` for WGSL, which has no push constants. |
+| `KALDRA_PUSH_CONSTANT` | Marks the small inline scalar block. `[[vk::push_constant]]` for SPIR-V/DXIL; lowers to an ordinary `uniform` for WGSL, which has no push constants, and for Metal, which has none either, marked so the Metal backend can find it (§10). |
 | `KALDRA_FULLSCREEN_POS(uv)` | Clip position for a fullscreen triangle fabricated from `SV_VertexID`, given its 0..2 uv (uv row 0 at the top). |
 | `KALDRA_CLIP_POS(xy)` | Clip position for a position authored in −1..1 with y running down the target, the way a uv does (−1 the top row) — the same job as above for a shader that isn't fullscreen-shaped. |
 | `KALDRA_OVERLAY_POS(px, scale, translate)` | Clip position for a 2D overlay/UI vertex in surface pixels (top-left origin), given the pixel→−1..1 push `(2/w, 2/h, −1, −1)`. |
@@ -37,7 +37,7 @@ import "kaldra_depth.module.slang";
 float3 kaldraWorldFromDepth(float4x4 inverseViewProjection, float2 uv, float depth);
 ```
 
-**Functions are imported, never included.** `#include` pastes a file into the shader, so a function in an included file is compiled in the shader's own scope, where the shader's names hide the built-ins the function calls: a shader with a `ConstantBuffer` named `mul` turns the function's `mul(...)` into a call on that buffer, and fails to compile. An imported module resolves its names in its own scope, and still sees the compile's defines (`KALDRA_WGSL` among them). That is why `kaldra_platform.module.slang` holds macros only. Import a module by its file name, in quotes: the unquoted `import kaldra_depth;` looks for `kaldra_depth.slang`. The `.module.slang` suffix is what keeps a shared file from being compiled as a shader of its own, and what makes editing it recompile the shaders that use it.
+**Functions are imported, never included.** `#include` pastes a file into the shader, so a function in an included file is compiled in the shader's own scope, where the shader's names hide the built-ins the function calls: a shader with a `ConstantBuffer` named `mul` turns the function's `mul(...)` into a call on that buffer, and fails to compile. An imported module resolves its names in its own scope, and still sees the compile's defines (`KALDRA_WGSL` and `KALDRA_METAL` among them). That is why `kaldra_platform.module.slang` holds macros only. Import a module by its file name, in quotes: the unquoted `import kaldra_depth;` looks for `kaldra_depth.slang`. The `.module.slang` suffix is what keeps a shared file from being compiled as a shader of its own, and what makes editing it recompile the shaders that use it.
 
 The uv is the pixel's centre, top-left origin: what a fullscreen pass interpolates from `KALDRA_FULLSCREEN_POS`, or `(pixel + 0.5) / size` in compute. Read the depth with a nearest technique (`depthMap.Sample(uv).r`, or `SampleLevel(uv, 0)` in compute); depth runs 0..1 on every backend, so it needs no conversion.
 
@@ -54,7 +54,7 @@ float4 fragmentMain(VsOut input) : SV_Target
 }
 ```
 
-> **Invariant:** `kaldra_platform.module.slang` is the only shader in the repository containing an `#ifdef KALDRA_WGSL`. If you find yourself writing one, the macro you need is missing — add it there rather than branching in place. `grep -rl KALDRA_WGSL --include=*.slang` should return exactly that one file.
+> **Invariant:** `kaldra_platform.module.slang` is the only shader in the repository containing an `#ifdef KALDRA_WGSL` or a `KALDRA_METAL` conditional. If you find yourself writing one, the macro you need is missing — add it there rather than branching in place. `grep -rlE "KALDRA_(WGSL|METAL)" --include=*.slang` should return exactly that one file.
 
 ---
 
@@ -75,6 +75,7 @@ Slang numbers them for each target in declaration order: SPIR-V bindings in one 
 | SPIR-V | `<name>.json` | each descriptor at its reflected binding (§3) |
 | DXIL | `<name>.dxil.json` | each root parameter at its reflected register (§4) |
 | WGSL | `<name>.wgsl.json` | each bind-group entry at its reflected binding (§6) |
+| Metal | `<name>.metal.json` | each texture, sampler and buffer at its reflected index (§10) |
 
 What a shader does state is **order**. A pass's inputs fill a technique's slots kind by kind in declaration order: its `k`-th sampled input goes to the `k`-th `Sampler2D` declared, its `k`-th storage buffer to the `k`-th buffer, and its uniform slots are filled as §5 says. So a module that every lit shader includes declares its resources before the shader's own, and they come first in every pass that draws with it.
 
@@ -126,7 +127,7 @@ The binding is **positional, never by name**, for draws and dispatches alike: a 
 
 Slang assigns WGSL bindings in declaration order, a combined `Sampler2D` taking **two** (texture + sampler), and the WebGPU backend recovers the real assignments from the emitted WGSL and its sidecar.
 
-The three sidecars are *different index spaces for the same source*. A `ShaderReflection` records which one it holds, and building a Vulkan or DirectX 12 layout from a WGSL reflection throws rather than producing a layout that looks plausible and binds the wrong things.
+The four sidecars are *different index spaces for the same source*. A `ShaderReflection` records which one it holds, and building a Vulkan or DirectX 12 layout from a WGSL reflection throws rather than producing a layout that looks plausible and binds the wrong things.
 
 Consequences worth knowing: WGSL has no push constants (`KALDRA_PUSH_CONSTANT` becomes a uniform), and vertex-input locations may be permuted relative to stream order, which is why the backend parses them rather than assuming.
 
@@ -187,3 +188,11 @@ A technique has one or the other, so the same bytes are offered to both channels
 The uniform route is not uncapped: it is a real buffer, but a buffer of the size the shader declared, and reflection reports that size. Pushing more than the target holds is an error, on either route — as is pushing when the technique declares no block *and* the pass's `.Reads` have already filled every constant buffer it reflects, which leaves the bytes nowhere to go. All three cases used to be silent (truncated, or dropped entirely); they now throw `TechniqueMismatchException` naming the pass, the technique, and both counts.
 
 One thing the check cannot do: a constant buffer's reflected size includes padding to its 16-byte rows, so a push that *fits* is not thereby laid out the way the shader reads it. Getting the size right does not excuse §7's advice about packing loose scalars into a `float4`.
+
+## 10. Metal: indices from the Metal source
+
+Slang compiles the module to Metal Shading Language source, which the device compiles when a technique is defined, so building an app needs no Mac. Metal numbers textures, samplers and buffers each from 0, and Slang gives every entry point the module's whole parameter list at the same indices, so one set of indices serves the vertex, fragment and compute stages alike. A combined `Sampler2D` takes a texture index and a sampler index.
+
+Metal has no push constants either. Under `KALDRA_METAL`, `KALDRA_PUSH_CONSTANT` is a `uniform` carrying a `KaldraPushConstant` attribute, which the sidecar reports; Slang gathers it into a `GlobalParams` buffer, and the backend reads that buffer's index from the source. Any other bare global uniform would land in the same buffer, so the backend refuses one when the technique is defined.
+
+A texture read by comparison (`Sampler2DShadow`, `SamplerCubeShadow` and their arrays) comes out as a `depth2d` or `depthcube`, which is how the backend knows what a `SampleCompare` technique compares. Vertex inputs keep the `[[vk::location(n)]]` their author gave them, as `[[attribute(n)]]`, and the backend matches them to the technique's streams as the other backends do. `MetalBindingModelTests` holds every test shader's Metal bindings, comparison reads, entry points, threadgroup sizes and vertex inputs to its SPIR-V's.
