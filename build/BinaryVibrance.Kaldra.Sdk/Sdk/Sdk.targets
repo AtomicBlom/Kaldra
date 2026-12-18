@@ -20,11 +20,20 @@
   <PropertyGroup>
     <_KaldraTargetsAndroid Condition="'$(TargetFramework)' != '' and '$([MSBuild]::GetTargetPlatformIdentifier($(TargetFramework)))' == 'android'">true</_KaldraTargetsAndroid>
     <_KaldraTargetsAndroid Condition="'$(_KaldraTargetsAndroid)' == ''">false</_KaldraTargetsAndroid>
+    <!-- iOS (and iPadOS, the same target framework) likewise, but on Metal alone, with embedded shaders compiled to Metal
+         source, hosted by BinaryVibrance.Kaldra.Hosting.iOS. -->
+    <_KaldraTargetsIOS Condition="'$(TargetFramework)' != '' and '$([MSBuild]::GetTargetPlatformIdentifier($(TargetFramework)))' == 'ios'">true</_KaldraTargetsIOS>
+    <_KaldraTargetsIOS Condition="'$(_KaldraTargetsIOS)' == ''">false</_KaldraTargetsIOS>
   </PropertyGroup>
-  <PropertyGroup Condition="'$(_KaldraTargetsAndroid)' == 'true'">
+  <PropertyGroup Condition="'$(_KaldraTargetsAndroid)' == 'true' or '$(_KaldraTargetsIOS)' == 'true'">
     <UseDirectX12>false</UseDirectX12>
     <KaldraEmitDxil>false</KaldraEmitDxil>
     <KaldraShaderOutputMode Condition="'$(_KaldraShaderOutputModeDefaulted)' == 'true'">Embed</KaldraShaderOutputMode>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(_KaldraTargetsIOS)' == 'true'">
+    <UseVulkan>false</UseVulkan>
+    <UseMetal>true</UseMetal>
+    <KaldraEmitMetal>true</KaldraEmitMetal>
   </PropertyGroup>
 
   <Import Project="$(MSBuildThisFileDirectory)..\Kaldra.Shaders.targets" />
@@ -92,6 +101,10 @@
     <ProjectReference Condition="'$(_KaldraFromSource)' == 'true'" Include="$(_KaldraRepoRoot)BinaryVibrance.Kaldra.Backend.DirectX12\BinaryVibrance.Kaldra.Backend.DirectX12.csproj" />
     <PackageReference Condition="'$(_KaldraFromSource)' != 'true'" Include="BinaryVibrance.Kaldra.Backend.DirectX12" Version="$(KaldraPackageVersion)" />
   </ItemGroup>
+  <ItemGroup Condition="'$(UseMetal)' == 'true' and '$(_KaldraTargetsBrowser)' != 'true'">
+    <ProjectReference Condition="'$(_KaldraFromSource)' == 'true'" Include="$(_KaldraRepoRoot)BinaryVibrance.Kaldra.Backend.Metal\BinaryVibrance.Kaldra.Backend.Metal.csproj" />
+    <PackageReference Condition="'$(_KaldraFromSource)' != 'true'" Include="BinaryVibrance.Kaldra.Backend.Metal" Version="$(KaldraPackageVersion)" />
+  </ItemGroup>
   <ItemGroup Condition="'$(UseWebGPU)' == 'true'">
     <ProjectReference Condition="'$(_KaldraFromSource)' == 'true'" Include="$(_KaldraRepoRoot)BinaryVibrance.Kaldra.Backend.WebGPU\BinaryVibrance.Kaldra.Backend.WebGPU.csproj" />
     <PackageReference Condition="'$(_KaldraFromSource)' != 'true'" Include="BinaryVibrance.Kaldra.Backend.WebGPU" Version="$(KaldraPackageVersion)" />
@@ -135,7 +148,7 @@
     KaldraApplication.Run resolve a host (each self-registers via a module initializer), so an app writes only its
     KaldraApplication + one KaldraApplication.Run(...) line, no platform bootstrap.
   -->
-  <ItemGroup Condition="'$(_KaldraTargetsBrowser)' != 'true' and '$(_KaldraTargetsAndroid)' != 'true' and '$(UseKaldraHost)' != 'false'">
+  <ItemGroup Condition="'$(_KaldraTargetsBrowser)' != 'true' and '$(_KaldraTargetsAndroid)' != 'true' and '$(_KaldraTargetsIOS)' != 'true' and '$(UseKaldraHost)' != 'false'">
     <ProjectReference Condition="'$(_KaldraFromSource)' == 'true'" Include="$(_KaldraRepoRoot)BinaryVibrance.Kaldra.Hosting.Desktop\BinaryVibrance.Kaldra.Hosting.Desktop.csproj" />
     <PackageReference Condition="'$(_KaldraFromSource)' != 'true'" Include="BinaryVibrance.Kaldra.Hosting.Desktop" Version="$(KaldraPackageVersion)" />
   </ItemGroup>
@@ -143,6 +156,12 @@
     <ProjectReference Condition="'$(_KaldraFromSource)' == 'true'" Include="$(_KaldraRepoRoot)BinaryVibrance.Kaldra.Hosting.Android\BinaryVibrance.Kaldra.Hosting.Android.csproj" />
     <PackageReference Condition="'$(_KaldraFromSource)' != 'true'" Include="BinaryVibrance.Kaldra.Hosting.Android" Version="$(KaldraPackageVersion)" />
   </ItemGroup>
+  <ItemGroup Condition="'$(_KaldraTargetsIOS)' == 'true' and '$(UseKaldraHost)' != 'false'">
+    <ProjectReference Condition="'$(_KaldraFromSource)' == 'true'" Include="$(_KaldraRepoRoot)BinaryVibrance.Kaldra.Hosting.iOS\BinaryVibrance.Kaldra.Hosting.iOS.csproj" />
+  </ItemGroup>
+  <Target Name="_KaldraCheckIOSApp" BeforeTargets="CoreCompile" Condition="'$(_KaldraTargetsIOS)' == 'true' and '$(UseKaldraHost)' != 'false'">
+    <Error Condition="'$(_KaldraFromSource)' != 'true'" Text="Kaldra's iOS host isn't packaged yet. Build the app against Kaldra's source." />
+  </Target>
   <ItemGroup Condition="'$(_KaldraTargetsBrowser)' == 'true' and '$(UseWebGPU)' == 'true' and '$(UseKaldraHost)' != 'false'">
     <ProjectReference Condition="'$(_KaldraFromSource)' == 'true'" Include="$(_KaldraRepoRoot)BinaryVibrance.Kaldra.Hosting.Web\BinaryVibrance.Kaldra.Hosting.Web.csproj" />
     <PackageReference Condition="'$(_KaldraFromSource)' != 'true'" Include="BinaryVibrance.Kaldra.Hosting.Web" Version="$(KaldraPackageVersion)" />
@@ -166,11 +185,14 @@
     fetches it all before the app loads, but for the items listed with Load="OnDemand", which it fetches when the app
     reads them (KaldraApplication.ReadContentAsync).
   -->
-  <ItemGroup Condition="'$(_KaldraTargetsBrowser)' != 'true' and '$(_KaldraTargetsAndroid)' != 'true'">
+  <ItemGroup Condition="'$(_KaldraTargetsBrowser)' != 'true' and '$(_KaldraTargetsAndroid)' != 'true' and '$(_KaldraTargetsIOS)' != 'true'">
     <Content Include="@(KaldraContent)" Link="content\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup Condition="'$(_KaldraTargetsAndroid)' == 'true'">
     <AndroidAsset Include="@(KaldraContent)" Link="Assets\%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(_KaldraTargetsIOS)' == 'true'">
+    <BundleResource Include="@(KaldraContent)" Link="content\%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
   <!-- As the default shell's files are (BinaryVibrance.Kaldra.Hosting.Web.props): linked under wwwroot, they're static web
        assets at the page's root -->
@@ -249,7 +271,8 @@ using (var sha = SHA256.Create())
   <PropertyGroup Condition="'$(UseKaldraHost)' != 'false'">
     <_KaldraHostType Condition="'$(_KaldraTargetsBrowser)' == 'true' and '$(UseWebGPU)' == 'true'">BinaryVibrance.Kaldra.Hosting.Web.WebAppHost</_KaldraHostType>
     <_KaldraHostType Condition="'$(_KaldraTargetsAndroid)' == 'true'">BinaryVibrance.Kaldra.Hosting.Android.AndroidAppHost</_KaldraHostType>
-    <_KaldraHostType Condition="'$(_KaldraTargetsBrowser)' != 'true' and '$(_KaldraTargetsAndroid)' != 'true'">BinaryVibrance.Kaldra.Hosting.Desktop.DesktopAppHost</_KaldraHostType>
+    <_KaldraHostType Condition="'$(_KaldraTargetsIOS)' == 'true'">BinaryVibrance.Kaldra.Hosting.iOS.IOSAppHost</_KaldraHostType>
+    <_KaldraHostType Condition="'$(_KaldraTargetsBrowser)' != 'true' and '$(_KaldraTargetsAndroid)' != 'true' and '$(_KaldraTargetsIOS)' != 'true'">BinaryVibrance.Kaldra.Hosting.Desktop.DesktopAppHost</_KaldraHostType>
   </PropertyGroup>
 
   <Target Name="_KaldraGenerateHostBootstrap" BeforeTargets="CoreCompile" Condition="'$(_KaldraHostType)' != ''">
@@ -277,6 +300,7 @@ using (var sha = SHA256.Create())
   <PropertyGroup>
     <_KaldraBackendBootstrapCalls Condition="'$(UseVulkan)' == 'true' and '$(_KaldraTargetsBrowser)' != 'true'">$(_KaldraBackendBootstrapCalls)System.Runtime.CompilerServices.RuntimeHelpers.RunModuleConstructor(typeof(BinaryVibrance.Kaldra.Backend.Vulkan.VulkanBackend).Module.ModuleHandle)%3B </_KaldraBackendBootstrapCalls>
     <_KaldraBackendBootstrapCalls Condition="'$(UseDirectX12)' == 'true' and '$(_KaldraTargetsBrowser)' != 'true'">$(_KaldraBackendBootstrapCalls)System.Runtime.CompilerServices.RuntimeHelpers.RunModuleConstructor(typeof(BinaryVibrance.Kaldra.Backend.DirectX12.DirectX12Backend).Module.ModuleHandle)%3B </_KaldraBackendBootstrapCalls>
+    <_KaldraBackendBootstrapCalls Condition="'$(UseMetal)' == 'true' and '$(_KaldraTargetsBrowser)' != 'true'">$(_KaldraBackendBootstrapCalls)System.Runtime.CompilerServices.RuntimeHelpers.RunModuleConstructor(typeof(BinaryVibrance.Kaldra.Backend.Metal.MetalBackend).Module.ModuleHandle)%3B </_KaldraBackendBootstrapCalls>
     <_KaldraBackendBootstrapCalls Condition="'$(UseWebGPU)' == 'true'">$(_KaldraBackendBootstrapCalls)System.Runtime.CompilerServices.RuntimeHelpers.RunModuleConstructor(typeof(BinaryVibrance.Kaldra.Backend.WebGPU.WebGpuBackend).Module.ModuleHandle)%3B </_KaldraBackendBootstrapCalls>
   </PropertyGroup>
 

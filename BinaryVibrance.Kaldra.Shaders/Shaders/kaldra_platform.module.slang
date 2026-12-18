@@ -1,5 +1,5 @@
 // Per-target macros, and the clip-space helpers every target shares. The same Slang source compiles to SPIR-V, DXIL,
-// and WGSL.
+// WGSL and Metal.
 //
 // Macros only. A shader #includes this file, so anything else declared here would be compiled inside that shader, where
 // the shader's own names hide the built-ins a function body calls (a ConstantBuffer named `mul` turns every mul() into a
@@ -7,14 +7,22 @@
 // kaldra_depth.module.slang: a module resolves its names in its own scope.
 //
 // Resources name no binding, slot or register. Slang gives each target its own numbers in declaration order, written to
-// a reflection sidecar per target (<name>.json, .dxil.json, .wgsl.json), and every backend binds by what that sidecar
-// says: Vulkan by SPIR-V binding, DirectX 12 by register (its root signature built at them), WebGPU by WGSL binding.
+// a reflection sidecar per target (<name>.json, .dxil.json, .wgsl.json, .metal.json), and every backend binds by what
+// that sidecar says: Vulkan by SPIR-V binding, DirectX 12 by register (its root signature built at them), WebGPU by WGSL
+// binding, Metal by texture, sampler and buffer index.
 // What a pass supplies fills a shader's slots in declaration order, kind by kind (sampled textures, storage buffers,
 // uniform buffers), so declaration order is the one thing a shader states.
 //
 // The push-constant block is the exception: WGSL has none, so KALDRA_WGSL lowers it to an ordinary uniform parameter.
+// Metal has none either: KALDRA_METAL makes it a uniform too, which Slang gathers into a GlobalParams buffer, and marks it
+// with an attribute the sidecar carries (userAttribs), which is how the Metal backend tells it from any other uniform.
+// The attribute's declaration is the one thing here that is not a macro; its name is one no shader will use.
 #ifdef KALDRA_WGSL
 #define KALDRA_PUSH_CONSTANT uniform
+#elif defined(KALDRA_METAL)
+[__AttributeUsage(_AttributeTargets.Var)]
+struct KaldraPushConstantAttribute {};
+#define KALDRA_PUSH_CONSTANT [KaldraPushConstant] uniform
 #else
 #define KALDRA_PUSH_CONSTANT [[vk::push_constant]]
 #endif

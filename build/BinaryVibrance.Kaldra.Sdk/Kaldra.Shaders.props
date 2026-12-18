@@ -30,6 +30,12 @@
          block into an ordinary uniform), so the SPIR-V reflection JSON cannot be reused for layout. -->
     <KaldraEmitWgsl Condition="'$(KaldraEmitWgsl)' == '' And '$(UseWebGPU)' == 'true'">true</KaldraEmitWgsl>
     <KaldraEmitWgsl Condition="'$(KaldraEmitWgsl)' == ''">false</KaldraEmitWgsl>
+    <!-- Also emit Metal Shading Language source (for the Metal backend), with its own reflection sidecar
+         (<name>.metal.json): Metal numbers textures, samplers and buffers each from 0, and the push-constant block is
+         an ordinary buffer there, marked by an attribute -DKALDRA_METAL puts on it. One .metal per shader, every entry
+         point in it. The device compiles it when a technique is defined, so no Mac is needed to build. -->
+    <KaldraEmitMetal Condition="'$(KaldraEmitMetal)' == '' And '$(UseMetal)' == 'true'">true</KaldraEmitMetal>
+    <KaldraEmitMetal Condition="'$(KaldraEmitMetal)' == ''">false</KaldraEmitMetal>
 
     <!-- In Content mode, embed the WGSL (and its sidecar) in the assembly rather than copying it loose: for a library
          whose shaders an app picks up, which in the browser it can only do from the library's own assembly. -->
@@ -38,6 +44,10 @@
     <!-- In Content mode, also embed the SPIR-V (and its reflection sidecar) in the assembly, keeping the loose copies:
          for a library whose shaders an Android app picks up, which it can only do from the library's own assembly. -->
     <KaldraEmbedSpirv Condition="'$(KaldraEmbedSpirv)' == ''">false</KaldraEmbedSpirv>
+
+    <!-- In Content mode, also embed the Metal source (and its sidecar) in the assembly, keeping the loose copies: for a
+         library whose shaders an iOS app picks up, which it can only do from the library's own assembly. -->
+    <KaldraEmbedMetal Condition="'$(KaldraEmbedMetal)' == ''">false</KaldraEmbedMetal>
 
     <!-- Directory of shared cross-project shader files: kaldra_platform.module.slang, the header shaders #include (the
          per-target macros: KALDRA_PUSH_CONSTANT, the fullscreen and clip-space positions), and kaldra_depth.module.slang, the

@@ -1,0 +1,97 @@
+name: iOS
+
+# Builds HelloTriangle for an iPhone or iPad on a GitHub-hosted Mac, where Apple's linker is: runs it in an iPad simulator
+# and keeps a picture of its screen, and makes an unsigned .ipa of it for a real one. Whoever installs the .ipa signs it,
+# with their own Apple account.
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The ios workload is made for one version of Xcode, so these move together.
+  DOTNET_VERSION: '11.0.100'
+  WORKLOAD_VERSION: '11.0.100.1'
+  XCODE: /Applications/Xcode_27.2.app
+  # Slang.Sdk packages slangc for Windows alone: this is the Slang release its version holds, from Slang itself.
+  SLANG_VERSION: '2025.13.2'
+  SLANG_SHA256: feffd9b440494d0c248ed313faddb3507531c010e466532810fb8a459620c418
+
+jobs:
+  triangle:
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check out VMASharp
+        run: git submodule update --init --recursive external/VMASharp
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Choose Xcode
+        run: sudo xcode-select -s "$XCODE" && xcodebuild -version
+
+      - name: Install the ios workload
+        run: dotnet workload install ios --version "$WORKLOAD_VERSION"
+
+      - name: Fetch slangc
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/slang.tar.gz" \
+            "https://github.com/shader-slang/slang/releases/download/v$SLANG_VERSION/slang-$SLANG_VERSION-macos-aarch64.tar.gz"
+          echo "$SLANG_SHA256  $RUNNER_TEMP/slang.tar.gz" | shasum -a 256 -c
+          mkdir "$RUNNER_TEMP/slang"
+          tar -xzf "$RUNNER_TEMP/slang.tar.gz" -C "$RUNNER_TEMP/slang"
+          "$RUNNER_TEMP/slang/bin/slangc" -version
+          echo "SLANGC=$RUNNER_TEMP/slang/bin/slangc" >> "$GITHUB_ENV"
+
+      - name: Build for the simulator
+        run: >
+          dotnet build samples/HelloTriangle -c Release -r iossimulator-arm64
+          -p:KaldraTriangleIOS=true -p:SlangCompiler="$SLANGC"
+
+      - name: Run in an iPad simulator
+        run: |
+          mkdir -p artifacts
+          app=$(find samples/HelloTriangle/bin/Release/net11.0-ios/iossimulator-arm64 -name '*.app' -maxdepth 1)
+          test -n "$app"
+          id=com.atomicblom.kaldra.hellotriangle
+          ipad=$(xcrun simctl create kaldra-ipad 'iPad (A16)')
+          xcrun simctl boot "$ipad"
+          xcrun simctl bootstatus "$ipad" -b
+          xcrun simctl install "$ipad" "$app"
+          xcrun simctl launch --console "$ipad" "$id" > artifacts/simulator.log 2>&1 &
+          for _ in $(seq 60); do
+            grep -qE 'Kaldra ran its first frame|Kaldra failed' artifacts/simulator.log && break
+            sleep 2
+          done
+          sleep 3
+          xcrun simctl io "$ipad" screenshot artifacts/simulator.png || true
+          cat artifacts/simulator.log
+          grep -q 'Kaldra ran its first frame' artifacts/simulator.log
+          ! grep -q 'Kaldra failed' artifacts/simulator.log
+
+      - name: Build the .ipa for a device
+        run: |
+          dotnet publish samples/HelloTriangle -c Release -r ios-arm64 \
+            -p:KaldraTriangleIOS=true -p:SlangCompiler="$SLANGC" -p:EnableCodeSigning=false
+          find samples/HelloTriangle/bin -name '*.ipa' -exec cp {} artifacts/HelloTriangle-unsigned.ipa \;
+          unzip -l artifacts/HelloTriangle-unsigned.ipa
+
+      - name: Keep the picture, the log and the .ipa
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: hello-triangle-ios
+          path: artifacts/
+          if-no-files-found: warn

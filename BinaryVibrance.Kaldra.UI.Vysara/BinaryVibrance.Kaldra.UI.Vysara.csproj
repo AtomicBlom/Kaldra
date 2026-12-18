@@ -22,6 +22,9 @@
     <!-- And the SPIR-V, embedded under the same prefix, for an Android app: an APK has no shader folder, so the Vulkan
          backend reads it from this assembly. The loose copies stay for the desktop. -->
     <KaldraEmbedSpirv>true</KaldraEmbedSpirv>
+    <!-- And Metal source, embedded under the same prefix, for an iOS app: its bundle has no shader folder either. -->
+    <KaldraEmitMetal>true</KaldraEmitMetal>
+    <KaldraEmbedMetal>true</KaldraEmbedMetal>
   </PropertyGroup>
 
   <PropertyGroup Label="NuGet">
