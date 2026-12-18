@@ -12,14 +12,16 @@
 
   Android's package (BinaryVibrance.Kaldra.Hosting.Android) needs the android workload; -SkipAndroid leaves it out.
 
-  -VysaraFromPackage packs a release: Vysara is left out, and the Vysara adapter is built against Vysara's released
-  package at the version Directory.Packages.props pins (VysaraSource none), so its dependency is on a Vysara that was
-  released rather than one at this version. .github/workflows/publish.yml packs this way.
+  -VysaraFromPackage packs to publish: Vysara is left out, and the Vysara adapter is built against Vysara's published
+  package at the version Directory.Packages.props pins (VysaraSource none), so its dependency is on a Vysara that
+  Vysara published rather than one at this version. .github/workflows/publish.yml packs this way. A pin that is only
+  on GitHub Packages (one of Vysara's test builds) restores through nuget.config's source there, with GITHUB_TOKEN set
+  to a token that can read packages.
 
 .EXAMPLE
   pwsh tools/pack-local.ps1                                  # 0.0.0-local into artifacts/packages
   pwsh tools/pack-local.ps1 -Version 0.2.0-split.1 -Output D:\feeds\kaldra
-  pwsh tools/pack-local.ps1 -Version 0.2.0 -VysaraFromPackage   # a release, on Vysara's released package
+  pwsh tools/pack-local.ps1 -Version 0.2.0 -VysaraFromPackage   # to publish, on Vysara's published package
 #>
 param(
 	[string]$Version = "0.0.0-local",

@@ -5,8 +5,9 @@ name: Publish NuGet packages
 # then .ci.<run>). A v* tag publishes the release to nuget.org, versioned by the tag (v0.2.0 packs 0.2.0). A dispatch
 # packs without publishing.
 #
-# The Vysara adapter is built against Vysara's released package, at the version Directory.Packages.props pins
-# (-VysaraFromPackage), so its dependency names a Vysara that exists. Release that Vysara first, then move the pin.
+# The Vysara adapter is built against Vysara's package, at the version Directory.Packages.props pins
+# (-VysaraFromPackage), so its dependency names a Vysara that exists. A test build may pin one of Vysara's test builds
+# on GitHub Packages; a release refuses any Vysara that isn't on nuget.org. Release that Vysara first, then move the pin.
 on:
   push:
     branches: [master]
@@ -50,6 +51,22 @@ jobs:
           else { $version = (dotnet msbuild BinaryVibrance.Kaldra.Core/BinaryVibrance.Kaldra.Core.csproj -getProperty:Version).Trim() + ".ci.${{ github.run_number }}" }
           Write-Host "Packing $version"
           "VERSION=$version" >> $env:GITHUB_ENV
+
+      # A release's Vysara adapter depends on the pinned Vysara, and nuget.org is all a release's consumers read: a pin
+      # that is only on GitHub Packages, one of Vysara's test builds, would publish a package that can't restore
+      - name: Check that a release pins a released Vysara
+        if: env.RELEASE == 'true'
+        shell: pwsh
+        run: |
+          $pins = (dotnet msbuild BinaryVibrance.Kaldra.UI.Vysara/BinaryVibrance.Kaldra.UI.Vysara.csproj -p:VysaraSource=none -getItem:PackageVersion | ConvertFrom-Json).Items.PackageVersion
+          $vysara = ($pins | Where-Object Identity -eq 'BinaryVibrance.Vysara').Version
+          $index = Invoke-RestMethod https://api.nuget.org/v3-flatcontainer/binaryvibrance.vysara/index.json -SkipHttpErrorCheck -StatusCodeVariable status
+          if ($status -notin 200, 404) { throw "nuget.org answered $status for BinaryVibrance.Vysara's versions." }
+          $released = if ($status -eq 200) { $index.versions } else { @() }
+          if ($released -notcontains $vysara.ToLowerInvariant()) {
+            throw "Directory.Packages.props pins BinaryVibrance.Vysara $vysara, which isn't on nuget.org. Release that Vysara, then move the pin to it."
+          }
+          Write-Host "BinaryVibrance.Vysara $vysara is on nuget.org"
 
       # Generate LLM orientation files before packing (llms.txt is included in BinaryVibrance.Kaldra.Core's package)
       - name: Generate LLM docs
