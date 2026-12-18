@@ -1,4 +1,5 @@
 using BinaryVibrance.Kaldra.Backend.Metal;
+using BinaryVibrance.Kaldra.Core.Diagnostics;
 using BinaryVibrance.Kaldra.Core.Hosting;
 
 using CoreAnimation;
@@ -70,7 +71,7 @@ internal sealed class KaldraViewController : UIViewController
 		{
 			if (_engine is null)
 			{
-				BringUpEngine(view, width, height);
+				BringUpEngine(view, window.Screen, width, height);
 			}
 			else
 			{
@@ -131,7 +132,7 @@ internal sealed class KaldraViewController : UIViewController
 		_app.SetFocus(active);
 	}
 
-	private void BringUpEngine(KaldraMetalView view, int width, int height)
+	private void BringUpEngine(KaldraMetalView view, UIScreen screen, int width, int height)
 	{
 		_app.SetArgs(_args);
 		var options = _app.ReadOptions();
@@ -140,6 +141,11 @@ internal sealed class KaldraViewController : UIViewController
 		var settings = new MetalEngineSettings { ShaderResolver = EmbeddedShaders.Resolve };
 		options.EngineSettings.CopyBaseSettingsTo(settings);
 		settings.PreferredBackend = "Metal";
+		if (settings.HdrOutput && !CanShowHdr(screen))
+		{
+			KaldraLog.Warning("[ios] HDR output was asked for, but this screen can't show extended dynamic range, which takes headroom above SDR white and iOS 16; presenting SDR.");
+			settings.HdrOutput = false;
+		}
 
 		_engine = new MetalBackend().Create(new MetalSurface(view.MetalLayer.Handle), width, height, settings);
 		Log($"Kaldra running on {_engine.DeviceName} ({_engine.BackendName}) at {width}x{height}, display scale {DisplayScale:0.##}");
@@ -147,6 +153,12 @@ internal sealed class KaldraViewController : UIViewController
 		_app.Load(_engine, new IOSHostControl(this));
 		_app.Resize(width, height);
 	}
+
+	// Whether the screen can show more than SDR white, as the desktop host asks whether the window's monitor is in HDR: a
+	// layer can present extended range on any screen, and one with no headroom clips everything above SDR white. The
+	// potential headroom is the brightest the screen can show over SDR white, a property of iOS 16, before which a layer
+	// shows no extended range at all.
+	private static bool CanShowHdr(UIScreen screen) => OperatingSystem.IsIOSVersionAtLeast(16) && screen.PotentialEdrHeadroom > 1;
 
 	private void ReportSafeArea()
 	{

@@ -31,6 +31,7 @@ internal static unsafe class ObjC
 	private static readonly nint SelUtf8String = Selector("UTF8String");
 	private static readonly nint SelInitWithBytes = Selector("initWithBytes:length:encoding:");
 	private static readonly nint SelLocalizedDescription = Selector("localizedDescription");
+	private static readonly nint SelRespondsToSelector = Selector("respondsToSelector:");
 	private static readonly nint NSStringClass = Class("NSString");
 
 	private const nuint NSUTF8StringEncoding = 4;
@@ -94,6 +95,13 @@ internal static unsafe class ObjC
 
 	public static bool SendBool(nint receiver, nint selector, nuint a) =>
 		((delegate* unmanaged<nint, nint, nuint, byte>)MsgSend)(receiver, selector, a) != 0;
+
+	/// <summary>
+	/// Whether <paramref name="receiver"/> answers <paramref name="selector"/>: how a caller tells a property the running
+	/// system's version of a class has from one it doesn't, where sending the message would end the process.
+	/// </summary>
+	public static bool RespondsTo(nint receiver, nint selector) =>
+		((delegate* unmanaged<nint, nint, nint, byte>)MsgSend)(receiver, SelRespondsToSelector, selector) != 0;
 
 	public static nint Retain(nint obj) => obj == 0 ? 0 : Send(obj, SelRetain);
 

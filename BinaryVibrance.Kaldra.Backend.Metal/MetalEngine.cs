@@ -23,14 +23,16 @@ internal sealed partial class MetalEngine : EngineBase
 	/// <summary>Frames the CPU may record ahead of the GPU.</summary>
 	private const int FrameSlots = 2;
 
-	// What the frame draws into and a capture copies out of: linear half floats for HDR output, which this backend gives
-	// offscreen, sRGB bytes otherwise.
-	private Mtl.PixelFormat BackbufferFormat { get; }
+	// What the frame draws into and a capture copies out of: linear half floats for HDR output, sRGB bytes otherwise.
+	private Mtl.PixelFormat BackbufferFormat => _presentTarget.Format;
 
-	/// <summary>Whether the frame is HDR: <see cref="EngineSettings.HdrOutput"/> asked for, on an offscreen surface.</summary>
-	internal bool HdrOutput { get; }
+	/// <summary>
+	/// Whether the frame is HDR: <see cref="EngineSettings.HdrOutput"/> asked for, and granted by the present target, which
+	/// is always so offscreen and, on a layer, where the system can show extended dynamic range.
+	/// </summary>
+	internal bool HdrOutput => _presentTarget.HdrActive;
 
-	private CaptureLayout CaptureLayout => HdrOutput ? CaptureLayout.Rgba16Float : CaptureLayout.Bgra8;
+	private CaptureLayout CaptureLayout => MetalFormatMapping.CaptureLayoutOf(BackbufferFormat);
 
 	private readonly MetalEngineSettings _settings;
 	private readonly MtlDevice _device;
@@ -81,18 +83,15 @@ internal sealed partial class MetalEngine : EngineBase
 		_width = Math.Max(1, width);
 		_height = Math.Max(1, height);
 
-		// A CAMetalLayer shows HDR only once it is set up for extended range, which this backend doesn't do, so a window is SDR.
-		HdrOutput = settings.HdrOutput && surface is OffscreenSurface;
-		if (settings.HdrOutput && !HdrOutput)
-			KaldraLog.Warning("[metal] HDR output is offscreen only on Metal; the layer is drawn in SDR.");
-		BackbufferFormat = HdrOutput ? Mtl.PixelFormat.Rgba16Float : Mtl.PixelFormat.Bgra8UnormSrgb;
-
+		// The present target settles the backbuffer's format, and whether HDR output was granted.
 		_presentTarget = surface switch
 		{
-			MetalSurface layer => new MetalLayerPresentTarget(layer, _device, BackbufferFormat, _width, _height),
-			OffscreenSurface => new MetalOffscreenTarget(_device, BackbufferFormat, FrameSlots, _width, _height),
+			MetalSurface layer => new MetalLayerPresentTarget(layer, _device, settings.HdrOutput, _width, _height),
+			OffscreenSurface => new MetalOffscreenTarget(_device, settings.HdrOutput, FrameSlots, _width, _height),
 			_ => throw new ArgumentException($"The Metal backend draws into a {nameof(MetalSurface)} or offscreen; got {surface.GetType().Name}.", nameof(surface)),
 		};
+
+		KaldraLog.Info($"[metal] backbuffer format={BackbufferFormat}, hdr={HdrOutput}");
 
 		_samplers = new MetalSamplerCache(_device);
 		_meshes = new MetalMeshStore(_device);
