@@ -40,4 +40,11 @@ public enum InputEventKind : byte
 
 	/// <summary>A touch contact changed (<see cref="InputEvent.Phase"/> carries the lifecycle phase).</summary>
 	Touch,
+
+	/// <summary>
+	/// The pointer is at <see cref="InputEvent.X"/>/<see cref="InputEvent.Y"/> without having moved there this frame: no
+	/// <see cref="InputSnapshot.PointerDelta"/>. The layer stack sends it to the layers below a mouse block as it lifts, so
+	/// that what moved while they couldn't see it doesn't come to them as one move.
+	/// </summary>
+	PointerPlace,
 }

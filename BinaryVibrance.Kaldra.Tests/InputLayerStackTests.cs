@@ -1,3 +1,4 @@
+using System.Numerics;
 using BinaryVibrance.Kaldra.Input;
 
 namespace BinaryVibrance.Kaldra.Tests;
@@ -81,6 +82,32 @@ public class InputLayerStackTests
 		stack.Resolve([]);
 		recorder.Down.ShouldBeTrue();
 		recorder.Pressed.ShouldBeTrue();
+	}
+
+	[Test]
+	public void The_pointer_moving_under_a_mouse_block_is_no_move_to_the_layers_below_when_it_lifts()
+	{
+		var stack = new InputLayerStack();
+		var blocker = new ToggleBlocker(InputDevice.Mouse);
+		stack.Push(new KeyRecorder(Key.A));   // bottom — the game, turning by the pointer's delta
+		stack.Push(blocker);                  // top — a UI holding a drag
+
+		stack.Resolve([InputEvent.PointerMove(100f, 100f)]);
+		blocker.Blocking = true;
+		stack.Resolve([InputEvent.PointerMove(400f, 250f)]);
+		stack.Resolve([InputEvent.PointerMove(900f, 300f)]);
+		var output = stack.Output;
+		output.PointerPosition.ShouldBe(new Vector2(100f, 100f));   // it saw none of that
+
+		// The drag ends: the game has the pointer where it is, not 800 pixels of turn in one frame
+		blocker.Blocking = false;
+		output = stack.Resolve([]);
+		output.PointerPosition.ShouldBe(new Vector2(900f, 300f));
+		output.PointerDelta.ShouldBe(Vector2.Zero);
+
+		// And it moves from there
+		output = stack.Resolve([InputEvent.PointerMove(910f, 305f)]);
+		output.PointerDelta.ShouldBe(new Vector2(10f, 5f));
 	}
 
 	[Test]
