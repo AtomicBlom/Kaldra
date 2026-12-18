@@ -10,16 +10,21 @@ namespace BinaryVibrance.Kaldra.Backend.Metal;
 internal sealed class MetalOffscreenTarget : IMetalPresentTarget
 {
 	private readonly MtlDevice _device;
-	private readonly Mtl.PixelFormat _format;
 	private readonly MtlTexture[] _textures;
 
-	public MetalOffscreenTarget(MtlDevice device, Mtl.PixelFormat format, int slots, int width, int height)
+	public MetalOffscreenTarget(MtlDevice device, bool hdr, int slots, int width, int height)
 	{
 		_device = device;
-		_format = format;
+		HdrActive = hdr;
+		Format = MetalFormatMapping.Backbuffer(hdr);
 		_textures = new MtlTexture[slots];
 		Create(width, height);
 	}
+
+	public Mtl.PixelFormat Format { get; }
+
+	/// <summary>True when HDR output was asked for: with no display to show it on, half floats are all it takes.</summary>
+	public bool HdrActive { get; }
 
 	public bool Acquire(int slot, bool readable, out MetalFrameImage image)
 	{
@@ -38,7 +43,7 @@ internal sealed class MetalOffscreenTarget : IMetalPresentTarget
 
 	private void Create(int width, int height)
 	{
-		var descriptor = MtlTextureDescriptor.Create(Mtl.TextureType.Type2D, _format, width, height,
+		var descriptor = MtlTextureDescriptor.Create(Mtl.TextureType.Type2D, Format, width, height,
 			Mtl.TextureUsage.RenderTarget | Mtl.TextureUsage.ShaderRead, Mtl.StorageMode.Private);
 		for (var i = 0; i < _textures.Length; i++)
 		{

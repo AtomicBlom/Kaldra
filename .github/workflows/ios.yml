@@ -1,8 +1,9 @@
 name: iOS
 
-# Builds HelloTriangle for an iPhone or iPad on a GitHub-hosted Mac, where Apple's linker is: runs it in an iPad simulator
-# and keeps a picture of its screen, and makes an unsigned .ipa of it for a real one. Whoever installs the .ipa signs it,
-# with their own Apple account.
+# Builds the samples that run on an iPhone or iPad on a GitHub-hosted Mac, where Apple's linker is: HelloTriangle, the
+# smallest app, and HelloUI, a Vysara page whose text box takes the on-screen and hardware keyboards. Runs each in an iPad
+# simulator and keeps a picture of its screen, and makes an unsigned .ipa of each for a real one. Whoever installs an .ipa
+# signs it, with their own Apple account.
 on:
   push:
     branches: [master]
@@ -26,14 +27,40 @@ env:
   SLANG_SHA256: feffd9b440494d0c248ed313faddb3507531c010e466532810fb8a459620c418
 
 jobs:
-  triangle:
+  sample:
+    name: ${{ matrix.sample }}
     runs-on: xcode-27
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - sample: HelloTriangle
+            switch: KaldraTriangleIOS
+            bundle-id: com.atomicblom.kaldra.hellotriangle
+            artifact: hello-triangle-ios
+          - sample: HelloUI
+            switch: KaldraHelloUIIOS
+            bundle-id: com.atomicblom.kaldra.helloui
+            artifact: hello-ui-ios
+            vysara: true
+    env:
+      SAMPLE: ${{ matrix.sample }}
+      SAMPLE_SWITCH: ${{ matrix.switch }}
+      BUNDLE_ID: ${{ matrix.bundle-id }}
     steps:
       - uses: actions/checkout@v7
 
       - name: Check out VMASharp
         run: git submodule update --init --recursive external/VMASharp
+
+      # Vysara, the UI library HelloUI is written in, from a checkout beside this one (../Vysara, where
+      # build/Vysara.Source.props looks): its main branch.
+      - name: Check out Vysara beside the engine
+        if: matrix.vysara
+        run: |
+          rm -rf ../Vysara
+          git clone --depth 1 https://github.com/AtomicBlom/Vysara.git ../Vysara
 
       - uses: actions/setup-dotnet@v5
         with:
@@ -57,20 +84,19 @@ jobs:
 
       - name: Build for the simulator
         run: >
-          dotnet build samples/HelloTriangle -c Release -r iossimulator-arm64
-          -p:KaldraTriangleIOS=true -p:SlangCompiler="$SLANGC"
+          dotnet build "samples/$SAMPLE" -c Release -r iossimulator-arm64
+          "-p:$SAMPLE_SWITCH=true" -p:SlangCompiler="$SLANGC"
 
       - name: Run in an iPad simulator
         run: |
           mkdir -p artifacts
-          app=$(find samples/HelloTriangle/bin/Release/net11.0-ios/iossimulator-arm64 -name '*.app' -maxdepth 1)
+          app=$(find "samples/$SAMPLE/bin/Release/net11.0-ios/iossimulator-arm64" -name '*.app' -maxdepth 1)
           test -n "$app"
-          id=com.atomicblom.kaldra.hellotriangle
           ipad=$(xcrun simctl create kaldra-ipad 'iPad (A16)')
           xcrun simctl boot "$ipad"
           xcrun simctl bootstatus "$ipad" -b
           xcrun simctl install "$ipad" "$app"
-          xcrun simctl launch --console "$ipad" "$id" > artifacts/simulator.log 2>&1 &
+          xcrun simctl launch --console "$ipad" "$BUNDLE_ID" > artifacts/simulator.log 2>&1 &
           for _ in $(seq 60); do
             grep -qE 'Kaldra ran its first frame|Kaldra failed' artifacts/simulator.log && break
             sleep 2
@@ -83,15 +109,15 @@ jobs:
 
       - name: Build the .ipa for a device
         run: |
-          dotnet publish samples/HelloTriangle -c Release -r ios-arm64 \
-            -p:KaldraTriangleIOS=true -p:SlangCompiler="$SLANGC" -p:EnableCodeSigning=false
-          find samples/HelloTriangle/bin -name '*.ipa' -exec cp {} artifacts/HelloTriangle-unsigned.ipa \;
-          unzip -l artifacts/HelloTriangle-unsigned.ipa
+          dotnet publish "samples/$SAMPLE" -c Release -r ios-arm64 \
+            "-p:$SAMPLE_SWITCH=true" -p:SlangCompiler="$SLANGC" -p:EnableCodeSigning=false
+          find "samples/$SAMPLE/bin" -name '*.ipa' -exec cp {} "artifacts/$SAMPLE-unsigned.ipa" \;
+          unzip -l "artifacts/$SAMPLE-unsigned.ipa"
 
       - name: Keep the picture, the log and the .ipa
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: hello-triangle-ios
+          name: ${{ matrix.artifact }}
           path: artifacts/
           if-no-files-found: warn
