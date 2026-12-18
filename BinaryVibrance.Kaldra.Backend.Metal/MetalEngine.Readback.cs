@@ -22,15 +22,19 @@ internal sealed partial class MetalEngine
 
 	private readonly List<ReadbackTarget> _readbacks = [];
 
-	// A buffer per frame slot for each target, at its size now: after a resize, made again.
+	// A buffer per frame slot for each target, at its size now: after a resize, made again. The layer's drawables are
+	// framebuffer-only, which lets Metal keep them in a form only a render pass can use, unless the graph reads the
+	// backbuffer back: a blit cannot copy from a framebuffer-only texture.
 	private void RebuildReadbacks()
 	{
 		ReleaseReadbacks();
 		if (Graph is null || _transients is null)
 			return;
+		var readsBackbuffer = false;
 		foreach (var target in Graph.ReadbackTargets)
 		{
 			ref var texture = ref _transients.Texture(target.Id);
+			readsBackbuffer |= texture.IsBackbuffer;
 			var bytesPerRow = texture.Width * target.Format.BytesPerTexel;
 			var buffers = new MtlBuffer[FrameSlots];
 			for (var i = 0; i < FrameSlots; i++)
@@ -48,6 +52,7 @@ internal sealed partial class MetalEngine
 				Copied = new bool[FrameSlots],
 			});
 		}
+		_layer.SetFramebufferOnly(!readsBackbuffer);
 	}
 
 	private void ReleaseReadbacks()

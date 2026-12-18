@@ -63,10 +63,15 @@
     <ApplicationVersion>1</ApplicationVersion>
     <ApplicationDisplayVersion>1.0</ApplicationDisplayVersion>
     <AppBundleManifest>Platforms\iOS\Info.plist</AppBundleManifest>
-    <!-- A device build trims, and SharpGLTF, which Kaldra.Assets reads glTF with and this app never calls, makes JSON
-         values of types the trimmer can't see. Its warnings stay warnings rather than failing the build. -->
-    <WarningsNotAsErrors>$(WarningsNotAsErrors);IL2026</WarningsNotAsErrors>
   </PropertyGroup>
+
+  <!-- A device build trims, and SharpGLTF's IL2026s are suppressed inside SharpGLTF alone (the file says why), so a trim
+       warning from any other assembly still fails the build. -->
+  <Target Name="_HelloTriangleSuppressSharpGltfTrimWarnings" BeforeTargets="PrepareForILLink" Condition="'$(KaldraTriangleIOS)' == 'true'">
+    <ItemGroup>
+      <_ILLinkSuppressions Include="$(MSBuildProjectDirectory)\Platforms\iOS\SharpGltf.TrimSuppressions.xml" />
+    </ItemGroup>
+  </Target>
 
   <Import Project="..\..\build\BinaryVibrance.Kaldra.Sdk\Sdk\Sdk.targets" />
 

@@ -107,6 +107,7 @@ internal sealed partial class MetalRenderContext
 			color.SetLoadAction(Mtl.LoadAction.Load);
 			color.SetStoreAction(Mtl.StoreAction.Store);
 			_encoder = engine.CommandBuffer.RenderEncoder(descriptor);
+			_encoderIsLayer = true;
 			SetArea(_scope.Width, _scope.Height);
 			SetLayerPipeline(technique, template);
 			return;

@@ -5,9 +5,20 @@ internal readonly unsafe struct MtlBlitEncoder(nint handle)
 {
 	private static readonly nint SelCopyTextureToBuffer = ObjC.Selector(
 		"copyFromTexture:sourceSlice:sourceLevel:sourceOrigin:sourceSize:toBuffer:destinationOffset:destinationBytesPerRow:destinationBytesPerImage:");
+	private static readonly nint SelCopyBufferToTexture = ObjC.Selector(
+		"copyFromBuffer:sourceOffset:sourceBytesPerRow:sourceBytesPerImage:sourceSize:toTexture:destinationSlice:destinationLevel:destinationOrigin:");
 	private static readonly nint SelEndEncoding = ObjC.Selector("endEncoding");
 
 	public nint Handle { get; } = handle;
+
+	/// <summary>Copy rows from a buffer into a whole 2D texture level.</summary>
+	public void CopyToTexture(nint buffer, int offset, int bytesPerRow, int width, int height, nint texture, int slice, int level)
+	{
+		var size = new Mtl.Size((nuint)width, (nuint)height, 1);
+		var origin = new Mtl.Size(0, 0, 0);
+		((delegate* unmanaged<nint, nint, nint, nuint, nuint, nuint, Mtl.Size, nint, nuint, nuint, Mtl.Size, void>)ObjC.MsgSend)(
+			Handle, SelCopyBufferToTexture, buffer, (nuint)offset, (nuint)bytesPerRow, (nuint)(bytesPerRow * height), size, texture, (nuint)slice, (nuint)level, origin);
+	}
 
 	/// <summary>Copy a whole 2D texture level into a buffer, row by row.</summary>
 	public void CopyToBuffer(nint texture, int width, int height, nint buffer, int bytesPerRow)
