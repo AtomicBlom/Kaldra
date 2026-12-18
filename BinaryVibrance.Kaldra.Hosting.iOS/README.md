@@ -30,16 +30,13 @@ The keyboard covers the view, which keeps its size. How much of the bottom of th
 Vysara). That counts only the part over the view: a window that reaches down to the keyboard only partly hears that part,
 and an iPad keyboard floating over the middle of the screen covers nothing.
 
-The host doesn't know where the app draws its text field, so an input method's candidate list for a hardware keyboard opens
-at the top-left of the view.
-
 ## A hardware keyboard
 
 A Magic Keyboard, Smart Keyboard or Bluetooth keyboard sends its keys as on the desktop and Android, whether or not a text
 field has focus: each key goes down once when it's pressed and up when it's let go, as the `Key` for its USB usage
 (`UIKey.KeyCode`), so the layout doesn't change which key it is. Modifiers are keys too: Shift, Control, Option (as Alt) and
-Command (as Super). What a key types arrives as text events. A held key repeats its text but not its key down, so a held
-Backspace deletes once, as on the other hosts.
+Command (as Super). What a key types arrives as text events. A held key repeats its text but not its key down, as on the
+other hosts.
 
 Each keystroke reaches the app once. While a text field has focus the view is the first responder: it sends the key, then
 passes the press on to UIKit, whose text system types what it types through the view's `UITextInput`. The Backspace, Enter
@@ -56,11 +53,3 @@ the bottom instead, and `InputPaneHeight` is then what that covers.
 The keys come from UIKit's presses (`pressesBegan`, `pressesEnded`, `pressesCancelled`) rather than the Game Controller
 framework's `GCKeyboard`. Presses reach the first responder before the text system types anything from them, so the host
 knows which Backspace or Enter is a key it already sent. `GCKeyboard` reports keys on their own, in no order with the text.
-
-## What it doesn't do yet
-
-Pointers (a trackpad's or mouse's cursor and buttons) and game controllers.
-
-The Metal backend draws meshes, compute and draw lists (and so Vysara UI), and takes captures (`RequestCapture`), but has
-no GPU timing, and draws the layer in SDR: its HDR output is offscreen only. Touches, the Apple Pencil, the on-screen and
-hardware keyboards, the safe area and the clipboard are there.
