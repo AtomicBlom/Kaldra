@@ -5,7 +5,8 @@ namespace HelloUI;
 /// <summary>
 /// The top of the sample's input stack, blocking nothing: it shows on the page the last key, character, mouse button and
 /// controller event the app received and the first controller's sticks, rumbles a controller when its bottom face button
-/// goes down, and treats Escape (which Back is on Android) as leaving the app.
+/// goes down, and treats Escape (which Back is on Android) as leaving the app, where the platform lets an app leave: iOS
+/// doesn't.
 /// </summary>
 internal sealed class InputReadoutLayer(HelloViewModel viewModel, Action exit) : IInputLayer
 {

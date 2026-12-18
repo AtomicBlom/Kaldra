@@ -12,7 +12,7 @@ using BinaryVibrance.Vysara;
 namespace HelloUI;
 
 /// <summary>
-/// A Vysara page over a backdrop, the same source on the desktop and on Android. The page lays out in layout units
+/// A Vysara page over a backdrop, the same source on the desktop, Android and iOS. The page lays out in layout units
 /// scaled by <see cref="KaldraApplication.DisplayScale"/>, so it keeps one physical size on a 100% monitor, a 200% tablet
 /// and a phone, and it takes clicks, taps and drags through the same input layer on all of them.
 /// </summary>
@@ -42,7 +42,8 @@ public sealed class HelloUIApp : KaldraApplication
 		_page = new MainPage();
 		_page.ViewModel.Device = $"{Engine.DeviceName} ({Engine.BackendName})";
 		_view.Root.Content = _page;
-		// Packaged content, the same call on the desktop (a content folder beside the exe) and Android (the APK's assets).
+		// Packaged content, the same call on the desktop (a content folder beside the exe), Android (the APK's assets) and iOS
+		// (the app bundle's content folder).
 		_page.ViewModel.Greeting = Encoding.UTF8.GetString(ReadContent("messages/greeting.txt")).Trim();
 		// The count saved when the app was last suspended, so it survives the platform ending the app in the background.
 		if (File.Exists(SavePath) && int.TryParse(File.ReadAllText(SavePath), out var taps))
@@ -78,7 +79,7 @@ public sealed class HelloUIApp : KaldraApplication
 		_painter.Prepare();
 	}
 
-	// Leaving the screen may be the last the app hears before Android ends it, so the count is saved now.
+	// Leaving the screen may be the last the app hears before Android or iOS ends it, so the count is saved now.
 	protected override void OnSuspending()
 	{
 		_suspensions++;
@@ -93,7 +94,7 @@ public sealed class HelloUIApp : KaldraApplication
 		_page.ViewModel.Lifecycle = $"Suspended {_suspensions}×, last away {away.TotalSeconds:0.0} s";
 	}
 
-	// Where the count is kept: the app's own data folder on Android, the user's local app data on the desktop.
+	// Where the count is kept: the app's own data folder on Android and iOS, the user's local app data on the desktop.
 	private static string SavePath { get; } =
 		Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BinaryVibrance.Kaldra.HelloUI", "taps.txt");
 }

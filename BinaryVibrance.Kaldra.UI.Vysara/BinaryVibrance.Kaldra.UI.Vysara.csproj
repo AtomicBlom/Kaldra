@@ -25,6 +25,9 @@
     <!-- And Metal source, embedded under the same prefix, for an iOS app: its bundle has no shader folder either. -->
     <KaldraEmitMetal>true</KaldraEmitMetal>
     <KaldraEmbedMetal>true</KaldraEmbedMetal>
+    <!-- DXIL only where DXC, which compiles and signs it, runs: on Windows, as does the DirectX12 backend that reads it.
+         Built elsewhere (on a Mac, for an iOS app) this library carries every other target's shader and no DXIL. -->
+    <KaldraEmitDxil Condition="!$([MSBuild]::IsOSPlatform('Windows'))">false</KaldraEmitDxil>
   </PropertyGroup>
 
   <PropertyGroup Label="NuGet">

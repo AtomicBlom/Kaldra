@@ -1,14 +1,19 @@
 <Project>
 
   <!--
-    One project, two deployables, picked by target framework:
-        dotnet build -f net10.0                       → a native Vulkan desktop exe
+    One project, three deployables, picked by target framework:
+        dotnet build -f net11.0                       → a native Vulkan desktop exe
         dotnet build -f net11.0-android               → an Android APK (Vulkan, Vysara, touch)
+        dotnet build -p:KaldraHelloUIIOS=true         → an iPhone or iPad app (Metal, Vysara, touch, keyboards), on a Mac
     A Vysara XAML page over a backdrop drawn by the app's own shader. The Kaldra SDK picks the host from the target
-    (BinaryVibrance.Kaldra.Hosting.Desktop or BinaryVibrance.Kaldra.Hosting.Android) and, for Android, embeds every shader in its assembly, since an APK
-    has no folder beside the app to hold loose ones. The app itself (HelloUIApp, MainPage) is the same source on both;
-    only the entry point differs: Platforms/Desktop/Program.cs, or the activity in Platforms/Android.
-    Kept out of BinaryVibrance.Kaldra.slnx (in BinaryVibrance.Kaldra.Android.slnx) so the desktop build never needs the android workload.
+    (BinaryVibrance.Kaldra.Hosting.Desktop, BinaryVibrance.Kaldra.Hosting.Android or BinaryVibrance.Kaldra.Hosting.iOS)
+    and, for Android and iOS, embeds every shader in its assembly, since an APK has no folder beside the app to hold
+    loose ones. The app itself (HelloUIApp, MainPage) is the same source on all three; only the entry point differs:
+    Platforms/Desktop/Program.cs, which iOS shares (KaldraApplication.Run hands the process to UIKit there), or the
+    activity in Platforms/Android.
+    Kept out of BinaryVibrance.Kaldra.slnx (in BinaryVibrance.Kaldra.Android.slnx) so the desktop build never needs the
+    android workload. iOS is a switch rather than a third target framework, so building the other two never needs the
+    ios workload.
   -->
 
   <!-- Before the SDK props: Kaldra.Shaders.props derives which shader targets to emit from these. -->
@@ -24,7 +29,9 @@
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFrameworks>net11.0;net11.0-android</TargetFrameworks>
+    <TargetFrameworks Condition="'$(KaldraHelloUIIOS)' != 'true'">net11.0;net11.0-android</TargetFrameworks>
+    <!-- One target framework rather than a list of one, so dotnet publish needs no -f. -->
+    <TargetFramework Condition="'$(KaldraHelloUIIOS)' == 'true'">net11.0-ios</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RootNamespace>HelloUI</RootNamespace>
@@ -41,18 +48,33 @@
     <AndroidManifest>Platforms\Android\AndroidManifest.xml</AndroidManifest>
   </PropertyGroup>
 
+  <PropertyGroup Condition="'$([MSBuild]::GetTargetPlatformIdentifier($(TargetFramework)))' == 'ios'">
+    <SupportedOSPlatformVersion>15.0</SupportedOSPlatformVersion>
+    <ApplicationId>com.atomicblom.kaldra.helloui</ApplicationId>
+    <ApplicationTitle>Hello UI</ApplicationTitle>
+    <ApplicationVersion>1</ApplicationVersion>
+    <ApplicationDisplayVersion>1.0</ApplicationDisplayVersion>
+    <AppBundleManifest>Platforms\iOS\Info.plist</AppBundleManifest>
+    <!-- A device build trims, and SharpGLTF, which Kaldra.Assets reads glTF with and this app never calls, makes JSON
+         values of types the trimmer can't see. Its warnings stay warnings rather than failing the build. -->
+    <WarningsNotAsErrors>$(WarningsNotAsErrors);IL2026</WarningsNotAsErrors>
+  </PropertyGroup>
+
   <!-- Packaged content, read with KaldraApplication.ReadContent("messages/greeting.txt") on every target. -->
   <ItemGroup>
     <KaldraContent Include="Content\**" />
   </ItemGroup>
 
-  <!-- Each target compiles its own entry point only. -->
+  <!-- Each target compiles its own entry point only: the activity on Android, Program.cs everywhere else. -->
   <ItemGroup Condition="'$([MSBuild]::GetTargetPlatformIdentifier($(TargetFramework)))' == 'android'">
     <Compile Remove="Platforms\Desktop\**" />
   </ItemGroup>
   <ItemGroup Condition="'$([MSBuild]::GetTargetPlatformIdentifier($(TargetFramework)))' != 'android'">
     <Compile Remove="Platforms\Android\**" />
     <None Remove="Platforms\Android\**" />
+  </ItemGroup>
+  <ItemGroup Condition="'$([MSBuild]::GetTargetPlatformIdentifier($(TargetFramework)))' != 'ios'">
+    <None Remove="Platforms\iOS\**" />
   </ItemGroup>
 
   <Import Project="..\..\build\BinaryVibrance.Kaldra.Sdk\Sdk\Sdk.targets" />
