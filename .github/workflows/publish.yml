@@ -81,10 +81,12 @@ jobs:
           name: packages
           path: artifacts/packages/*.nupkg
 
+      # The push paths use backslashes: on Windows, `dotnet nuget push` expands a wildcard only in a path written with
+      # them, and reports "File does not exist" for artifacts/packages/*.nupkg.
       - name: Publish the test build to GitHub Packages
         if: env.TEST_BUILD == 'true'
         run: >
-          dotnet nuget push "artifacts/packages/*.nupkg"
+          dotnet nuget push "artifacts\packages\*.nupkg"
           --source "https://nuget.pkg.github.com/AtomicBlom/index.json"
           --api-key ${{ secrets.GITHUB_TOKEN }}
           --skip-duplicate
@@ -98,7 +100,7 @@ jobs:
       - name: Publish the release to nuget.org
         if: env.RELEASE == 'true'
         run: >
-          dotnet nuget push "artifacts/packages/*.nupkg"
+          dotnet nuget push "artifacts\packages\*.nupkg"
           --source https://api.nuget.org/v3/index.json
           --api-key ${{ steps.nuget.outputs.NUGET_API_KEY }}
           --skip-duplicate
