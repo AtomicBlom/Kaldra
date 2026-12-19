@@ -225,7 +225,8 @@ public sealed class InputLayerStack
 	}
 
 	// When a block engages on a held device, release what the downstream still holds; when it lifts, re-press
-	// what this layer holds that the downstream is missing. Covers the button-like devices that carry edges.
+	// what this layer holds that the downstream is missing, and put the mouse's pointer where it now is. Covers the
+	// button-like devices that carry edges.
 	private int SynthesizeBlockEdges(InputEvent[] buffer, int outCount, InputDevice blockedNow, InputDevice blockedBefore,
 		InputSnapshot layer, InputSnapshot downstream)
 	{
@@ -263,6 +264,9 @@ public sealed class InputLayerStack
 				break;
 
 			case EdgeDevice.Mouse:
+				// Lifting: the pointer is wherever it went while the block hid it, which isn't a move the layers below made
+				if (disengaged && layer.PointerPosition != downstream.PointerPosition)
+					Put(buffer, ref outCount, InputEvent.PointerPlace(layer.PointerPosition.X, layer.PointerPosition.Y));
 				var mouse = engaged ? downstream.MouseButtonBits : layer.MouseButtonBits & ~downstream.MouseButtonBits;
 				while (mouse != 0)
 				{

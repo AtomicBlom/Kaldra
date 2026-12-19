@@ -198,6 +198,10 @@ public sealed class InputSnapshot
 						Used(InputDevice.Mouse);
 				}
 				break;
+			case InputEventKind.PointerPlace:
+				// Here, and still: whatever this frame's moves before it were, it hasn't moved
+				_pointer = _pointerPrev = new Vector2(e.X, e.Y);
+				break;
 			case InputEventKind.Wheel:
 				_wheel += new Vector2(e.X, e.Y);
 				Used(InputDevice.Mouse);

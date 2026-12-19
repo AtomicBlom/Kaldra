@@ -56,7 +56,7 @@ public readonly record struct InputEvent
 	{
 		InputEventKind.KeyDown or InputEventKind.KeyUp or InputEventKind.Text => InputDevice.Keyboard,
 		InputEventKind.MouseButtonDown or InputEventKind.MouseButtonUp or InputEventKind.Wheel => InputDevice.Mouse,
-		InputEventKind.PointerMove => InputDevice.Pointer | PointerType switch
+		InputEventKind.PointerMove or InputEventKind.PointerPlace => InputDevice.Pointer | PointerType switch
 		{
 			PointerDeviceType.Touch => InputDevice.Touch,
 			PointerDeviceType.Mouse => InputDevice.Mouse,
@@ -83,7 +83,7 @@ public readonly record struct InputEvent
 	/// <summary>The phase for a <see cref="InputEventKind.Touch"/> event.</summary>
 	public TouchPhase Phase => (TouchPhase)Code;
 
-	/// <summary>The pointer/touch position for a <see cref="InputEventKind.PointerMove"/>/<see cref="InputEventKind.Touch"/> event.</summary>
+	/// <summary>The pointer/touch position for a <see cref="InputEventKind.PointerMove"/>, <see cref="InputEventKind.PointerPlace"/> or <see cref="InputEventKind.Touch"/> event.</summary>
 	public Vector2 Position => new(X, Y);
 
 	public static InputEvent KeyDown(Key key, long timestamp = 0)
@@ -104,6 +104,10 @@ public readonly record struct InputEvent
 
 	public static InputEvent PointerMove(float x, float y, int pointerId = 0, PointerDeviceType type = PointerDeviceType.Mouse, long timestamp = 0)
 		=> new() { Kind = InputEventKind.PointerMove, X = x, Y = y, PointerId = pointerId, PointerType = type, Timestamp = timestamp };
+
+	/// <summary>The pointer is at (<paramref name="x"/>, <paramref name="y"/>) without having moved there (<see cref="InputEventKind.PointerPlace"/>).</summary>
+	public static InputEvent PointerPlace(float x, float y, PointerDeviceType type = PointerDeviceType.Mouse, long timestamp = 0)
+		=> new() { Kind = InputEventKind.PointerPlace, X = x, Y = y, PointerType = type, Timestamp = timestamp };
 
 	/// <summary>A scroll-wheel delta (<paramref name="x"/> horizontal, <paramref name="y"/> vertical).</summary>
 	public static InputEvent Wheel(float x, float y, long timestamp = 0)
