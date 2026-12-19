@@ -4,10 +4,13 @@ name: iOS
 # smallest app, and HelloUI, a Vysara page whose text box takes the on-screen and hardware keyboards. Runs each in an iPad
 # simulator and keeps a picture of its screen, and makes an unsigned .ipa of each for a real one. Whoever installs an .ipa
 # signs it, with their own Apple account.
+#
+# A release check, not a per-change one: it runs when a release-candidate tag (rc/1.0.0, say) is pushed, before
+# anything is deployed, or when it is run by hand. Pull requests and pushes to master don't run it, because the samples
+# seldom change with the engine and a Mac is slow to get. The engine's own tests on Metal are the Metal workflow's.
 on:
   push:
-    branches: [master]
-  pull_request:
+    tags: ['rc/**']
   workflow_dispatch:
 
 permissions:
