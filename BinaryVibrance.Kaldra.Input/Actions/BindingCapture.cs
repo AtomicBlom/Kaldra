@@ -77,8 +77,11 @@ public sealed class BindingCapture
 	/// <summary>The pad it was pressed on, for a pad's control; -1 otherwise.</summary>
 	public int Pad { get; private set; } = -1;
 
-	/// <summary>Looks at this frame's input: a fresh press of the cancel key or button, or of any control the families
-	/// allow, ends it.</summary>
+	/// <summary>
+	/// Looks at this frame's input: a fresh press of the cancel key or button, or of any control the families allow, ends it.
+	/// </summary>
+	/// <param name="snapshot">The snapshot it was started from, as it is this frame. Another layer's may still show the press
+	/// that started it as new.</param>
 	public CaptureState Poll(InputSnapshot snapshot)
 	{
 		ArgumentNullException.ThrowIfNull(snapshot);

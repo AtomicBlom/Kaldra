@@ -14,7 +14,8 @@ namespace BinaryVibrance.Kaldra.Input;
 /// its <b>own</b> held-state snapshot advanced by its <b>own</b> surviving stream — never one global snapshot —
 /// so a key a layer still holds is not lost just because a lower layer is blocked, and an injected key becomes
 /// held only in the layers that receive it. When a layer engages a block on a held device the fold synthesizes
-/// release edges into the lower streams, and re-press edges when it lifts, so nothing is left stuck or phantom.
+/// release edges into the lower streams after the frame's own events, and re-press edges ahead of them when it lifts, so
+/// nothing is left stuck or phantom.
 /// </para>
 /// <para>
 /// The steady path allocates nothing: the buffers, the per-layer snapshots, and the scratch are preallocated and
@@ -166,6 +167,8 @@ public sealed class InputLayerStack
 			for (var c = 0; c < _consumedCount; c++)
 				_consumedUsed[c] = false;
 
+			RePressLifted(other, ref outCount, entry.BlockedLastFrame & ~blockedNow, entry.Snapshot, downstream);
+
 			// Pass through the incoming events that survive this layer's consume + block filters.
 			for (var e = 0; e < currentCount; e++)
 			{
@@ -177,7 +180,7 @@ public sealed class InputLayerStack
 				Put(other, ref outCount, in ev);
 			}
 
-			outCount = SynthesizeBlockEdges(other, outCount, blockedNow, entry.BlockedLastFrame, entry.Snapshot, downstream);
+			ReleaseEngaged(other, ref outCount, blockedNow & ~entry.BlockedLastFrame, downstream);
 
 			for (var j = 0; j < _injectedCount; j++)
 				Put(other, ref outCount, in _injected[j]);
@@ -224,77 +227,66 @@ public sealed class InputLayerStack
 		return false;
 	}
 
-	// When a block engages on a held device, release what the downstream still holds; when it lifts, re-press
-	// what this layer holds that the downstream is missing, and put the mouse's pointer where it now is. Covers the
-	// button-like devices that carry edges.
-	private int SynthesizeBlockEdges(InputEvent[] buffer, int outCount, InputDevice blockedNow, InputDevice blockedBefore,
-		InputSnapshot layer, InputSnapshot downstream)
+	// What a block hid, put back as it lifts: the pointer where it now is, then a press for each button this layer has held
+	// since before the frame and the downstream is missing. These go ahead of the frame's own events, as they were held
+	// before any of those; a button pressed within the frame has its own event to say so.
+	private void RePressLifted(InputEvent[] buffer, ref int count, InputDevice lifted, InputSnapshot layer, InputSnapshot downstream)
 	{
-		outCount = SynthesizeDevice(buffer, outCount, InputDevice.Keyboard, blockedNow, blockedBefore, layer, downstream, EdgeDevice.Keyboard);
-		outCount = SynthesizeDevice(buffer, outCount, InputDevice.Mouse, blockedNow, blockedBefore, layer, downstream, EdgeDevice.Mouse);
-		outCount = SynthesizeDevice(buffer, outCount, InputDevice.Gamepad, blockedNow, blockedBefore, layer, downstream, EdgeDevice.Gamepad);
-		return outCount;
-	}
-
-	private int SynthesizeDevice(InputEvent[] buffer, int outCount, InputDevice device, InputDevice blockedNow,
-		InputDevice blockedBefore, InputSnapshot layer, InputSnapshot downstream, EdgeDevice edge)
-	{
-		var engaged = (blockedNow & device) != InputDevice.None && (blockedBefore & device) == InputDevice.None;
-		var disengaged = (blockedNow & device) == InputDevice.None && (blockedBefore & device) != InputDevice.None;
-		if (!engaged && !disengaged)
-			return outCount;
-
-		switch (edge)
+		if ((lifted & InputDevice.Keyboard) != InputDevice.None)
 		{
-			case EdgeDevice.Keyboard:
-				for (var w = 0; w < InputSnapshot.KeyWordCount; w++)
-				{
-					// Engage: release the keys the downstream still holds. Disengage: press the keys this layer
-					// holds that the downstream is missing.
-					var bits = engaged ? downstream.KeyWordAt(w) : layer.KeyWordAt(w) & ~downstream.KeyWordAt(w);
-					while (bits != 0)
-					{
-						var b = BitOperations.TrailingZeroCount(bits);
-						bits &= bits - 1;
-						var key = (Key)((w << 6) + b);
-						Put(buffer, ref outCount, engaged ? InputEvent.KeyUp(key) : InputEvent.KeyDown(key));
-					}
-				}
-
-				break;
-
-			case EdgeDevice.Mouse:
-				// Lifting: the pointer is wherever it went while the block hid it, which isn't a move the layers below made
-				if (disengaged && layer.PointerPosition != downstream.PointerPosition)
-					Put(buffer, ref outCount, InputEvent.PointerPlace(layer.PointerPosition.X, layer.PointerPosition.Y));
-				var mouse = engaged ? downstream.MouseButtonBits : layer.MouseButtonBits & ~downstream.MouseButtonBits;
-				while (mouse != 0)
-				{
-					var b = BitOperations.TrailingZeroCount(mouse);
-					mouse &= mouse - 1;
-					var button = (MouseButton)b;
-					Put(buffer, ref outCount, engaged ? InputEvent.MouseButtonUp(button) : InputEvent.MouseButtonDown(button));
-				}
-
-				break;
-
-			case EdgeDevice.Gamepad:
-				for (var pad = 0; pad < InputSnapshot.PadSlots; pad++)
-				{
-					var pads = engaged ? downstream.PadButtonBits(pad) : layer.PadButtonBits(pad) & ~downstream.PadButtonBits(pad);
-					while (pads != 0)
-					{
-						var b = BitOperations.TrailingZeroCount(pads);
-						pads &= pads - 1;
-						var button = (GamepadButton)b;
-						Put(buffer, ref outCount, engaged ? InputEvent.GamepadButtonUp(pad, button) : InputEvent.GamepadButtonDown(pad, button));
-					}
-				}
-
-				break;
+			for (var w = 0; w < InputSnapshot.KeyWordCount; w++)
+			{
+				for (var bits = layer.KeyWordAt(w) & ~layer.KeysPressedAt(w) & ~downstream.KeyWordAt(w); bits != 0; bits &= bits - 1)
+					Put(buffer, ref count, InputEvent.KeyDown((Key)((w << 6) + BitOperations.TrailingZeroCount(bits))));
+			}
 		}
 
-		return outCount;
+		if ((lifted & InputDevice.Mouse) != InputDevice.None)
+		{
+			// Wherever the pointer went while the block hid it isn't a move the layers below made
+			if (layer.PointerPosition != downstream.PointerPosition)
+				Put(buffer, ref count, InputEvent.PointerPlace(layer.PointerPosition.X, layer.PointerPosition.Y));
+			for (var bits = layer.MouseButtonBits & ~layer.MousePressedBits & ~downstream.MouseButtonBits; bits != 0; bits &= bits - 1)
+				Put(buffer, ref count, InputEvent.MouseButtonDown((MouseButton)BitOperations.TrailingZeroCount(bits)));
+		}
+
+		if ((lifted & InputDevice.Gamepad) != InputDevice.None)
+		{
+			for (var pad = 0; pad < InputSnapshot.PadSlots; pad++)
+			{
+				for (var bits = layer.PadButtonBits(pad) & ~layer.PadPressedBits(pad) & ~downstream.PadButtonBits(pad); bits != 0; bits &= bits - 1)
+					Put(buffer, ref count, InputEvent.GamepadButtonDown(pad, (GamepadButton)BitOperations.TrailingZeroCount(bits)));
+			}
+		}
+	}
+
+	// A release for each button the downstream still holds on a device a block has just taken. These go after the frame's
+	// own events, so that whatever takes over from a blocked button is down before it is let go.
+	private void ReleaseEngaged(InputEvent[] buffer, ref int count, InputDevice engaged, InputSnapshot downstream)
+	{
+		if ((engaged & InputDevice.Keyboard) != InputDevice.None)
+		{
+			for (var w = 0; w < InputSnapshot.KeyWordCount; w++)
+			{
+				for (var bits = downstream.KeyWordAt(w); bits != 0; bits &= bits - 1)
+					Put(buffer, ref count, InputEvent.KeyUp((Key)((w << 6) + BitOperations.TrailingZeroCount(bits))));
+			}
+		}
+
+		if ((engaged & InputDevice.Mouse) != InputDevice.None)
+		{
+			for (var bits = downstream.MouseButtonBits; bits != 0; bits &= bits - 1)
+				Put(buffer, ref count, InputEvent.MouseButtonUp((MouseButton)BitOperations.TrailingZeroCount(bits)));
+		}
+
+		if ((engaged & InputDevice.Gamepad) != InputDevice.None)
+		{
+			for (var pad = 0; pad < InputSnapshot.PadSlots; pad++)
+			{
+				for (var bits = downstream.PadButtonBits(pad); bits != 0; bits &= bits - 1)
+					Put(buffer, ref count, InputEvent.GamepadButtonUp(pad, (GamepadButton)BitOperations.TrailingZeroCount(bits)));
+			}
+		}
 	}
 
 	private void Put(InputEvent[] buffer, ref int count, in InputEvent e)
@@ -302,12 +294,5 @@ public sealed class InputLayerStack
 		if (count >= _capacity)
 			throw new InvalidOperationException($"Resolving the layer stack exceeded the event capacity of {_capacity}.");
 		buffer[count++] = e;
-	}
-
-	private enum EdgeDevice
-	{
-		Keyboard,
-		Mouse,
-		Gamepad,
 	}
 }
