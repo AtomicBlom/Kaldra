@@ -11,12 +11,14 @@ public ref struct InputContext
 {
 	private readonly InputLayerStack _stack;
 
-	internal InputContext(InputLayerStack stack, ReadOnlySpan<InputEvent> incoming, InputSnapshot snapshot, double deltaSeconds)
+	private readonly double? _deltaSeconds;
+
+	internal InputContext(InputLayerStack stack, ReadOnlySpan<InputEvent> incoming, InputSnapshot snapshot, double? deltaSeconds)
 	{
 		_stack = stack;
+		_deltaSeconds = deltaSeconds;
 		Incoming = incoming;
 		Snapshot = snapshot;
-		DeltaSeconds = deltaSeconds;
 	}
 
 	/// <summary>The events reaching this layer this frame, including text events.</summary>
@@ -28,9 +30,11 @@ public ref struct InputContext
 
 	/// <summary>
 	/// Seconds since the previous frame, as the host counts them: what a layer times a held key's repeat or a long press
-	/// by, so it follows a host with its own clock. Zero when the stack was resolved without a time.
+	/// by, so it follows a host with its own clock. Throws when the stack was resolved without a time
+	/// (<see cref="InputLayerStack.Resolve(ReadOnlySpan{InputEvent})"/>), rather than let what a layer times stand still.
 	/// </summary>
-	public double DeltaSeconds { get; }
+	public readonly double DeltaSeconds => _deltaSeconds
+		?? throw new InvalidOperationException("An input layer needs the frame's time: resolve the stack with Resolve(raw, deltaSeconds).");
 
 	/// <summary>
 	/// Blocks whole device families from the layers beneath this one for the rest of the frame. Held inputs on a

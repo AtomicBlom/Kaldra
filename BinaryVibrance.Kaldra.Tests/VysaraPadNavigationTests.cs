@@ -116,6 +116,64 @@ public class VysaraPadNavigationTests
 	}
 
 	[Test]
+	public void At_60_frames_a_second_the_repeats_land_on_their_frames_despite_rounding()
+	{
+		// 0.4 s is 24 frames exactly, which 1/60 added up falls short of; 0.09 s is 5.4, so every sixth
+		int[] frames = [0, 24, 30, 36, 42, 48, 54, 60];
+
+		PressTimes(60, InputEvent.GamepadButtonDown(0, GamepadButton.DPadRight)).ShouldBe(frames.Select(frame => frame / 60.0));
+	}
+
+	[Test]
+	public void A_long_frame_repeats_a_held_direction_once_and_a_frame_of_no_time_not_at_all()
+	{
+		var (host, stack, layer, left, _) = Page();
+		layer.PadNavigation = true;
+		host.Focus.TrySetFocus(left, FocusState.Programmatic).ShouldBeTrue();
+		var presses = 0;
+		left.KeyDown += (_, e) =>
+		{
+			e.Handled = true;
+			presses++;
+		};
+		Frame(host, stack, InputEvent.GamepadButtonDown(0, GamepadButton.DPadRight));
+
+		Frame(host, stack, 10.0);
+		presses.ShouldBe(2);
+		Frame(host, stack, 0.0);
+		presses.ShouldBe(2);
+		Frame(host, stack, 0.0625);   // no backlog from the long frame: the whole wait again
+		presses.ShouldBe(2);
+	}
+
+	[Test]
+	public void A_direction_held_as_the_UI_lets_go_of_the_pad_and_takes_it_back_doesnt_repeat()
+	{
+		var (host, stack, layer, left, right) = Page();
+		layer.PadNavigation = true;
+		host.Focus.TrySetFocus(left, FocusState.Programmatic).ShouldBeTrue();
+		Frame(host, stack, InputEvent.GamepadButtonDown(0, GamepadButton.DPadRight));
+		host.Focus.FocusedElement.ShouldBe(right);
+
+		layer.PadNavigation = false;
+		layer.PadNavigation = true;
+		host.Focus.TrySetFocus(left, FocusState.Programmatic).ShouldBeTrue();
+		Frame(host, stack, 1.0);
+
+		host.Focus.FocusedElement.ShouldBe(left);
+	}
+
+	[Test]
+	public void Holding_a_direction_in_a_stack_resolved_without_a_time_throws()
+	{
+		var (_, stack, layer, _, _) = Page();
+		layer.PadNavigation = true;
+		stack.Resolve([InputEvent.GamepadButtonDown(0, GamepadButton.DPadRight)]);
+
+		Should.Throw<InvalidOperationException>(() => stack.Resolve([]));
+	}
+
+	[Test]
 	public void A_direction_waits_its_whole_time_from_each_press()
 	{
 		var (host, stack, layer, left, _) = Page();

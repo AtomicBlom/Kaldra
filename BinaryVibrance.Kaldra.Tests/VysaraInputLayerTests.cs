@@ -54,7 +54,7 @@ public class VysaraInputLayerTests
 		public void Frame(params InputEvent[] events)
 		{
 			Game.Seen.Clear();
-			Stack.Resolve(events);
+			Stack.Resolve(events, 0.016);
 			Host.Tick(0.016, _time += 0.016f, Surface);
 		}
 	}
