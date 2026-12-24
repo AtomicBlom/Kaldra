@@ -14,8 +14,7 @@ namespace BinaryVibrance.Kaldra.Input;
 /// its <b>own</b> held-state snapshot advanced by its <b>own</b> surviving stream — never one global snapshot —
 /// so a key a layer still holds is not lost just because a lower layer is blocked, and an injected key becomes
 /// held only in the layers that receive it. When a layer engages a block on a held device the fold synthesizes
-/// release edges into the lower streams after the frame's own events, and re-press edges ahead of them when it lifts, so
-/// nothing is left stuck or phantom.
+/// release edges into the lower streams, and re-press edges when it lifts, so nothing is left stuck or phantom.
 /// </para>
 /// <para>
 /// The steady path allocates nothing: the buffers, the per-layer snapshots, and the scratch are preallocated and
