@@ -47,12 +47,14 @@ public sealed class VysaraInputLayer : IInputLayer
 	// Whether the pointer's press came down on UI content, until it is released.
 	private bool _pressOnUI;
 
-	// A pad through the UI (PadNavigation): the direction held, from the d-pad or the left stick, and when it next repeats
+	// A pad through the UI (PadNavigation): the direction held, from the d-pad or the left stick, and how long until it repeats
 	private const float StickOn = 0.55f, StickOff = 0.35f;
-	private const long RepeatFirstMs = 400, RepeatMs = 90;
+	private const double RepeatFirstSeconds = 0.4, RepeatSeconds = 0.09;
+	// What adding up frame times may leave of a wait that is over: 24 frames of 1/60 s fall a hair short of 0.4 s
+	private const double RepeatRounding = 1e-9;
 	private Sui.VirtualKey _dpadHeld, _stickHeld;
 	private Vector2 _stick;
-	private long _repeatAt;
+	private double _repeatIn;
 	// The touch contacts that came down on the UI and are its until they lift (TouchToUI)
 	private readonly HashSet<int> _uiTouches = [];
 
@@ -67,7 +69,8 @@ public sealed class VysaraInputLayer : IInputLayer
 	/// Whether the UI has the pad: while true, any pad's face buttons go to the UI as <see cref="Sui.VirtualKey.GamepadA"/>
 	/// and the rest (Start and Back as GamepadMenu and GamepadView), and its d-pad and left stick, and the keyboard's arrows,
 	/// as the d-pad's keys (moving focus by position, into the page when nothing is focused yet), a held direction repeating
-	/// after 0.4 s every 0.09 s; and the pad is blocked from the layers below, so a press isn't also the game's.
+	/// after 0.4 s every 0.09 s of frame time (<see cref="InputContext.DeltaSeconds"/>); and the pad is blocked from the layers
+	/// below, so a press isn't also the game's.
 	/// The app sets it while a menu or page that a pad can work is open, and clears it as play resumes.
 	/// </summary>
 	public bool PadNavigation
@@ -86,6 +89,9 @@ public sealed class VysaraInputLayer : IInputLayer
 	public void Process(ref InputContext ctx)
 	{
 		var pointerOnUIThisFrame = _pressOnUI;
+		// Before the events, so a direction pressed this frame waits its whole time from here
+		if (_dpadHeld != Sui.VirtualKey.None || _stickHeld != Sui.VirtualKey.None)
+			_repeatIn -= ctx.DeltaSeconds;
 
 		foreach (ref readonly var e in ctx.Incoming)
 		{
@@ -294,16 +300,16 @@ public sealed class VysaraInputLayer : IInputLayer
 		if (key == Sui.VirtualKey.None)
 			return;
 		QueuePadKey(key, down: true, repeat: false);
-		_repeatAt = Environment.TickCount64 + RepeatFirstMs;
+		_repeatIn = RepeatFirstSeconds;
 	}
 
 	private void RepeatHeld()
 	{
 		var held = _dpadHeld != Sui.VirtualKey.None ? _dpadHeld : _stickHeld;
-		if (held == Sui.VirtualKey.None || Environment.TickCount64 < _repeatAt)
+		if (held == Sui.VirtualKey.None || _repeatIn > RepeatRounding)
 			return;
 		QueuePadKey(held, down: true, repeat: true);
-		_repeatAt = Environment.TickCount64 + RepeatMs;
+		_repeatIn = RepeatSeconds;
 	}
 
 	private void ReleasePad()

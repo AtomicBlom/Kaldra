@@ -5,6 +5,7 @@ using BinaryVibrance.Kaldra.Core.Geometry;
 using BinaryVibrance.Kaldra.Core.Graph;
 using BinaryVibrance.Kaldra.Core.Hosting;
 using BinaryVibrance.Kaldra.Core.Materials;
+using BinaryVibrance.Kaldra.Input;
 
 namespace BinaryVibrance.Kaldra.Tests;
 
@@ -112,6 +113,26 @@ public class FixedTimestepTests
 		app.LastAlpha.ShouldBe(0.5f, 1e-3f);
 	}
 
+	[Test]
+	public void Input_layers_are_given_the_frame_s_time_once_a_frame()
+	{
+		var (app, driver) = Start(60);
+		var layer = new TimedLayer();
+		app.Push(layer);
+
+		driver.Tick(new FrameTime(4.0 / 60.0, 4.0 / 60.0)); // several fixed steps, one resolve
+		driver.Tick(new FrameTime(0.25, 0.5));
+
+		layer.Deltas.ShouldBe([4.0 / 60.0, 0.25]);
+	}
+
+	private sealed class TimedLayer : IInputLayer
+	{
+		public List<double> Deltas { get; } = [];
+
+		public void Process(ref InputContext ctx) => Deltas.Add(ctx.DeltaSeconds);
+	}
+
 	// An app that records every FixedUpdate it receives and the Alpha it last saw in Update.
 	private sealed class FixedApp(double fixedStepHz, int? maxSteps) : KaldraApplication
 	{
@@ -125,6 +146,8 @@ public class FixedTimestepTests
 		}
 		protected override void FixedUpdate(FixedTime time) => FixedSteps.Add(time);
 		protected override void Update(FrameTime time) => LastAlpha = time.Alpha;
+
+		public void Push(IInputLayer layer) => PushInputLayer(layer);
 	}
 
 	private sealed class NoopHostControl : IHostControl
