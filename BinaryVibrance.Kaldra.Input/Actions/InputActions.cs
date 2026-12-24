@@ -10,8 +10,16 @@ namespace BinaryVibrance.Kaldra.Input;
 /// <see cref="LoadBindings"/>).
 /// </summary>
 /// <remarks>
-/// Button edges are computed against the previous <see cref="Resolve"/>, so resolve exactly once per frame (an
+/// <para>
+/// Button edges follow on from the previous <see cref="Resolve"/>, so resolve exactly once per frame (an
 /// <see cref="ActionMapLayer"/> does this inside the layer fold). A resolved value is valid for the whole frame.
+/// </para>
+/// <para>
+/// A button action is held while any of its sources is. It is pressed on a frame in which it went from none held to one,
+/// and released on one in which the last was let go, both at once for a tap or a re-press within the frame. Axis and vector
+/// actions read keys and buttons as they are held when the frame ends, so a tap within one frame leaves them no value: bind
+/// a button action to what must not miss a tap.
+/// </para>
 /// </remarks>
 public sealed class InputActions
 {
@@ -105,13 +113,13 @@ public sealed class InputActions
 	/// <summary>The resolved state of a button action.</summary>
 	public ActionState State(ButtonAction action) => _states[action.Id];
 
-	/// <summary>Whether a button action is currently held.</summary>
+	/// <summary>Whether a button action is held as the frame ends: false for a tap that ended within it.</summary>
 	public bool Down(ButtonAction action) => _states[action.Id].Down;
 
-	/// <summary>Whether a button action transitioned to held this frame.</summary>
+	/// <summary>Whether a button action was pressed at any point this frame, even if it was let go again.</summary>
 	public bool Pressed(ButtonAction action) => _states[action.Id].Pressed;
 
-	/// <summary>Whether a button action transitioned to released this frame.</summary>
+	/// <summary>Whether a button action was let go at any point this frame, even if it was pressed again.</summary>
 	public bool Released(ButtonAction action) => _states[action.Id].Released;
 
 	/// <summary>
@@ -194,32 +202,61 @@ public sealed class InputActions
 		}
 	}
 
+	// The action is held while any of its sources is, so its edges are where the number held leaves zero and comes back to it,
+	// replayed through the frame's changes in order: a second source engaging before the first lets go is no new press, and
+	// one engaging after is.
 	private ActionState ResolveButton(int index, ActionDefinition definition, InputSnapshot snapshot)
 	{
-		var down = false;
+		var changes = snapshot.Changes;
+		var count = 0;
 		foreach (var source in definition.Sources)
 		{
 			if (source.Kind == BindingKind.Button && IsButtonDown(source, snapshot))
-			{
-				down = true;
-				break;
-			}
+				count++;
 		}
+
+		// The snapshot has what is held as the frame ends; undo the frame's changes for what was as it began
+		foreach (ref readonly var change in changes)
+			count -= SourcesHeldBy(in change, definition, snapshot);
 
 		if (_pressedNext[index])
 		{
-			down = true;
+			count++;   // held for the whole of this frame
 			_pressedNext[index] = false;
 		}
 
-		var previous = _previousDown[index];
-		_previousDown[index] = down;
-		return new ActionState
+		var held = _previousDown[index];
+		var pressed = false;
+		var released = held && count == 0;   // let go between frames: a Press lapsing, or a rebind
+		held &= count > 0;
+		foreach (ref readonly var change in changes)
 		{
-			Down = down,
-			Pressed = down && !previous,
-			Released = !down && previous,
-		};
+			var by = SourcesHeldBy(in change, definition, snapshot);
+			if (by == 0)
+				continue;
+			count += by;
+			pressed |= count > 0 && !held;
+			released |= count == 0 && held;
+			held = count > 0;
+		}
+
+		pressed |= count > 0 && !held;   // held as the frame began, though not when last resolved: a rebind to a held control
+		_previousDown[index] = count > 0;
+		return new ActionState { Down = count > 0, Pressed = pressed, Released = released };
+	}
+
+	// How many more (or, let go, fewer) of the action's sources a change leaves held: a control bound twice counts twice
+	private static int SourcesHeldBy(in ButtonChange change, ActionDefinition definition, InputSnapshot snapshot)
+	{
+		var sources = 0;
+		foreach (var source in definition.Sources)
+		{
+			if (source.Kind == BindingKind.Button && source.Family == change.Family && source.Code == change.Code
+				&& (change.Family != InputFamily.Gamepad || snapshot.PadSlot(source.PadIndex) == change.Pad))
+				sources++;
+		}
+
+		return change.Down ? sources : -sources;
 	}
 
 	private static float ResolveAxis(ActionDefinition definition, InputSnapshot snapshot)

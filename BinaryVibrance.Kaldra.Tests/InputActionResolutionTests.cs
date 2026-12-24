@@ -120,4 +120,153 @@ public class InputActionResolutionTests
 		actions.Resolve(snap);
 		actions.Value(move).X.ShouldBe(1f, 0.0001);
 	}
+
+	[Test]
+	public void A_button_action_sees_a_tap_within_one_frame()
+	{
+		var (actions, jump, snap) = Jump();
+
+		Frame(actions, snap, InputEvent.KeyDown(Key.Space), InputEvent.KeyUp(Key.Space));
+		Edges(actions, jump).ShouldBe((true, true, false));
+
+		Frame(actions, snap);
+		Edges(actions, jump).ShouldBe((false, false, false));
+	}
+
+	[Test]
+	public void A_button_action_sees_a_release_and_re_press_within_one_frame()
+	{
+		var (actions, jump, snap) = Jump();
+		Frame(actions, snap, InputEvent.GamepadConnected(0), InputEvent.GamepadButtonDown(0, GamepadButton.South));
+
+		Frame(actions, snap, InputEvent.GamepadButtonUp(0, GamepadButton.South), InputEvent.GamepadButtonDown(0, GamepadButton.South));
+		Edges(actions, jump).ShouldBe((true, true, true));
+
+		Frame(actions, snap);
+		Edges(actions, jump).ShouldBe((false, false, true));
+	}
+
+	[Test]
+	public void A_second_source_tapped_while_the_first_is_held_is_no_edge()
+	{
+		var (actions, jump, snap) = Jump();
+		Frame(actions, snap, InputEvent.GamepadConnected(0), InputEvent.KeyDown(Key.Space));
+
+		Frame(actions, snap, InputEvent.GamepadButtonDown(0, GamepadButton.South), InputEvent.GamepadButtonUp(0, GamepadButton.South));
+		Edges(actions, jump).ShouldBe((false, false, true));
+
+		// Nor is the first let go and pressed again while the second holds the action
+		Frame(actions, snap, InputEvent.GamepadButtonDown(0, GamepadButton.South));
+		Frame(actions, snap, InputEvent.KeyUp(Key.Space), InputEvent.KeyDown(Key.Space));
+		Edges(actions, jump).ShouldBe((false, false, true));
+	}
+
+	[Test]
+	public void Changing_sources_within_one_frame_is_a_press_only_if_the_first_was_let_go_before()
+	{
+		var (actions, jump, snap) = Jump();
+		Frame(actions, snap, InputEvent.GamepadConnected(0), InputEvent.KeyDown(Key.Space));
+
+		// The pad's button goes down before the key comes up: held throughout
+		Frame(actions, snap, InputEvent.GamepadButtonDown(0, GamepadButton.South), InputEvent.KeyUp(Key.Space));
+		Edges(actions, jump).ShouldBe((false, false, true));
+
+		// The pad's comes up before the key goes down: let go, and pressed again
+		Frame(actions, snap, InputEvent.GamepadButtonUp(0, GamepadButton.South), InputEvent.KeyDown(Key.Space));
+		Edges(actions, jump).ShouldBe((true, true, true));
+	}
+
+	[Test]
+	public void A_control_tapped_as_a_press_from_outside_lapses_is_pressed_anew()
+	{
+		var (actions, jump, snap) = Jump();
+		actions.Press(jump);
+		Frame(actions, snap);
+		Edges(actions, jump).ShouldBe((true, false, true));
+
+		Frame(actions, snap, InputEvent.KeyDown(Key.Space));
+		Edges(actions, jump).ShouldBe((true, true, true));
+	}
+
+	[Test]
+	public void Rebinding_to_a_control_let_go_this_frame_reports_no_release_without_a_press()
+	{
+		var (actions, jump, snap) = Jump();
+		Frame(actions, snap, InputEvent.KeyDown(Key.Enter));
+		actions.Rebind("jump", Key.Enter);
+
+		Frame(actions, snap, InputEvent.KeyUp(Key.Enter));
+		Edges(actions, jump).ShouldBe((false, false, false));
+	}
+
+	[Test]
+	public void A_composite_reads_what_is_held_as_the_frame_ends()
+	{
+		var actions = InputActions.Define(b => b.Vector("move", Composite.Wasd));
+		var move = actions.Vector("move");
+		var snap = new InputSnapshot();
+
+		Frame(actions, snap, InputEvent.KeyDown(Key.D), InputEvent.KeyUp(Key.D));
+		actions.Value(move).ShouldBe(Vector2.Zero);
+
+		Frame(actions, snap, InputEvent.KeyDown(Key.D));
+		Frame(actions, snap, InputEvent.KeyUp(Key.D), InputEvent.KeyDown(Key.D));
+		actions.Value(move).ShouldBe(new Vector2(1f, 0f));
+	}
+
+	[Test]
+	public void Rebinding_captures_a_tap_within_one_frame_but_not_the_one_that_started_it()
+	{
+		var snap = new InputSnapshot();
+		snap.Advance([InputEvent.KeyDown(Key.Enter), InputEvent.KeyUp(Key.Enter)]);
+		var capture = new BindingCapture(InputDevice.Keyboard | InputDevice.Mouse | InputDevice.Gamepad, snap);
+		capture.Poll(snap).ShouldBe(CaptureState.Waiting);
+
+		snap.Advance([InputEvent.KeyDown(Key.J), InputEvent.KeyUp(Key.J)]);
+		capture.Poll(snap).ShouldBe(CaptureState.Captured);
+		capture.Captured.ShouldBe(InputControl.Of(Key.J));
+
+		capture = new BindingCapture(InputDevice.Mouse, snap);
+		snap.Advance([InputEvent.MouseButtonDown(MouseButton.Right), InputEvent.MouseButtonUp(MouseButton.Right)]);
+		capture.Poll(snap).ShouldBe(CaptureState.Captured);
+		capture.Captured.ShouldBe(InputControl.Of(MouseButton.Right));
+
+		capture = new BindingCapture(InputDevice.Gamepad, snap);
+		snap.Advance([InputEvent.GamepadConnected(1), InputEvent.GamepadButtonDown(1, GamepadButton.West), InputEvent.GamepadButtonUp(1, GamepadButton.West)]);
+		capture.Poll(snap).ShouldBe(CaptureState.Captured);
+		capture.Captured.ShouldBe(InputControl.Of(GamepadButton.West));
+	}
+
+#if !DEBUG
+	[Test]
+	public void Resolving_taps_every_frame_allocates_nothing()
+	{
+		var (actions, jump, snap) = Jump();
+		var events = new[] { InputEvent.KeyDown(Key.Space), InputEvent.KeyUp(Key.Space), InputEvent.KeyDown(Key.Space), InputEvent.KeyUp(Key.Space) };
+		for (var i = 0; i < 200; i++)
+			Frame(actions, snap, events);
+
+		Allocations.ShouldAllocateNothing(() =>
+		{
+			for (var i = 0; i < 1000; i++)
+				Frame(actions, snap, events);
+		});
+		actions.Pressed(jump).ShouldBeTrue();
+	}
+#endif
+
+	private static (InputActions Actions, ButtonAction Jump, InputSnapshot Snapshot) Jump()
+	{
+		var actions = InputActions.Define(b => b.Button("jump", Key.Space, Pad.South));
+		return (actions, actions.Button("jump"), new InputSnapshot());
+	}
+
+	private static void Frame(InputActions actions, InputSnapshot snapshot, params ReadOnlySpan<InputEvent> events)
+	{
+		snapshot.Advance(events);
+		actions.Resolve(snapshot);
+	}
+
+	private static (bool Pressed, bool Released, bool Down) Edges(InputActions actions, ButtonAction action)
+		=> (actions.Pressed(action), actions.Released(action), actions.Down(action));
 }

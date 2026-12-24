@@ -85,6 +85,65 @@ public class InputLayerStackTests
 	}
 
 	[Test]
+	public void A_tap_within_one_frame_reaches_the_layers_below_unless_blocked()
+	{
+		var stack = new InputLayerStack();
+		var recorder = new KeyRecorder(Key.A);
+		var blocker = new ToggleBlocker(InputDevice.Keyboard);
+		stack.Push(recorder);
+		stack.Push(blocker);
+		InputEvent[] tap = [InputEvent.KeyDown(Key.A), InputEvent.KeyUp(Key.A)];
+
+		stack.Resolve(tap);
+		(recorder.Pressed, recorder.Released, recorder.Down).ShouldBe((true, true, false));
+
+		// Tapped in the frame the block engages, and in one it holds: nothing below, and no release of what was never seen
+		blocker.Blocking = true;
+		for (var i = 0; i < 2; i++)
+		{
+			stack.Resolve(tap);
+			(recorder.Pressed, recorder.Released, recorder.Down).ShouldBe((false, false, false));
+		}
+
+		blocker.Blocking = false;
+		stack.Resolve([]);
+		(recorder.Pressed, recorder.Released, recorder.Down).ShouldBe((false, false, false));
+	}
+
+	[Test]
+	public void A_re_press_in_the_frame_a_block_engages_or_lifts_is_one_clean_edge_below()
+	{
+		var stack = new InputLayerStack();
+		var recorder = new KeyRecorder(Key.A);
+		var blocker = new ToggleBlocker(InputDevice.Keyboard);
+		stack.Push(recorder);
+		stack.Push(blocker);
+		InputEvent[] rePress = [InputEvent.KeyUp(Key.A), InputEvent.KeyDown(Key.A)];
+		stack.Resolve([InputEvent.KeyDown(Key.A)]);
+
+		blocker.Blocking = true;
+		stack.Resolve(rePress);
+		(recorder.Pressed, recorder.Released, recorder.Down).ShouldBe((false, true, false));
+
+		blocker.Blocking = false;
+		stack.Resolve(rePress);
+		(recorder.Pressed, recorder.Released, recorder.Down).ShouldBe((true, false, true));
+	}
+
+	[Test]
+	public void Consuming_the_press_of_a_tap_leaves_no_edge_below()
+	{
+		var stack = new InputLayerStack();
+		var recorder = new KeyRecorder(Key.A);
+		stack.Push(recorder);
+		stack.Push(new PressConsumer());
+
+		stack.Resolve([InputEvent.KeyDown(Key.A), InputEvent.KeyUp(Key.A)]);
+
+		(recorder.Pressed, recorder.Released, recorder.Down).ShouldBe((false, false, false));
+	}
+
+	[Test]
 	public void The_pointer_moving_under_a_mouse_block_is_no_move_to_the_layers_below_when_it_lifts()
 	{
 		var stack = new InputLayerStack();
@@ -251,6 +310,17 @@ public class InputLayerStackTests
 	private sealed class DeviceBlocker(InputDevice devices) : IInputLayer
 	{
 		public void Process(ref InputContext ctx) => ctx.Block(devices);
+	}
+
+	// Keeps every key press to itself, and lets the releases by
+	private sealed class PressConsumer : IInputLayer
+	{
+		public void Process(ref InputContext ctx)
+		{
+			foreach (ref readonly var e in ctx.Incoming)
+				if (e.Kind == InputEventKind.KeyDown)
+					ctx.Consume(in e);
+		}
 	}
 
 	private sealed class ToggleBlocker(InputDevice devices) : IInputLayer

@@ -10,13 +10,13 @@ namespace BinaryVibrance.Kaldra.Input;
 /// </summary>
 public readonly record struct ActionState
 {
-	/// <summary>Whether a button action is currently held.</summary>
+	/// <summary>Whether a button action is held as the frame ends: false for a tap that ended within it.</summary>
 	public bool Down { get; init; }
 
-	/// <summary>Whether a button action transitioned to held this frame.</summary>
+	/// <summary>Whether a button action was pressed at any point this frame, even if it was let go again.</summary>
 	public bool Pressed { get; init; }
 
-	/// <summary>Whether a button action transitioned to released this frame.</summary>
+	/// <summary>Whether a button action was let go at any point this frame, even if it was pressed again.</summary>
 	public bool Released { get; init; }
 
 	/// <summary>The resolved scalar for an axis action.</summary>
