@@ -2,14 +2,15 @@ namespace BinaryVibrance.Kaldra.Input;
 
 /// <summary>
 /// A read-only view of one gamepad's state for a frame, snapshotted by value from an <see cref="InputSnapshot"/>
-/// via <see cref="InputSnapshot.Gamepad"/>. Carries both this frame's and last frame's button masks so button
-/// edges (<see cref="Pressed"/>/<see cref="Released"/>) and hotplug edges
+/// via <see cref="InputSnapshot.Gamepad"/>. Carries the buttons held as the frame ends and those that went down and up
+/// within it (<see cref="Pressed"/>/<see cref="Released"/>), and last frame's connection, so hotplug edges
 /// (<see cref="JustConnected"/>/<see cref="JustDisconnected"/>) resolve without another lookup.
 /// </summary>
 public readonly struct GamepadState
 {
 	private readonly uint _buttons;
-	private readonly uint _prevButtons;
+	private readonly uint _pressed;
+	private readonly uint _released;
 	private readonly bool _prevConnected;
 	private readonly float _leftX;
 	private readonly float _leftY;
@@ -19,7 +20,7 @@ public readonly struct GamepadState
 	private readonly float _rightTrigger;
 	private readonly uint _ids;
 
-	internal GamepadState(bool connected, bool prevConnected, uint buttons, uint prevButtons,
+	internal GamepadState(bool connected, bool prevConnected, uint buttons, uint pressed, uint released,
 		float leftX, float leftY, float rightX, float rightY, float leftTrigger, float rightTrigger,
 		GamepadType type = GamepadType.Unknown, uint ids = 0)
 	{
@@ -28,7 +29,8 @@ public readonly struct GamepadState
 		Connected = connected;
 		_prevConnected = prevConnected;
 		_buttons = buttons;
-		_prevButtons = prevButtons;
+		_pressed = pressed;
+		_released = released;
 		_leftX = leftX;
 		_leftY = leftY;
 		_rightX = rightX;
@@ -65,14 +67,14 @@ public readonly struct GamepadState
 	/// <summary>The right analog trigger, [0, 1].</summary>
 	public float RightTrigger => _rightTrigger;
 
-	/// <summary>Whether <paramref name="button"/> is currently held.</summary>
+	/// <summary>Whether <paramref name="button"/> is held as the frame ends: false for a tap that ended within it.</summary>
 	public bool Down(GamepadButton button) => (_buttons & Bit(button)) != 0;
 
-	/// <summary>Whether <paramref name="button"/> transitioned to held this frame.</summary>
-	public bool Pressed(GamepadButton button) => (_buttons & Bit(button)) != 0 && (_prevButtons & Bit(button)) == 0;
+	/// <summary>Whether <paramref name="button"/> went down at any point this frame, even if it came up again.</summary>
+	public bool Pressed(GamepadButton button) => (_pressed & Bit(button)) != 0;
 
-	/// <summary>Whether <paramref name="button"/> transitioned to released this frame.</summary>
-	public bool Released(GamepadButton button) => (_buttons & Bit(button)) == 0 && (_prevButtons & Bit(button)) != 0;
+	/// <summary>Whether <paramref name="button"/> came up at any point this frame, even if it went down again.</summary>
+	public bool Released(GamepadButton button) => (_released & Bit(button)) != 0;
 
 	/// <summary>The current level of <paramref name="axis"/> (stick axes [-1, 1], triggers [0, 1]).</summary>
 	public float Axis(GamepadAxis axis) => axis switch

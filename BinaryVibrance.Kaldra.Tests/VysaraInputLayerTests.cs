@@ -122,6 +122,18 @@ public class VysaraInputLayerTests
 	}
 
 	[Test]
+	public void A_click_within_one_frame_clicks_the_button_and_never_reaches_the_game()
+	{
+		var page = new Page();
+
+		page.Frame(InputEvent.PointerMove(OnFirst.X, OnFirst.Y), InputEvent.MouseButtonDown(MouseButton.Left), InputEvent.MouseButtonUp(MouseButton.Left));
+
+		page.FirstClicks.ShouldBe(1);
+		page.Stack.Output.Pressed(MouseButton.Left).ShouldBeFalse();
+		page.Stack.Output.Released(MouseButton.Left).ShouldBeFalse();
+	}
+
+	[Test]
 	public void With_the_pad_taken_the_d_pad_moves_focus_and_a_clicks_and_the_game_sees_neither()
 	{
 		var page = new Page();
