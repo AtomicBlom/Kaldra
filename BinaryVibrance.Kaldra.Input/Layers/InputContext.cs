@@ -11,11 +11,12 @@ public ref struct InputContext
 {
 	private readonly InputLayerStack _stack;
 
-	internal InputContext(InputLayerStack stack, ReadOnlySpan<InputEvent> incoming, InputSnapshot snapshot)
+	internal InputContext(InputLayerStack stack, ReadOnlySpan<InputEvent> incoming, InputSnapshot snapshot, double deltaSeconds)
 	{
 		_stack = stack;
 		Incoming = incoming;
 		Snapshot = snapshot;
+		DeltaSeconds = deltaSeconds;
 	}
 
 	/// <summary>The events reaching this layer this frame, including text events.</summary>
@@ -24,6 +25,12 @@ public ref struct InputContext
 	/// <summary>This layer's own held state, already advanced by <see cref="Incoming"/> — poll it for level and
 	/// edge queries (held keys, pointer delta, gamepad sticks).</summary>
 	public InputSnapshot Snapshot { get; }
+
+	/// <summary>
+	/// Seconds since the previous frame, as the host counts them: what a layer times a held key's repeat or a long press
+	/// by, so it follows a host with its own clock. Zero when the stack was resolved without a time.
+	/// </summary>
+	public double DeltaSeconds { get; }
 
 	/// <summary>
 	/// Blocks whole device families from the layers beneath this one for the rest of the frame. Held inputs on a

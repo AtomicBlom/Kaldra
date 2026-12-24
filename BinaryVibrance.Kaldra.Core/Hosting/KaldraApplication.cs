@@ -400,7 +400,7 @@ public abstract class KaldraApplication : IHostedApplication
 		// FixedUpdate and Update see this frame's input. The resulting Input snapshot is shared by every fixed step
 		// of the frame (see the Input property's remarks on the edge double-fire caveat).
 		var events = _inputScratch.AsSpan(0, _inputQueue.Drain(_inputScratch));
-		_inputStack.Resolve(events);
+		_inputStack.Resolve(events, time.DeltaSeconds);
 
 		var frameTime = time;
 		if (_fixedStepHz > 0)

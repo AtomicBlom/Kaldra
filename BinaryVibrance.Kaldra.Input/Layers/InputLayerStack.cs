@@ -10,11 +10,12 @@ namespace BinaryVibrance.Kaldra.Input;
 /// </summary>
 /// <remarks>
 /// <para>
-/// <see cref="Resolve"/> folds a frame's raw events down the stack over two ping-pong buffers. Each layer keeps
-/// its <b>own</b> held-state snapshot advanced by its <b>own</b> surviving stream — never one global snapshot —
-/// so a key a layer still holds is not lost just because a lower layer is blocked, and an injected key becomes
-/// held only in the layers that receive it. When a layer engages a block on a held device the fold synthesizes
-/// release edges into the lower streams, and re-press edges when it lifts, so nothing is left stuck or phantom.
+/// <see cref="Resolve(ReadOnlySpan{InputEvent}, double)"/> folds a frame's raw events down the stack over two
+/// ping-pong buffers. Each layer keeps its <b>own</b> held-state snapshot advanced by its <b>own</b> surviving
+/// stream — never one global snapshot — so a key a layer still holds is not lost just because a lower layer is
+/// blocked, and an injected key becomes held only in the layers that receive it. When a layer engages a block on a
+/// held device the fold synthesizes release edges into the lower streams, and re-press edges when it lifts, so
+/// nothing is left stuck or phantom.
 /// </para>
 /// <para>
 /// The steady path allocates nothing: the buffers, the per-layer snapshots, and the scratch are preallocated and
@@ -57,14 +58,14 @@ public sealed class InputLayerStack
 	/// <summary>The number of layers in the stack.</summary>
 	public int Count => _entries.Count;
 
-	/// <summary>The bottom-of-stack resolved snapshot the app polls — valid after each <see cref="Resolve"/>.</summary>
+	/// <summary>The bottom-of-stack resolved snapshot the app polls — valid after each <see cref="Resolve(ReadOnlySpan{InputEvent}, double)"/>.</summary>
 	public InputSnapshot Output => _output;
 
 	/// <summary>The queue rumble effects are enqueued onto (via <see cref="InputSnapshot.Rumble"/>), for a host adapter to drain.</summary>
 	public RumbleQueue RumbleQueue => _rumble;
 
 	/// <summary>
-	/// Whether a layer asked for text input during the last <see cref="Resolve"/> (see
+	/// Whether a layer asked for text input during the last <see cref="Resolve(ReadOnlySpan{InputEvent}, double)"/> (see
 	/// <see cref="InputContext.RequestTextInput"/>): something is ready to take typed text, so a host whose keyboard is
 	/// on the screen should show it. Asked again every frame, so it lapses the frame nothing asks.
 	/// </summary>
@@ -119,11 +120,19 @@ public sealed class InputLayerStack
 	}
 
 	/// <summary>
+	/// Folds <paramref name="raw"/> down the stack for a frame in which no time passes: whatever a layer times, such as a
+	/// held key's repeat, stands still. See <see cref="Resolve(ReadOnlySpan{InputEvent}, double)"/>.
+	/// </summary>
+	public InputSnapshot Resolve(ReadOnlySpan<InputEvent> raw) => Resolve(raw, 0.0);
+
+	/// <summary>
 	/// Folds <paramref name="raw"/> down the stack for this frame and returns the bottom-of-stack resolved
 	/// snapshot (also available as <see cref="Output"/>). With no layers this simply advances the output
 	/// snapshot by the raw events.
 	/// </summary>
-	public InputSnapshot Resolve(ReadOnlySpan<InputEvent> raw)
+	/// <param name="raw">The frame's events, oldest first.</param>
+	/// <param name="deltaSeconds">Seconds since the previous frame, which layers read as <see cref="InputContext.DeltaSeconds"/>.</param>
+	public InputSnapshot Resolve(ReadOnlySpan<InputEvent> raw, double deltaSeconds)
 	{
 		if (raw.Length > _capacity)
 			throw new InvalidOperationException($"Frame produced {raw.Length} input events, exceeding the stack capacity of {_capacity}.");
@@ -158,7 +167,7 @@ public sealed class InputLayerStack
 			_currentBlock = InputDevice.None;
 			_injectedCount = 0;
 			_consumedCount = 0;
-			var ctx = new InputContext(this, incoming, entry.Snapshot);
+			var ctx = new InputContext(this, incoming, entry.Snapshot, deltaSeconds);
 			entry.Layer.Process(ref ctx);
 			var blockedNow = _currentBlock;
 
