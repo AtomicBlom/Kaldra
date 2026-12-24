@@ -41,8 +41,8 @@ public sealed class DesktopAppHost : IAppHost
 		var driver = (IHostedApplication)app;
 
 		// Silk.NET discovers its windowing and input platforms by reflection, which NativeAOT trims away: unregistered,
-		// Window.Create and CreateInput throw for want of a platform. Registering GLFW for both is a harmless no-op under JIT,
-		// where the reflective discovery finds it anyway.
+		// Window.Create and CreateInput throw for want of a platform. Under JIT the discovery still runs and finds GLFW too,
+		// which lists its input platform twice. That is harmless: CreateInput uses the first that fits the window.
 		GlfwWindowing.RegisterPlatform();
 		GlfwInput.RegisterPlatform();
 
