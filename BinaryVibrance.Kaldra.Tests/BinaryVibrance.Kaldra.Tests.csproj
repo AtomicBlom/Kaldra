@@ -66,8 +66,8 @@
     <_KaldraNeedsVysaraSource>true</_KaldraNeedsVysaraSource>
   </PropertyGroup>
 
-  <!-- The desktop host, for the backend-neutral host-machinery tests (HostOptions launch-option parsing). No GPU
-       and no window are created — only the pure parser is exercised. -->
+  <!-- The desktop host, for the backend-neutral host-machinery tests (launch-option parsing, input platform
+       registration). No GPU and no window are created. -->
   <ItemGroup>
     <ProjectReference Include="..\BinaryVibrance.Kaldra.Hosting.Desktop\BinaryVibrance.Kaldra.Hosting.Desktop.csproj" />
   </ItemGroup>
