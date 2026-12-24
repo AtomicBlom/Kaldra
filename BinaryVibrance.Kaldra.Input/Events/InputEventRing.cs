@@ -3,7 +3,7 @@ namespace BinaryVibrance.Kaldra.Input;
 /// <summary>
 /// A fixed-capacity FIFO ring of <see cref="InputEvent"/>s, preallocated so the steady per-frame path never
 /// allocates. A host adapter enqueues the frame's raw events during the platform pump; the host drains them into
-/// a contiguous buffer once per frame and feeds them to <see cref="InputLayerStack.Resolve"/>.
+/// a contiguous buffer once per frame and feeds them to <see cref="InputLayerStack.Resolve(ReadOnlySpan{InputEvent}, double)"/>.
 /// </summary>
 /// <remarks>
 /// Overflow <b>fails loud</b> — <see cref="Enqueue"/> throws rather than silently dropping an event — because a
