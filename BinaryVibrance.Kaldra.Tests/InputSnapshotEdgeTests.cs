@@ -121,4 +121,77 @@ public class InputSnapshotEdgeTests
 		pad.Released(GamepadButton.South).ShouldBeTrue();
 		pad.Axis(GamepadAxis.LeftX).ShouldBe(0f);
 	}
+
+	[Test]
+	public void A_tap_within_one_frame_is_pressed_and_released_but_not_down()
+	{
+		var snap = new InputSnapshot();
+
+		snap.Advance(
+		[
+			InputEvent.KeyDown(Key.A), InputEvent.KeyUp(Key.A),
+			InputEvent.MouseButtonDown(MouseButton.Left), InputEvent.MouseButtonUp(MouseButton.Left),
+			InputEvent.GamepadConnected(0),
+			InputEvent.GamepadButtonDown(0, GamepadButton.South), InputEvent.GamepadButtonUp(0, GamepadButton.South),
+		]);
+
+		(snap.Pressed(Key.A), snap.Released(Key.A), snap.Down(Key.A)).ShouldBe((true, true, false));
+		(snap.Pressed(MouseButton.Left), snap.Released(MouseButton.Left), snap.Down(MouseButton.Left)).ShouldBe((true, true, false));
+		(snap.Pressed(GamepadButton.South), snap.Released(GamepadButton.South), snap.Down(GamepadButton.South)).ShouldBe((true, true, false));
+
+		// Both edges are that frame's alone
+		snap.Advance([]);
+		(snap.Pressed(Key.A) || snap.Released(Key.A)).ShouldBeFalse();
+		(snap.Pressed(MouseButton.Left) || snap.Released(MouseButton.Left)).ShouldBeFalse();
+		(snap.Pressed(GamepadButton.South) || snap.Released(GamepadButton.South)).ShouldBeFalse();
+	}
+
+	[Test]
+	public void A_release_and_re_press_within_one_frame_is_both_and_still_down()
+	{
+		var snap = new InputSnapshot();
+		snap.Advance(
+		[
+			InputEvent.KeyDown(Key.A),
+			InputEvent.MouseButtonDown(MouseButton.Left),
+			InputEvent.GamepadConnected(0), InputEvent.GamepadButtonDown(0, GamepadButton.South),
+		]);
+
+		snap.Advance(
+		[
+			InputEvent.KeyUp(Key.A), InputEvent.KeyDown(Key.A),
+			InputEvent.MouseButtonUp(MouseButton.Left), InputEvent.MouseButtonDown(MouseButton.Left),
+			InputEvent.GamepadButtonUp(0, GamepadButton.South), InputEvent.GamepadButtonDown(0, GamepadButton.South),
+		]);
+
+		(snap.Pressed(Key.A), snap.Released(Key.A), snap.Down(Key.A)).ShouldBe((true, true, true));
+		(snap.Pressed(MouseButton.Left), snap.Released(MouseButton.Left), snap.Down(MouseButton.Left)).ShouldBe((true, true, true));
+		var pad = snap.Gamepad(0);
+		(pad.Pressed(GamepadButton.South), pad.Released(GamepadButton.South), pad.Down(GamepadButton.South)).ShouldBe((true, true, true));
+	}
+
+	[Test]
+	public void A_repeated_down_or_an_up_for_a_key_not_held_is_no_edge()
+	{
+		var snap = new InputSnapshot();
+		snap.Advance([InputEvent.KeyDown(Key.A)]);
+
+		snap.Advance([InputEvent.KeyDown(Key.A), InputEvent.KeyUp(Key.B)]);
+
+		snap.Down(Key.A).ShouldBeTrue();
+		snap.Pressed(Key.A).ShouldBeFalse();
+		snap.Released(Key.B).ShouldBeFalse();
+	}
+
+	[Test]
+	public void A_pad_unplugged_in_the_frame_a_button_went_down_keeps_the_press_and_releases_it()
+	{
+		var snap = new InputSnapshot();
+		snap.Advance([InputEvent.GamepadConnected(0)]);
+
+		snap.Advance([InputEvent.GamepadButtonDown(0, GamepadButton.South), InputEvent.GamepadDisconnected(0)]);
+
+		var pad = snap.Gamepad(0);
+		(pad.Pressed(GamepadButton.South), pad.Released(GamepadButton.South), pad.Down(GamepadButton.South)).ShouldBe((true, true, false));
+	}
 }

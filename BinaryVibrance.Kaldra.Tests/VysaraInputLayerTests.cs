@@ -122,6 +122,23 @@ public class VysaraInputLayerTests
 	}
 
 	[Test]
+	public void A_click_within_one_frame_goes_to_the_button_under_it_or_else_to_the_game()
+	{
+		var page = new Page();
+
+		page.Frame(InputEvent.PointerMove(Empty.X, Empty.Y), InputEvent.MouseButtonDown(MouseButton.Left), InputEvent.MouseButtonUp(MouseButton.Left));
+		page.FirstClicks.ShouldBe(0);
+		page.Stack.Output.Pressed(MouseButton.Left).ShouldBeTrue();
+		page.Stack.Output.Released(MouseButton.Left).ShouldBeTrue();
+
+		page.Frame(InputEvent.PointerMove(OnFirst.X, OnFirst.Y), InputEvent.MouseButtonDown(MouseButton.Left), InputEvent.MouseButtonUp(MouseButton.Left));
+		page.FirstClicks.ShouldBe(1);
+		page.Game.Seen.ShouldBeEmpty();
+		page.Stack.Output.Pressed(MouseButton.Left).ShouldBeFalse();
+		page.Stack.Output.Released(MouseButton.Left).ShouldBeFalse();
+	}
+
+	[Test]
 	public void With_the_pad_taken_the_d_pad_moves_focus_and_a_clicks_and_the_game_sees_neither()
 	{
 		var page = new Page();

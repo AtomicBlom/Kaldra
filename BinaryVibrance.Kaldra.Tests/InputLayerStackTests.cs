@@ -85,6 +85,160 @@ public class InputLayerStackTests
 	}
 
 	[Test]
+	public void A_tap_within_one_frame_reaches_the_layers_below_unless_blocked()
+	{
+		var stack = new InputLayerStack();
+		var recorder = new KeyRecorder(Key.A);
+		var blocker = new ToggleBlocker(InputDevice.Keyboard);
+		stack.Push(recorder);
+		stack.Push(blocker);
+		InputEvent[] tap = [InputEvent.KeyDown(Key.A), InputEvent.KeyUp(Key.A)];
+
+		stack.Resolve(tap);
+		(recorder.Pressed, recorder.Released, recorder.Down).ShouldBe((true, true, false));
+
+		// Tapped in the frame the block engages, and in one it holds: nothing below, and no release of what was never seen
+		blocker.Blocking = true;
+		for (var i = 0; i < 2; i++)
+		{
+			stack.Resolve(tap);
+			(recorder.Pressed, recorder.Released, recorder.Down).ShouldBe((false, false, false));
+		}
+
+		blocker.Blocking = false;
+		stack.Resolve([]);
+		(recorder.Pressed, recorder.Released, recorder.Down).ShouldBe((false, false, false));
+	}
+
+	[Test]
+	public void A_re_press_in_the_frame_a_block_engages_or_lifts_is_one_clean_edge_below()
+	{
+		var stack = new InputLayerStack();
+		var recorder = new KeyRecorder(Key.A);
+		var blocker = new ToggleBlocker(InputDevice.Keyboard);
+		stack.Push(recorder);
+		stack.Push(blocker);
+		InputEvent[] rePress = [InputEvent.KeyUp(Key.A), InputEvent.KeyDown(Key.A)];
+		stack.Resolve([InputEvent.KeyDown(Key.A)]);
+
+		blocker.Blocking = true;
+		stack.Resolve(rePress);
+		(recorder.Pressed, recorder.Released, recorder.Down).ShouldBe((false, true, false));
+
+		blocker.Blocking = false;
+		stack.Resolve(rePress);
+		(recorder.Pressed, recorder.Released, recorder.Down).ShouldBe((true, false, true));
+	}
+
+	[Test]
+	public void Consuming_the_press_of_a_tap_leaves_no_edge_below()
+	{
+		var stack = new InputLayerStack();
+		var recorder = new KeyRecorder(Key.A);
+		stack.Push(recorder);
+		stack.Push(new PressConsumer());
+
+		stack.Resolve([InputEvent.KeyDown(Key.A), InputEvent.KeyUp(Key.A)]);
+
+		(recorder.Pressed, recorder.Released, recorder.Down).ShouldBe((false, false, false));
+	}
+
+	[Test]
+	public void A_block_lifting_off_a_held_key_is_no_new_press_of_an_action_another_control_was_holding()
+	{
+		var (stack, blocker, actions, jump) = JumpUnderABlock(InputDevice.Keyboard);
+		stack.Resolve([InputEvent.GamepadConnected(0), InputEvent.KeyDown(Key.Space), InputEvent.GamepadButtonDown(0, GamepadButton.South)]);
+		Edges(actions, jump).ShouldBe((true, false, true));
+
+		// The pad's button comes up as the block lifts: the key was held all along, so the action never let go
+		blocker.Blocking = false;
+		stack.Resolve([InputEvent.GamepadButtonUp(0, GamepadButton.South)]);
+		Edges(actions, jump).ShouldBe((false, false, true));
+	}
+
+	[Test]
+	public void A_block_lifting_off_a_held_key_as_another_control_is_tapped_is_one_press()
+	{
+		var (stack, blocker, actions, jump) = JumpUnderABlock(InputDevice.Keyboard);
+		stack.Resolve([InputEvent.GamepadConnected(0), InputEvent.KeyDown(Key.Space)]);
+
+		blocker.Blocking = false;
+		stack.Resolve([InputEvent.GamepadButtonDown(0, GamepadButton.South), InputEvent.GamepadButtonUp(0, GamepadButton.South)]);
+		Edges(actions, jump).ShouldBe((true, false, true));
+	}
+
+	[Test]
+	public void A_block_moving_between_devices_that_both_hold_an_action_is_no_edge()
+	{
+		var (stack, blocker, actions, jump) = JumpUnderABlock(InputDevice.Gamepad);
+		stack.Resolve([InputEvent.GamepadConnected(0), InputEvent.KeyDown(Key.Space), InputEvent.GamepadButtonDown(0, GamepadButton.South)]);
+
+		foreach (var device in (InputDevice[])[InputDevice.Keyboard, InputDevice.Gamepad])
+		{
+			blocker.Devices = device;
+			stack.Resolve([]);
+			Edges(actions, jump).ShouldBe((false, false, true));
+		}
+	}
+
+	[Test]
+	public void A_press_consumed_in_the_frame_a_block_lifts_stays_consumed()
+	{
+		var stack = new InputLayerStack();
+		var recorder = new KeyRecorder(Key.A);
+		var blocker = new ToggleBlocker(InputDevice.Keyboard) { Blocking = true, ConsumesPresses = true };
+		stack.Push(recorder);
+		stack.Push(blocker);
+		stack.Resolve([]);
+
+		blocker.Blocking = false;
+		stack.Resolve([InputEvent.KeyDown(Key.A)]);
+		(recorder.Pressed, recorder.Released, recorder.Down).ShouldBe((false, false, false));
+	}
+
+	[Test]
+	public void A_mouse_button_held_as_a_block_lifts_goes_down_where_the_pointer_is()
+	{
+		var stack = new InputLayerStack();
+		var seen = new EventRecorder();
+		var blocker = new ToggleBlocker(InputDevice.Mouse) { Blocking = true };
+		stack.Push(seen);
+		stack.Push(blocker);
+		stack.Resolve([InputEvent.PointerMove(40f, 50f), InputEvent.MouseButtonDown(MouseButton.Left)]);
+
+		blocker.Blocking = false;
+		var output = stack.Resolve([InputEvent.PointerMove(60f, 70f)]);
+
+		seen.Seen.Take(2).ShouldBe([InputEvent.PointerPlace(60f, 70f), InputEvent.MouseButtonDown(MouseButton.Left)]);
+		output.PointerPosition.ShouldBe(new Vector2(60f, 70f));
+		output.PointerDelta.ShouldBe(Vector2.Zero);
+	}
+
+	private static (InputLayerStack Stack, ToggleBlocker Blocker, InputActions Actions, ButtonAction Jump) JumpUnderABlock(InputDevice blocked)
+	{
+		var actions = InputActions.Define(b => b.Button("jump", Key.Space, Pad.South));
+		var stack = new InputLayerStack();
+		var blocker = new ToggleBlocker(blocked) { Blocking = true };
+		stack.Push(new ActionMapLayer(actions));
+		stack.Push(blocker);
+		return (stack, blocker, actions, actions.Button("jump"));
+	}
+
+	private static (bool Pressed, bool Released, bool Down) Edges(InputActions actions, ButtonAction action)
+		=> (actions.Pressed(action), actions.Released(action), actions.Down(action));
+
+	private sealed class EventRecorder : IInputLayer
+	{
+		public List<InputEvent> Seen { get; } = [];
+
+		public void Process(ref InputContext ctx)
+		{
+			Seen.Clear();
+			Seen.AddRange(ctx.Incoming);
+		}
+	}
+
+	[Test]
 	public void The_pointer_moving_under_a_mouse_block_is_no_move_to_the_layers_below_when_it_lifts()
 	{
 		var stack = new InputLayerStack();
@@ -253,14 +407,36 @@ public class InputLayerStackTests
 		public void Process(ref InputContext ctx) => ctx.Block(devices);
 	}
 
+	// Keeps every key press to itself, and lets the releases by
+	private sealed class PressConsumer : IInputLayer
+	{
+		public void Process(ref InputContext ctx)
+		{
+			foreach (ref readonly var e in ctx.Incoming)
+				if (e.Kind == InputEventKind.KeyDown)
+					ctx.Consume(in e);
+		}
+	}
+
 	private sealed class ToggleBlocker(InputDevice devices) : IInputLayer
 	{
+		public InputDevice Devices { get; set; } = devices;
+
 		public bool Blocking { get; set; }
+
+		public bool ConsumesPresses { get; init; }
 
 		public void Process(ref InputContext ctx)
 		{
 			if (Blocking)
-				ctx.Block(devices);
+				ctx.Block(Devices);
+			if (!ConsumesPresses)
+				return;
+			foreach (ref readonly var e in ctx.Incoming)
+			{
+				if (e.Kind == InputEventKind.KeyDown)
+					ctx.Consume(in e);
+			}
 		}
 	}
 

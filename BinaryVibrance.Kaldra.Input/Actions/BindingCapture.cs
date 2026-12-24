@@ -31,6 +31,8 @@ public sealed class BindingCapture
 	private uint _heldMouse;
 	private readonly uint[] _heldButtons = new uint[InputSnapshot.PadSlots];
 	private readonly bool[] _heldAxes = new bool[InputSnapshot.PadSlots * 6];
+	private readonly InputSnapshot _startSnapshot;
+	private readonly long _startFrame;
 
 	/// <summary>Starts listening, ignoring whatever <paramref name="snapshot"/> has held now.</summary>
 	/// <param name="families">Which devices may answer: <see cref="InputDevice.Keyboard"/>, <see cref="InputDevice.Mouse"/>,
@@ -40,6 +42,8 @@ public sealed class BindingCapture
 	{
 		ArgumentNullException.ThrowIfNull(snapshot);
 		Families = families;
+		_startSnapshot = snapshot;
+		_startFrame = snapshot.Frame;
 		for (int w = 0; w < _heldKeys.Length; w++)
 			_heldKeys[w] = snapshot.KeyWordAt(w);
 		_heldMouse = snapshot.MouseButtonBits;
@@ -73,11 +77,18 @@ public sealed class BindingCapture
 	/// <summary>The pad it was pressed on, for a pad's control; -1 otherwise.</summary>
 	public int Pad { get; private set; } = -1;
 
-	/// <summary>Looks at this frame's input: a fresh press of the cancel key or button, or of any control the families
-	/// allow, ends it.</summary>
+	/// <summary>
+	/// Looks at this frame's input: a fresh press of the cancel key or button, or of any control the families allow, ends it.
+	/// </summary>
+	/// <param name="snapshot">The snapshot it was started from, as it is this frame. Another layer's may still show the press
+	/// that started it as new.</param>
 	public CaptureState Poll(InputSnapshot snapshot)
 	{
 		ArgumentNullException.ThrowIfNull(snapshot);
+
+		// The frame it started in has nothing new: what was pressed in it chose the action to rebind
+		if (ReferenceEquals(snapshot, _startSnapshot) && snapshot.Frame == _startFrame)
+			return CaptureState.Waiting;
 
 		// Let go of what was held at the start, so pressing it again counts
 		for (int w = 0; w < _heldKeys.Length; w++)
@@ -105,7 +116,7 @@ public sealed class BindingCapture
 
 		if (Families.HasFlag(InputDevice.Mouse))
 			for (int b = 0; b < 32; b++)
-				if ((snapshot.MouseButtonBits & ~_heldMouse & (1u << b)) != 0)
+				if ((((snapshot.MouseButtonBits & ~_heldMouse) | snapshot.MousePressedBits) & (1u << b)) != 0)
 					return Took(InputControl.Of((MouseButton)b), -1);
 
 		if (Families.HasFlag(InputDevice.Gamepad))
@@ -138,13 +149,14 @@ public sealed class BindingCapture
 		return CaptureState.Captured;
 	}
 
+	// Held and not since the start, or pressed this frame, which takes in a tap that ended within it
 	private bool Fresh(InputSnapshot snapshot, Key key)
 	{
 		int w = (int)key >> 6;
 		ulong bit = 1UL << ((int)key & 63);
-		return (snapshot.KeyWordAt(w) & ~_heldKeys[w] & bit) != 0;
+		return (((snapshot.KeyWordAt(w) & ~_heldKeys[w]) | snapshot.KeysPressedAt(w)) & bit) != 0;
 	}
 
 	private bool FreshButton(InputSnapshot snapshot, int pad, GamepadButton button)
-		=> (snapshot.PadButtonBits(pad) & ~_heldButtons[pad] & (1u << (int)button)) != 0;
+		=> (((snapshot.PadButtonBits(pad) & ~_heldButtons[pad]) | snapshot.PadPressedBits(pad)) & (1u << (int)button)) != 0;
 }
