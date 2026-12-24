@@ -7,6 +7,7 @@ using BinaryVibrance.Kaldra.Core.Hosting;
 using BinaryVibrance.Kaldra.Hosting.Desktop.Sdl;
 
 using Silk.NET.Input;
+using Silk.NET.Input.Glfw;
 using Silk.NET.Maths;
 using Silk.NET.Windowing;
 using Silk.NET.Windowing.Glfw;
@@ -39,11 +40,11 @@ public sealed class DesktopAppHost : IAppHost
 		ArgumentNullException.ThrowIfNull(app);
 		var driver = (IHostedApplication)app;
 
-		// Silk.NET discovers its windowing platform by reflection, which NativeAOT trims away — so an AOT-published
-		// app throws "no window platform registered" at Window.Create. Register GLFW explicitly: required under AOT,
-		// and a harmless no-op under JIT where the reflective discovery already ran. (Input's GlfwInput platform is
-		// registered where the host first creates an input context.)
+		// Silk.NET discovers its windowing and input platforms by reflection, which NativeAOT trims away: unregistered,
+		// Window.Create and CreateInput throw for want of a platform. Registering GLFW for both is a harmless no-op under JIT,
+		// where the reflective discovery finds it anyway.
 		GlfwWindowing.RegisterPlatform();
+		GlfwInput.RegisterPlatform();
 
 		var hostOptions = HostOptions.Parse(args);
 		if (hostOptions.ShowHelp)
