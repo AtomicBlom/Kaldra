@@ -120,10 +120,10 @@ public sealed class InputLayerStack
 	}
 
 	/// <summary>
-	/// Folds <paramref name="raw"/> down the stack for a frame in which no time passes: whatever a layer times, such as a
-	/// held key's repeat, stands still. See <see cref="Resolve(ReadOnlySpan{InputEvent}, double)"/>.
+	/// Folds <paramref name="raw"/> down the stack as <see cref="Resolve(ReadOnlySpan{InputEvent}, double)"/> does, for
+	/// layers that time nothing: one that reads <see cref="InputContext.DeltaSeconds"/> throws.
 	/// </summary>
-	public InputSnapshot Resolve(ReadOnlySpan<InputEvent> raw) => Resolve(raw, 0.0);
+	public InputSnapshot Resolve(ReadOnlySpan<InputEvent> raw) => Fold(raw, null);
 
 	/// <summary>
 	/// Folds <paramref name="raw"/> down the stack for this frame and returns the bottom-of-stack resolved
@@ -132,7 +132,9 @@ public sealed class InputLayerStack
 	/// </summary>
 	/// <param name="raw">The frame's events, oldest first.</param>
 	/// <param name="deltaSeconds">Seconds since the previous frame, which layers read as <see cref="InputContext.DeltaSeconds"/>.</param>
-	public InputSnapshot Resolve(ReadOnlySpan<InputEvent> raw, double deltaSeconds)
+	public InputSnapshot Resolve(ReadOnlySpan<InputEvent> raw, double deltaSeconds) => Fold(raw, deltaSeconds);
+
+	private InputSnapshot Fold(ReadOnlySpan<InputEvent> raw, double? deltaSeconds)
 	{
 		if (raw.Length > _capacity)
 			throw new InvalidOperationException($"Frame produced {raw.Length} input events, exceeding the stack capacity of {_capacity}.");

@@ -50,6 +50,8 @@ public sealed class VysaraInputLayer : IInputLayer
 	// A pad through the UI (PadNavigation): the direction held, from the d-pad or the left stick, and how long until it repeats
 	private const float StickOn = 0.55f, StickOff = 0.35f;
 	private const double RepeatFirstSeconds = 0.4, RepeatSeconds = 0.09;
+	// What adding up frame times may leave of a wait that is over: 24 frames of 1/60 s fall a hair short of 0.4 s
+	private const double RepeatRounding = 1e-9;
 	private Sui.VirtualKey _dpadHeld, _stickHeld;
 	private Vector2 _stick;
 	private double _repeatIn;
@@ -88,7 +90,8 @@ public sealed class VysaraInputLayer : IInputLayer
 	{
 		var pointerOnUIThisFrame = _pressOnUI;
 		// Before the events, so a direction pressed this frame waits its whole time from here
-		_repeatIn -= ctx.DeltaSeconds;
+		if (_dpadHeld != Sui.VirtualKey.None || _stickHeld != Sui.VirtualKey.None)
+			_repeatIn -= ctx.DeltaSeconds;
 
 		foreach (ref readonly var e in ctx.Incoming)
 		{
@@ -303,7 +306,7 @@ public sealed class VysaraInputLayer : IInputLayer
 	private void RepeatHeld()
 	{
 		var held = _dpadHeld != Sui.VirtualKey.None ? _dpadHeld : _stickHeld;
-		if (held == Sui.VirtualKey.None || _repeatIn > 0.0)
+		if (held == Sui.VirtualKey.None || _repeatIn > RepeatRounding)
 			return;
 		QueuePadKey(held, down: true, repeat: true);
 		_repeatIn = RepeatSeconds;
