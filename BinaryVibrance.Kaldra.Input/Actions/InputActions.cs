@@ -217,7 +217,7 @@ public sealed class InputActions
 
 		// The snapshot has what is held as the frame ends; undo the frame's changes for what was as it began
 		foreach (ref readonly var change in changes)
-			count -= SourcesHeldBy(in change, definition, snapshot);
+			count -= SourcesHeldBy(in change, definition);
 
 		if (_pressedNext[index])
 		{
@@ -231,7 +231,7 @@ public sealed class InputActions
 		held &= count > 0;
 		foreach (ref readonly var change in changes)
 		{
-			var by = SourcesHeldBy(in change, definition, snapshot);
+			var by = SourcesHeldBy(in change, definition);
 			if (by == 0)
 				continue;
 			count += by;
@@ -246,13 +246,13 @@ public sealed class InputActions
 	}
 
 	// How many more (or, let go, fewer) of the action's sources a change leaves held: a control bound twice counts twice
-	private static int SourcesHeldBy(in ButtonChange change, ActionDefinition definition, InputSnapshot snapshot)
+	private static int SourcesHeldBy(in ButtonChange change, ActionDefinition definition)
 	{
 		var sources = 0;
 		foreach (var source in definition.Sources)
 		{
 			if (source.Kind == BindingKind.Button && source.Family == change.Family && source.Code == change.Code
-				&& (change.Family != InputFamily.Gamepad || snapshot.PadSlot(source.PadIndex) == change.Pad))
+				&& (change.Family != InputFamily.Gamepad || source.PadIndex == change.Pad))
 				sources++;
 		}
 

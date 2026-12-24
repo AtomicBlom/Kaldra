@@ -44,6 +44,9 @@ public sealed class InputSnapshot
 	private readonly uint[] _padButtons = new uint[PadSlots];
 	private readonly uint[] _padPressed = new uint[PadSlots];
 	private readonly uint[] _padReleased = new uint[PadSlots];
+	// Pad.Last's own, as which pad that is changes within a frame: what it holds, and what came up on it
+	private uint _lastPadButtons;
+	private uint _lastPadReleased;
 	private readonly bool[] _padConnected = new bool[PadSlots];
 	private readonly bool[] _padConnectedPrev = new bool[PadSlots];
 	private readonly float[] _padAxes = new float[PadSlots * AxesPerPad];
@@ -125,18 +128,33 @@ public sealed class InputSnapshot
 
 	/// <summary>
 	/// A by-value view of gamepad <paramref name="index"/> (0..3), or of the pad last used for <see cref="Pad.Last"/>
-	/// (the first connected one before any is used); a disconnected default for out-of-range.
+	/// (the first connected one before any is used); a disconnected default for out-of-range. For <see cref="Pad.Last"/> its
+	/// presses and releases are those of whichever pad was last used as each came, so a pad taking over, or being unplugged,
+	/// later in the frame hides none.
 	/// </summary>
 	public GamepadState Gamepad(int index)
 	{
-		index = PadSlot(index);
-		if ((uint)index >= PadSlots)
+		var pressed = 0u;
+		var released = 0u;
+		if (index == Pad.Last)
+		{
+			index = LastPadSlot;
+			released = _lastPadReleased;
+			foreach (var pad in _padPressed)
+				pressed |= pad;   // pressing a button makes its pad the last used
+		}
+		else if ((uint)index < PadSlots)
+		{
+			pressed = _padPressed[index];
+			released = _padReleased[index];
+		}
+		else
 			return default;
 
 		var axisBase = index * AxesPerPad;
 		return new GamepadState(
 			_padConnected[index], _padConnectedPrev[index],
-			_padButtons[index], _padPressed[index], _padReleased[index],
+			_padButtons[index], pressed, released,
 			_padAxes[axisBase + (int)GamepadAxis.LeftX],
 			_padAxes[axisBase + (int)GamepadAxis.LeftY],
 			_padAxes[axisBase + (int)GamepadAxis.RightX],
@@ -158,7 +176,11 @@ public sealed class InputSnapshot
 	{
 		BeginFrame();
 		foreach (ref readonly var e in events)
+		{
 			Apply(in e);
+			if (e.Device == InputDevice.Gamepad)
+				FollowLastPad();
+		}
 	}
 
 	private void BeginFrame()
@@ -170,6 +192,7 @@ public sealed class InputSnapshot
 		_mouseReleased = 0;
 		Array.Clear(_padPressed);
 		Array.Clear(_padReleased);
+		_lastPadReleased = 0;
 		_changeCount = 0;
 		_pointerPrev = _pointer;
 		_wheel = Vector2.Zero;
@@ -347,13 +370,8 @@ public sealed class InputSnapshot
 	// Every button that went down or up this frame, in order
 	internal ReadOnlySpan<ButtonChange> Changes => _changes.AsSpan(0, _changeCount);
 
-	// The pad an index reads: for Pad.Last, the pad last used (the first connected one before any is)
-	internal int PadSlot(int index)
-	{
-		if (index != Pad.Last)
-			return index;
-		return LastPad >= 0 ? LastPad : Math.Max(0, Array.IndexOf(_padConnected, true));
-	}
+	// The pad Pad.Last reads: the one last used, or the first connected before any is
+	private int LastPadSlot => LastPad >= 0 ? LastPad : Math.Max(0, Array.IndexOf(_padConnected, true));
 
 	private void SetKey(Key key, bool down)
 	{
@@ -370,8 +388,24 @@ public sealed class InputSnapshot
 
 	private void SetPadButton(int pad, GamepadButton button, bool down)
 	{
-		if (Set(ref _padButtons[pad], ref _padPressed[pad], ref _padReleased[pad], 1u << (int)button, down))
-			AddChange(new ButtonChange(InputFamily.Gamepad, pad, (int)button, down));
+		var bit = 1u << (int)button;
+		if (!Set(ref _padButtons[pad], ref _padPressed[pad], ref _padReleased[pad], bit, down))
+			return;
+		AddChange(new ButtonChange(InputFamily.Gamepad, pad, (int)button, down));
+		if (!down && pad == LastPadSlot)
+			_lastPadReleased |= bit;
+	}
+
+	// Pad.Last's changes, after an event that may have moved a button or changed which pad it is: a button both pads hold
+	// stays down as one takes over from the other. Downs come first, so that an action bound to a button of each does too
+	private void FollowLastPad()
+	{
+		var held = _padButtons[LastPadSlot];
+		for (var down = held & ~_lastPadButtons; down != 0; down &= down - 1)
+			AddChange(new ButtonChange(InputFamily.Gamepad, Pad.Last, BitOperations.TrailingZeroCount(down), Down: true));
+		for (var up = _lastPadButtons & ~held; up != 0; up &= up - 1)
+			AddChange(new ButtonChange(InputFamily.Gamepad, Pad.Last, BitOperations.TrailingZeroCount(up), Down: false));
+		_lastPadButtons = held;
 	}
 
 	// Puts a button down or up. False, and no edge, where it already was: a key repeating, or an up whose down a layer above
