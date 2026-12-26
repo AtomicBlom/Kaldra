@@ -206,7 +206,8 @@ own binding (`Sdl3`) is `[LibraryImport]` over blittable signatures only.
 | `Render(FrameInputs)` | Render one frame of the active graph. |
 | `Resize(int width, int height)` | Notify the engine the output surface resized (drives swapchain + relative-domain recreation). |
 | `Read(ResourceHandle)` | Read back a `g.Readback` target's CPU copy as tightly-packed bytes (a frame or two old; empty before populated). |
-| `RequestCapture(string path)` | Capture the next presented frame to a PNG (debug/validation). |
+| `RequestCapture(string path)` | Capture the next presented frame to a PNG, or to an OpenEXR file when the path ends in `.exr` (debug/validation). |
+| `RequestCapture(Action<CapturedFrame> taken)` | Hand the next presented frame's pixels to the app, called once that frame is over. `CaptureWriter.Write` writes them to a PNG or an OpenEXR file, with any `ImageText` kept in it as its metadata. |
 | `GpuTimingEnabled` | Toggle per-pass GPU timestamp collection (off by default; no graph rebuild). |
 | `LastFrameTimings` / `LastFrameGpuMilliseconds` | Per-pass timings and total GPU time of the most recently completed frame. |
 | `ResourceInspectionEnabled` / `InspectableResources` | Enable the resource viewer (set before `SetGraph`) and list the inspectable images. |

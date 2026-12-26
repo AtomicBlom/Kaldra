@@ -8,7 +8,7 @@ namespace BinaryVibrance.Kaldra.Tests;
 
 /// <summary>
 /// The offscreen (windowless) render path: <see cref="Surface.Offscreen"/> brings an engine up with no window or
-/// surface, renders into an owned readable image, and <see cref="IEngine.RequestCapture"/> extracts pixels from it
+/// surface, renders into an owned readable image, and <see cref="IEngine.RequestCapture(string)"/> extracts pixels from it
 /// exactly as it does for a windowed frame. GPU-gated — SKIPPED when <see cref="Backends.Available"/> is empty
 /// (no GPU backend usable on this box). Each available backend is exercised independently in its own loop
 /// iteration, so one backend being unavailable never hides a regression in another.

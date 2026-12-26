@@ -27,16 +27,16 @@ internal sealed partial class MetalEngine
 		var pool = ObjC.PushPool();
 		try
 		{
-			var capturePath = TakeCapturePath(CaptureLayout, BackbufferFormat);
-			if (!_presentTarget.Acquire(_slot, capturePath is not null || _readsBackbuffer, out var image))
+			var capture = TakeCapture(CaptureLayout, BackbufferFormat);
+			if (!_presentTarget.Acquire(_slot, capture is not null || _readsBackbuffer, out var image))
 			{
 				KaldraLog.Warning("[metal] The layer had no drawable free; the frame is skipped.");
 				return;
 			}
 			_drawable = image.Drawable;
 			_backbuffer = image.Texture;
-			// A backbuffer a blit can't read leaves the request in CapturePath, for the next frame's.
-			_capturePath = image.Readable ? capturePath : null;
+			// A backbuffer a blit can't read leaves the request in Capture, for the next frame's.
+			_capture = image.Readable ? capture : null;
 			_transients.SetBackbuffer(image.Texture);
 			_commandBuffer = MtlCommandBuffer.From(_queue);
 			FlushTexelWrites();
@@ -47,8 +47,8 @@ internal sealed partial class MetalEngine
 			_frame++;
 			// After the frame is submitted, so a capture that fails to write fails the call without unwinding a frame the
 			// GPU already has.
-			if (_capturePath is not null)
-				WriteCapture(_capturePath);
+			if (_capture is not null)
+				WriteCapture(_capture);
 		}
 		finally
 		{
@@ -80,9 +80,9 @@ internal sealed partial class MetalEngine
 			KaldraLog.Error($"[metal] Closing an abandoned frame's encoder failed: {e.Message}");
 		}
 
-		// CapturePath still holds the request, so the next frame takes the capture.
+		// Capture still holds the request, so the next frame takes it.
 		ReleaseCaptureBuffer();
-		_capturePath = null;
+		_capture = null;
 		_timestamps?.Abandoned();
 	}
 

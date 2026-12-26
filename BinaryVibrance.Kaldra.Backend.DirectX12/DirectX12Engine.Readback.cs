@@ -85,11 +85,11 @@ public sealed unsafe partial class DirectX12Engine
 		_readbackSize = size;
 	}
 
-	private void WriteCapture(string path, uint rowPitch)
+	private void WriteCapture(CaptureRequest request, uint rowPitch)
 	{
 		var width = (int)_presentTarget.Width;
 		var height = (int)_presentTarget.Height;
-		// TakeCapturePath only lets a capture through for a format with a layout.
+		// TakeCapture only lets a capture through for a format with a layout.
 		var layout = CaptureLayoutOf()!.Value;
 
 		void* mapped;
@@ -97,13 +97,13 @@ public sealed unsafe partial class DirectX12Engine
 		try
 		{
 			var pixels = new ReadOnlySpan<byte>(mapped, checked((int)(rowPitch * (uint)height)));
-			CaptureWriter.Write(path, layout, width, height, pixels, (int)rowPitch);
+			DeliverCapture(request, layout, width, height, pixels, (int)rowPitch);
 		}
 		finally
 		{
 			_readback.Unmap(0, (Silk.NET.Direct3D12.Range*)null);
 		}
-		KaldraLog.Info($"DirectX12 captured {width}x{height} -> {path}");
+		KaldraLog.Info($"DirectX12 captured {width}x{height} -> {request.Path ?? "the app"}");
 	}
 
 	// Record the copy of each readback target into the slot's READBACK buffer (after the passes that wrote + read it).

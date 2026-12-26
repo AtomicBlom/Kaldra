@@ -40,7 +40,7 @@ public sealed unsafe partial class DirectX12Engine
 		_context.BeginFrame(_commandList, inputs, _presentTarget.HdrActive, index, _presentTarget.Width, _presentTarget.Height);
 
 		// Everything the derived plan needs recording, in the order EngineBase fixes for every backend.
-		var capturing = TakeCapturePath(CaptureLayoutOf(), _presentTarget.Format) is not null;
+		var capture = TakeCapture(CaptureLayoutOf(), _presentTarget.Format);
 		_frameStartBackbufferState = _backbufferState[index];
 		_transients!.KeepStates(index);
 		RecordAndSubmitFrame();
@@ -51,11 +51,11 @@ public sealed unsafe partial class DirectX12Engine
 		_frameFenceValues[index] = _fenceValue;
 		_debugErrors += _ctx.DrainDebugMessages();
 
-		if (capturing)
+		if (capture is not null)
 		{
 			WaitForFrame(index);
-			WriteCapture(CapturePath!, _captureRowPitch);
-			CapturePath = null;
+			WriteCapture(capture, _captureRowPitch);
+			Capture = null;
 		}
 	}
 
@@ -77,7 +77,7 @@ public sealed unsafe partial class DirectX12Engine
 
 	// The slot stays current and its fence value unmoved, since nothing was presented or signalled, so the next frame
 	// records over this one. Constants and Storage copies stand, since the CPU wrote them straight into this slot's mapped
-	// buffers, and CapturePath still holds a requested capture for the next frame to take.
+	// buffers, and Capture still holds a requested one for the next frame to take.
 	protected override void AbandonFrame()
 	{
 		// The slot's allocator cannot be reset under an open list. The result is not checked: Close reports here any error
@@ -154,7 +154,7 @@ public sealed unsafe partial class DirectX12Engine
 	protected override void FinishFrame()
 	{
 		var index = RecordingIndex;
-		if (CapturePath is not null)
+		if (Capture is not null)
 		{
 			var backbuffer = _presentTarget.BackBuffer(index);
 			if (_backbufferState[index] != ResourceStates.CopySource)

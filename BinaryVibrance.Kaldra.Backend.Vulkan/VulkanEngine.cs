@@ -136,7 +136,7 @@ internal sealed unsafe partial class VulkanEngine : EngineBase, IReattachableSur
 
 	/// <summary>
 	/// Bring up a windowless engine (<see cref="BinaryVibrance.Kaldra.Core.Hosting.Surface.Offscreen"/>): the present target is an
-	/// owned <see cref="VulkanOffscreenTarget"/> instead of a swapchain, so <see cref="IEngine.RequestCapture"/>
+	/// owned <see cref="VulkanOffscreenTarget"/> instead of a swapchain, so <see cref="IEngine.RequestCapture(string)"/>
 	/// reads back an owned image rather than a presented one — no window, no <c>VkSurfaceKHR</c>.
 	/// </summary>
 	public VulkanEngine(int width, int height, VulkanEngineSettings settings)

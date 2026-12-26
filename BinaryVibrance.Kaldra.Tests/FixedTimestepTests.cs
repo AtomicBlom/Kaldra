@@ -174,6 +174,9 @@ public class FixedTimestepTests
 		public void SetGraph(RenderGraph graph) { }
 		public void ServicePendingUploads() { }
 		public void RequestCapture(string path) { }
+
+		public void RequestCapture(Action<CapturedFrame> taken) { }
+
 		public void WaitIdle() { }
 		public void Dispose() { }
 

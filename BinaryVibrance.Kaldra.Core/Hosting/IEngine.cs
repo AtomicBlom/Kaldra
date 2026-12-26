@@ -314,6 +314,19 @@ public interface IEngine : IEngineClipSpace, IDisposable
 	void RequestCapture(string path);
 
 	/// <summary>
+	/// Capture the next presented frame for the app itself: to show it, change it, or write it out its own way.
+	/// <para>
+	/// <paramref name="taken"/> is called once, from a call to <see cref="Render"/> after its frame is over, so it may use
+	/// the engine as between any two frames. That is the captured frame's own call on every backend but the browser's, which
+	/// gets the pixels some frames later. An SDR frame arrives as 8-bit sRGB and an HDR one as half floats. A frame that
+	/// can't be read back drops the request, saying why in the log, and the call never comes.
+	/// </para>
+	/// </summary>
+	/// <remarks>One capture is taken at a time, to a file or for the app: a request replaces one no frame has taken yet.</remarks>
+	/// <param name="taken">What to do with the frame.</param>
+	void RequestCapture(Action<CapturedFrame> taken);
+
+	/// <summary>
 	/// Enable per-pass GPU timestamp collection. Off by default; cheap to toggle live (an
 	/// ImGui HUD checkbox) — no graph rebuild. A device that cannot time keeps this false however it is set; ask
 	/// <see cref="EngineCapabilities.GpuTiming"/> rather than writing <c>true</c> and reading the value back. When
