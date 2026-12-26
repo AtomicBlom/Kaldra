@@ -55,9 +55,9 @@ internal sealed partial class MetalEngine : EngineBase
 	private MetalTransientResources? _transients;
 	private MtlCommandBuffer _commandBuffer;
 	private nint _drawable;
-	// This frame's backbuffer, and the capture it is copied out for: the path, and the shared buffer the copy lands in.
+	// This frame's backbuffer, and the capture it is copied out for: what asked for it, and the shared buffer the copy lands in.
 	private nint _backbuffer;
-	private string? _capturePath;
+	private CaptureRequest? _capture;
 	private MtlBuffer _captureBuffer;
 	private long _frame;
 	private int _slot;

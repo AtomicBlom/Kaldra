@@ -355,13 +355,16 @@ export function writeTexture(textureHandle, mip, x, y, z, width, height, bytesPe
 }
 
 // Async GPU→CPU readback: mapAsync resolves on a later task, so C# starts a map then polls until it lands. Each
-// slot tracks its buffer and state (pending → mapped) independently.
+// slot tracks its buffer and state (pending → mapped or failed) independently.
 const readbackSlots = [];
 export function beginReadbackMap(slot, bufferHandle) {
 	const buffer = tables[T_BUFFERS][bufferHandle];
-	const s = readbackSlots[slot] = { buffer, mapped: false };
-	buffer.mapAsync(GPUMapMode.READ).then(() => { s.mapped = true; }).catch(e => { errors.push(`mapAsync: ${e.message}`); });
+	const s = readbackSlots[slot] = { buffer, mapped: false, failed: false };
+	buffer.mapAsync(GPUMapMode.READ).then(() => { s.mapped = true; }).catch(e => { s.failed = true; errors.push(`mapAsync: ${e.message}`); });
 }
+
+// Whether a slot's map was refused: its bytes never come, so there is nothing left to poll for.
+export function readbackFailed(slot) { return !!readbackSlots[slot]?.failed; }
 
 export function tryFetchReadback(slot, destination) {
 	const s = readbackSlots[slot];

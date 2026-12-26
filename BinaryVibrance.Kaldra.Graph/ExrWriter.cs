@@ -17,6 +17,10 @@ public static class ExrWriter
 
 	private const int HalfType = 1;
 	private const byte ZipCompression = 3;
+	private const int MaxName = 31; // without the version flag for longer ones, which older readers refuse
+
+	// Names a reader expects to say how the file is laid out: it refuses a text there, or takes it for the layout.
+	private static readonly string[] LayoutNames = ["chunkCount", "tiles", "type", "version"];
 
 	// The file's channels, in the order the format requires: sorted by name. Each is an index into an RGBA pixel.
 	private static readonly (string Name, int Component)[] Channels = [("A", 3), ("B", 2), ("G", 1), ("R", 0)];
@@ -27,10 +31,13 @@ public static class ExrWriter
 	/// <param name="height">The image's height in pixels.</param>
 	/// <param name="rgba">Four values a pixel, red first, row by row from the top, linear.</param>
 	/// <param name="whiteLuminance">The luminance, in nits, of RGB (1, 1, 1): 80 for scRGB.</param>
-	public static void WriteRgba(string path, int width, int height, ReadOnlySpan<Half> rgba, float whiteLuminance)
+	/// <param name="texts">Any text to keep in the file, each a string attribute named by its keyword.</param>
+	/// <exception cref="ArgumentException">A text's keyword is one an OpenEXR file can't hold, or is already taken.</exception>
+	public static void WriteRgba(string path, int width, int height, ReadOnlySpan<Half> rgba, float whiteLuminance, params ReadOnlySpan<ImageText> texts)
 	{
+		var (header, chunks) = Encode(width, height, rgba, whiteLuminance, texts); // before the file is made, which empties one already there
 		using var stream = File.Create(path);
-		WriteRgba(stream, width, height, rgba, whiteLuminance);
+		Write(stream, header, chunks);
 	}
 
 	/// <summary>Encodes an RGBA half-float image to <paramref name="stream"/>: the filesystem-free path.</summary>
@@ -39,23 +46,35 @@ public static class ExrWriter
 	/// <param name="height">The image's height in pixels.</param>
 	/// <param name="rgba">Four values a pixel, red first, row by row from the top, linear.</param>
 	/// <param name="whiteLuminance">The luminance, in nits, of RGB (1, 1, 1): 80 for scRGB.</param>
-	public static void WriteRgba(Stream stream, int width, int height, ReadOnlySpan<Half> rgba, float whiteLuminance)
+	/// <param name="texts">Any text to keep in the file, each a string attribute named by its keyword.</param>
+	/// <exception cref="ArgumentException">A text's keyword is one an OpenEXR file can't hold, or is already taken.</exception>
+	public static void WriteRgba(Stream stream, int width, int height, ReadOnlySpan<Half> rgba, float whiteLuminance, params ReadOnlySpan<ImageText> texts)
+	{
+		var (header, chunks) = Encode(width, height, rgba, whiteLuminance, texts);
+		Write(stream, header, chunks);
+	}
+
+	private static (byte[] Header, byte[][] Chunks) Encode(int width, int height, ReadOnlySpan<Half> rgba, float whiteLuminance, ReadOnlySpan<ImageText> texts)
 	{
 		ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
 		ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
 		if (rgba.Length != width * height * 4)
 			throw new ArgumentException($"An {width}x{height} RGBA image is {width * height * 4} values; got {rgba.Length}.", nameof(rgba));
 
-		var header = Header(width, height, whiteLuminance);
+		var header = Header(width, height, whiteLuminance, texts);
 		var blocks = (height + LinesPerBlock - 1) / LinesPerBlock;
 		var chunks = new byte[blocks][];
 		for (var block = 0; block < blocks; block++)
 			chunks[block] = Chunk(rgba, width, height, block * LinesPerBlock);
+		return (header, chunks);
+	}
 
+	private static void Write(Stream stream, byte[] header, byte[][] chunks)
+	{
 		stream.Write(header);
 		// The offset table: where each block starts, from the start of the file.
 		Span<byte> offset = stackalloc byte[8];
-		var at = (long)header.Length + blocks * 8L;
+		var at = (long)header.Length + chunks.Length * 8L;
 		foreach (var chunk in chunks)
 		{
 			BinaryPrimitives.WriteInt64LittleEndian(offset, at);
@@ -66,14 +85,15 @@ public static class ExrWriter
 			stream.Write(chunk);
 	}
 
-	private static byte[] Header(int width, int height, float whiteLuminance)
+	private static byte[] Header(int width, int height, float whiteLuminance, ReadOnlySpan<ImageText> texts)
 	{
 		using var memory = new MemoryStream();
 		using var w = new BinaryWriter(memory, Encoding.ASCII);
+		var names = new HashSet<string>(StringComparer.Ordinal);
 		w.Write(20000630);  // magic number
 		w.Write(2);         // version 2: one part, scanlines, short names
 
-		Attribute(w, "channels", "chlist", body =>
+		Attribute("channels", "chlist", body =>
 		{
 			foreach (var (name, _) in Channels)
 			{
@@ -85,27 +105,50 @@ public static class ExrWriter
 			}
 			body.Write((byte)0);
 		});
-		Attribute(w, "compression", "compression", body => body.Write(ZipCompression));
-		Attribute(w, "dataWindow", "box2i", body => Box(body, width, height));
-		Attribute(w, "displayWindow", "box2i", body => Box(body, width, height));
-		Attribute(w, "lineOrder", "lineOrder", body => body.Write((byte)0)); // increasing y
-		Attribute(w, "pixelAspectRatio", "float", body => body.Write(1f));
-		Attribute(w, "screenWindowCenter", "v2f", body =>
+		Attribute("compression", "compression", body => body.Write(ZipCompression));
+		Attribute("dataWindow", "box2i", body => Box(body, width, height));
+		Attribute("displayWindow", "box2i", body => Box(body, width, height));
+		Attribute("lineOrder", "lineOrder", body => body.Write((byte)0)); // increasing y
+		Attribute("pixelAspectRatio", "float", body => body.Write(1f));
+		Attribute("screenWindowCenter", "v2f", body =>
 		{
 			body.Write(0f);
 			body.Write(0f);
 		});
-		Attribute(w, "screenWindowWidth", "float", body => body.Write(1f));
+		Attribute("screenWindowWidth", "float", body => body.Write(1f));
 		// Rec. 709 / sRGB primaries and the D65 white point (x, y each): what scRGB and an sRGB display both use.
-		Attribute(w, "chromaticities", "chromaticities", body =>
+		Attribute("chromaticities", "chromaticities", body =>
 		{
 			foreach (var value in (ReadOnlySpan<float>)[0.64f, 0.33f, 0.30f, 0.60f, 0.15f, 0.06f, 0.3127f, 0.3290f])
 				body.Write(value);
 		});
-		Attribute(w, "whiteLuminance", "float", body => body.Write(whiteLuminance));
+		Attribute("whiteLuminance", "float", body => body.Write(whiteLuminance));
+		foreach (var (keyword, text) in texts)
+		{
+			ArgumentNullException.ThrowIfNull(text);
+			if (LayoutNames.Contains(keyword))
+				throw new ArgumentException($"An OpenEXR file keeps the name '{keyword}' for how it is laid out, so no text can have it.", nameof(texts));
+			Attribute(keyword, "string", body => body.Write(Encoding.UTF8.GetBytes(text)));
+		}
 		w.Write((byte)0);   // end of header
 		w.Flush();
 		return memory.ToArray();
+
+		void Attribute(string name, string type, Action<BinaryWriter> write)
+		{
+			if (string.IsNullOrEmpty(name) || name.Contains('\0') || Encoding.UTF8.GetByteCount(name) > MaxName)
+				throw new ArgumentException($"An OpenEXR attribute's name is 1 to {MaxName} bytes long with no null in it, and '{name}' isn't.", nameof(texts));
+			if (!names.Add(name))
+				throw new ArgumentException($"An OpenEXR file has one attribute of a name, and '{name}' is already taken.", nameof(texts));
+
+			using var value = new MemoryStream();
+			using (var body = new BinaryWriter(value, Encoding.ASCII, leaveOpen: true))
+				write(body);
+			Name(w, name);
+			Name(w, type);
+			w.Write((int)value.Length);
+			w.Write(value.GetBuffer(), 0, (int)value.Length);
+		}
 
 		static void Box(BinaryWriter body, int width, int height)
 		{
@@ -116,20 +159,9 @@ public static class ExrWriter
 		}
 	}
 
-	private static void Attribute(BinaryWriter w, string name, string type, Action<BinaryWriter> write)
-	{
-		using var memory = new MemoryStream();
-		using (var body = new BinaryWriter(memory, Encoding.ASCII, leaveOpen: true))
-			write(body);
-		Name(w, name);
-		Name(w, type);
-		w.Write((int)memory.Length);
-		w.Write(memory.GetBuffer(), 0, (int)memory.Length);
-	}
-
 	private static void Name(BinaryWriter w, string name)
 	{
-		w.Write(Encoding.ASCII.GetBytes(name));
+		w.Write(Encoding.UTF8.GetBytes(name));
 		w.Write((byte)0);
 	}
 

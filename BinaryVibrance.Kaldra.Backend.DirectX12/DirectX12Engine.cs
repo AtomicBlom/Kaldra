@@ -93,7 +93,7 @@ public sealed unsafe partial class DirectX12Engine : EngineBase
 
 	/// <summary>
 	/// Bring up a windowless engine (<see cref="BinaryVibrance.Kaldra.Core.Hosting.Surface.Offscreen"/>): the present target is an
-	/// owned <see cref="DirectX12OffscreenTarget"/> instead of a swapchain, so <see cref="IEngine.RequestCapture"/>
+	/// owned <see cref="DirectX12OffscreenTarget"/> instead of a swapchain, so <see cref="IEngine.RequestCapture(string)"/>
 	/// reads back an owned resource rather than a presented one — no window, no <c>HWND</c>.
 	/// </summary>
 	public DirectX12Engine(int width, int height, DirectX12EngineSettings settings)

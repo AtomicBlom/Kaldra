@@ -124,7 +124,7 @@ internal static class ExrReader
 	private static string Text(byte[] bytes, ref int at)
 	{
 		var end = Array.IndexOf(bytes, (byte)0, at);
-		var text = Encoding.ASCII.GetString(bytes, at, end - at);
+		var text = Encoding.UTF8.GetString(bytes, at, end - at);
 		at = end + 1;
 		return text;
 	}

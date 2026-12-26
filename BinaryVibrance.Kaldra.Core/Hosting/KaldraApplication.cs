@@ -432,8 +432,18 @@ public abstract class KaldraApplication : IHostedApplication
 		// only the whole-frame GPU submit is gated (present is atomic in the backend, so it is all-or-nothing).
 		if (_renderMode == RenderMode.Continuous || !_firstFrameRendered || _resizePending || _renderRequested)
 		{
-			Engine.Render(new FrameInputs { DeltaSeconds = time.DeltaSeconds, Time = time.TotalSeconds });
+			// Cleared before the frame, not after: a captured frame reaches the app inside Render, and an Invalidate made
+			// from there, or from another thread meanwhile, is for the frame after this one.
 			_renderRequested = false;
+			try
+			{
+				Engine.Render(new FrameInputs { DeltaSeconds = time.DeltaSeconds, Time = time.TotalSeconds });
+			}
+			catch
+			{
+				_renderRequested = true; // still owed
+				throw;
+			}
 			_resizePending = false;
 			_firstFrameRendered = true;
 		}
