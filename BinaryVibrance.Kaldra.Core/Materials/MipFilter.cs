@@ -48,40 +48,77 @@ public static class MipFilter
 	{
 		var (sw, sh, sd) = size;
 		var (dw, dh, dd) = (Smaller(sw), Smaller(sh), Smaller(sd));
-		var isDeep = sd > 1;
-		var d = 0;
+		var (from, to) = (sw * 4, dw * 4); // bytes to a row
 		for (var dz = 0; dz < dd; dz++)
 		{
 			var (near, far) = (dz * 2 * sh, Math.Min(dz * 2 + 1, sd - 1) * sh);
 			for (var dy = 0; dy < dh; dy++)
 			{
 				var (sy0, sy1) = (dy * 2, Math.Min(dy * 2 + 1, sh - 1));
-				var (near0, near1, far0, far1) = ((near + sy0) * sw, (near + sy1) * sw, (far + sy0) * sw, (far + sy1) * sw);
-				for (var dx = 0; dx < dw; dx++)
-				{
-					var (sx0, sx1) = (dx * 2, Math.Min(dx * 2 + 1, sw - 1));
-					for (var c = 0; c < 4; c++, d++)
-					{
-						// The three colour channels of an sRGB texture average in linear light; alpha (c == 3) is
-						// always linear, as is every channel of a UNORM texture
-						var isEncoded = srgb && c < 3;
-						var sum = Four(s, near0, near1, sx0, sx1, c, isEncoded);
-						var average = isDeep
-							? (sum + Four(s, far0, far1, sx0, sx1, c, isEncoded) + 4) >> 3
-							: (sum + 2) >> 2;
-						dst[d] = isEncoded ? LinearToSrgb[average] : (byte)average;
-					}
-				}
+				var near0 = s.Slice((near + sy0) * from, from);
+				var near1 = s.Slice((near + sy1) * from, from);
+				var row = dst.Slice((dz * dh + dy) * to, to);
+				if (sd == 1)
+					HalveFlatRow(near0, near1, row, srgb);
+				else
+					HalveDeepRow(near0, near1, s.Slice((far + sy0) * from, from), s.Slice((far + sy1) * from, from), row, srgb);
+			}
+		}
+	}
+
+	// One row of an image one texel deep, from the two rows it is between. A loop of its own, with what differs between the
+	// encodings and the channels decided outside the arithmetic, because loading a flat texture spends its time here. The
+	// three colour channels of an sRGB texture average in linear light; alpha is always linear, as is every channel of a UNORM
+	// texture.
+	private static void HalveFlatRow(ReadOnlySpan<byte> top, ReadOnlySpan<byte> bottom, Span<byte> row, bool srgb)
+	{
+		var last = top.Length - 4;
+		if (srgb)
+		{
+			for (int d = 0, x0 = 0; d < row.Length; d += 4, x0 += 8)
+			{
+				var x1 = Math.Min(x0 + 4, last);
+				row[d] = Light(top[x0], top[x1], bottom[x0], bottom[x1]);
+				row[d + 1] = Light(top[x0 + 1], top[x1 + 1], bottom[x0 + 1], bottom[x1 + 1]);
+				row[d + 2] = Light(top[x0 + 2], top[x1 + 2], bottom[x0 + 2], bottom[x1 + 2]);
+				row[d + 3] = Plain(top[x0 + 3], top[x1 + 3], bottom[x0 + 3], bottom[x1 + 3]);
+			}
+		}
+		else
+		{
+			for (int d = 0, x0 = 0; d < row.Length; d += 4, x0 += 8)
+			{
+				var x1 = Math.Min(x0 + 4, last);
+				row[d] = Plain(top[x0], top[x1], bottom[x0], bottom[x1]);
+				row[d + 1] = Plain(top[x0 + 1], top[x1 + 1], bottom[x0 + 1], bottom[x1 + 1]);
+				row[d + 2] = Plain(top[x0 + 2], top[x1 + 2], bottom[x0 + 2], bottom[x1 + 2]);
+				row[d + 3] = Plain(top[x0 + 3], top[x1 + 3], bottom[x0 + 3], bottom[x1 + 3]);
 			}
 		}
 
-		// Channel c of the four texels where two rows cross two columns, added up
-		static int Four(ReadOnlySpan<byte> s, int row0, int row1, int x0, int x1, int c, bool isEncoded)
+		static byte Light(byte a, byte b, byte c, byte d) =>
+			LinearToSrgb[(SrgbToLinear[a] + SrgbToLinear[b] + SrgbToLinear[c] + SrgbToLinear[d] + 2) >> 2];
+		static byte Plain(byte a, byte b, byte c, byte d) => (byte)((a + b + c + d + 2) >> 2);
+	}
+
+	// The same for a deeper image, from two rows of the nearer slice and two of the farther.
+	private static void HalveDeepRow(ReadOnlySpan<byte> near0, ReadOnlySpan<byte> near1, ReadOnlySpan<byte> far0, ReadOnlySpan<byte> far1, Span<byte> row, bool srgb)
+	{
+		var last = near0.Length - 4;
+		for (int d = 0, x0 = 0; d < row.Length; d += 4, x0 += 8)
 		{
-			var (a, b) = (s[(row0 + x0) * 4 + c], s[(row0 + x1) * 4 + c]);
-			var (e, f) = (s[(row1 + x0) * 4 + c], s[(row1 + x1) * 4 + c]);
-			return isEncoded ? SrgbToLinear[a] + SrgbToLinear[b] + SrgbToLinear[e] + SrgbToLinear[f] : a + b + e + f;
+			var x1 = Math.Min(x0 + 4, last);
+			for (var c = 0; c < 4; c++)
+			{
+				var isEncoded = srgb && c < 3;
+				var average = (Four(near0, near1, x0 + c, x1 + c, isEncoded) + Four(far0, far1, x0 + c, x1 + c, isEncoded) + 4) >> 3;
+				row[d + c] = isEncoded ? LinearToSrgb[average] : (byte)average;
+			}
 		}
+
+		static int Four(ReadOnlySpan<byte> row0, ReadOnlySpan<byte> row1, int x0, int x1, bool isEncoded) => isEncoded
+			? SrgbToLinear[row0[x0]] + SrgbToLinear[row0[x1]] + SrgbToLinear[row1[x0]] + SrgbToLinear[row1[x1]]
+			: row0[x0] + row0[x1] + row1[x0] + row1[x1];
 	}
 
 	private static void HalveHalves((int Width, int Height, int Depth) size, ReadOnlySpan<Half> s, Span<Half> dst)
