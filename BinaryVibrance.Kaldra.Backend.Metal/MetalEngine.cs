@@ -285,18 +285,21 @@ internal sealed partial class MetalEngine : EngineBase
 
 	protected override Texture UploadTexture(TextureData data) => _textures.Create(data);
 
+	protected override Texture MakeBlankTexture(int width, int height, TextureFormat format) => _textures.CreateBlank(width, height, format);
+
 	protected override void RetireTexture(Texture texture) => _textures.Release(texture.Id);
 
-	// Kept until the next frame, which blits it into the texture ahead of its passes (FlushTexelWrites). The scratch grows
-	// geometrically and stays, so steady updates allocate nothing.
-	protected override void WriteTexels(Texture texture, ReadOnlySpan<byte> texels)
+	// Into a texture no frame could be sampling, at once. Otherwise kept until the next frame, which blits it into the texture
+	// ahead of its passes (FlushTexelWrites). The scratch grows geometrically and stays, so steady updates allocate nothing.
+	protected override void WriteTexels(Texture texture, in TextureRegion region, ReadOnlySpan<byte> texels)
 	{
-		_textures.CheckWrite(texture.Id, texels.Length);
+		if (_textures.TryWriteNow(texture.Id, region, texels))
+			return;
 		var needed = _texelBytesUsed + texels.Length;
 		if (needed > _texelBytes.Length)
 			Array.Resize(ref _texelBytes, Math.Max(needed, _texelBytes.Length * 2));
 		texels.CopyTo(_texelBytes.AsSpan(_texelBytesUsed));
-		_texelWrites.Add(new PendingTexelWrite(texture.Id, _texelBytesUsed, texels.Length));
+		_texelWrites.Add(new PendingTexelWrite(texture.Id, region, _texelBytesUsed, texels.Length));
 		_texelBytesUsed = needed;
 	}
 
@@ -313,7 +316,7 @@ internal sealed partial class MetalEngine : EngineBase
 			if (!_textures.IsLive(write.TextureId))
 				continue;
 			var (buffer, offset) = _uploads.Write(_texelBytes.AsSpan(write.Offset, write.Length));
-			_textures.EncodeWrite(blit, write.TextureId, buffer, offset);
+			_textures.EncodeWrite(blit, write.TextureId, write.Region, buffer, offset);
 		}
 		blit.End();
 	}
@@ -325,7 +328,7 @@ internal sealed partial class MetalEngine : EngineBase
 		_texelBytesUsed = 0;
 	}
 
-	private readonly record struct PendingTexelWrite(int TextureId, int Offset, int Length);
+	private readonly record struct PendingTexelWrite(int TextureId, TextureRegion Region, int Offset, int Length);
 
 	internal nint TextureHandle(int textureId) => _textures.Handle(textureId);
 

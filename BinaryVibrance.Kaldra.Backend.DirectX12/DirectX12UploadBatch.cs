@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using BinaryVibrance.Kaldra.Graph;
 using Silk.NET.Core.Native;
 using Silk.NET.Direct3D12;
 
@@ -18,14 +19,23 @@ namespace BinaryVibrance.Kaldra.Backend.DirectX12;
 /// texture in the right state without the CPU waiting for anything.
 /// </para>
 /// <para>
-/// The fence exists only to know when the staging buffers may be released, and it is checked one batch late — by the
+/// The fence exists only to know when the staging may be used again, and it is checked one batch late — by the
 /// time a frame's uploads are flushed, the previous frame's copies have long finished, so the wait costs nothing in
 /// the steady state while remaining correct if they somehow have not.
+/// </para>
+/// <para>
+/// The exception is a load that stages more than <see cref="StagingBlocks{T}"/> has room for. The batch is then executed
+/// part-way and the next one waits for it, which bounds the memory a load takes; the copies still reach the queue in the
+/// order they were recorded.
 /// </para>
 /// </summary>
 internal sealed unsafe class DirectX12UploadBatch : IDisposable
 {
+	// Where in a buffer a texture's copy may start (D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT). A buffer's may start anywhere.
+	private const int Alignment = 512;
+
 	private readonly DirectX12Context _ctx;
+	private readonly StagingBlocks<DirectX12StagingBlock> _staging;
 	private ComPtr<ID3D12CommandAllocator> _allocator;
 	private ComPtr<ID3D12GraphicsCommandList> _cmd;
 	private ComPtr<ID3D12Fence> _fence;
@@ -36,14 +46,10 @@ internal sealed unsafe class DirectX12UploadBatch : IDisposable
 	private bool _recording;
 	private bool _submitted;
 
-	// Staging resources the open batch will need until its copies have run. They move to _inFlight on execute and
-	// are released once the fence for that execute is known signalled.
-	private readonly List<ComPtr<ID3D12Resource>> _staging = [];
-	private readonly List<ComPtr<ID3D12Resource>> _inFlight = [];
-
 	public DirectX12UploadBatch(DirectX12Context ctx)
 	{
 		_ctx = ctx;
+		_staging = new StagingBlocks<DirectX12StagingBlock>(MakeBlock, static block => block.Buffer.Dispose());
 		SilkMarshal.ThrowHResult(_ctx.Device.CreateCommandAllocator(CommandListType.Direct, out ComPtr<ID3D12CommandAllocator> madeAllocator));
 		_allocator = madeAllocator;
 		SilkMarshal.ThrowHResult(_ctx.Device.CreateCommandList(0, CommandListType.Direct, _allocator, default(ComPtr<ID3D12PipelineState>), out ComPtr<ID3D12GraphicsCommandList> madeCmd));
@@ -57,7 +63,8 @@ internal sealed unsafe class DirectX12UploadBatch : IDisposable
 	}
 
 	/// <summary>The command list to record copies and transitions into, opening the batch if it is not already open.
-	/// Every upload in one drain shares it.</summary>
+	/// Every upload in one drain shares it. Ask again after <see cref="Stage"/>, which may have executed the batch and
+	/// opened the next.</summary>
 	public ComPtr<ID3D12GraphicsCommandList> Recorder()
 	{
 		if (_recording)
@@ -70,14 +77,35 @@ internal sealed unsafe class DirectX12UploadBatch : IDisposable
 		return _cmd;
 	}
 
-	/// <summary>Hand the batch a staging resource to release once its copies have run.</summary>
-	public void Retire(ComPtr<ID3D12Resource> staging) => _staging.Add(staging);
+	/// <summary>
+	/// Room for <paramref name="bytes"/>, at most a staging block of them, where the GPU can copy them from: fill it, then
+	/// record that copy into <see cref="Recorder"/>. Out of room, it executes the batch first and waits for the blocks to
+	/// come free.
+	/// </summary>
+	/// <param name="bytes">How many.</param>
+	/// <param name="buffer">What to copy from.</param>
+	/// <param name="offset">Where in it the room starts, as a texture's copy needs it aligned.</param>
+	public Span<byte> Stage(int bytes, out ComPtr<ID3D12Resource> buffer, out ulong offset)
+	{
+		if (!_staging.HasRoom(bytes, Alignment))
+			Flush();
+		Recorder(); // opened first, since that is what frees the blocks of the batch before
+		var (block, start) = _staging.Reserve(bytes, Alignment);
+		(buffer, offset) = (block.Buffer, (ulong)start);
+		return new Span<byte>((byte*)block.Mapped + start, bytes);
+	}
 
-	/// <summary>Execute whatever has been recorded. No-op when nothing has. Does not wait.</summary>
+	/// <summary>Execute whatever has been recorded, without waiting. When nothing has, take back the staging of a batch
+	/// that has run.</summary>
 	public void Flush()
 	{
+		_staging.Age();
 		if (!_recording)
+		{
+			if (_submitted && _fence.GetCompletedValue() >= _submittedValue)
+				ReclaimStaging();
 			return;
+		}
 
 		SilkMarshal.ThrowHResult(_cmd.Close());
 		_recording = false;
@@ -89,12 +117,10 @@ internal sealed unsafe class DirectX12UploadBatch : IDisposable
 		SilkMarshal.ThrowHResult(_ctx.GraphicsQueue.Signal(_fence, _fenceValue));
 		_submittedValue = _fenceValue;
 		_submitted = true;
-
-		_inFlight.AddRange(_staging);
-		_staging.Clear();
+		_staging.Submitted();
 	}
 
-	// Release the staging of the last executed batch, waiting for its fence if it somehow has not signalled yet.
+	// Take back the staging of the last executed batch, waiting for its fence if it somehow has not signalled yet.
 	private void ReclaimStaging()
 	{
 		if (!_submitted)
@@ -106,24 +132,45 @@ internal sealed unsafe class DirectX12UploadBatch : IDisposable
 			WaitForSingleObject(_fenceEvent, 0xFFFFFFFF);
 		}
 		_submitted = false;
+		_staging.Completed();
+	}
 
-		foreach (var staging in _inFlight)
-			staging.Dispose();
-		_inFlight.Clear();
+	private DirectX12StagingBlock MakeBlock()
+	{
+		var heapProps = new HeapProperties { Type = HeapType.Upload, CPUPageProperty = CpuPageProperty.Unknown, MemoryPoolPreference = MemoryPool.Unknown, CreationNodeMask = 1, VisibleNodeMask = 1 };
+		var desc = new ResourceDesc
+		{
+			Dimension = ResourceDimension.Buffer,
+			Alignment = 0,
+			Width = StagingBlocks<DirectX12StagingBlock>.BlockBytes,
+			Height = 1,
+			DepthOrArraySize = 1,
+			MipLevels = 1,
+			Format = Silk.NET.DXGI.Format.FormatUnknown,
+			SampleDesc = new Silk.NET.DXGI.SampleDesc { Count = 1, Quality = 0 },
+			Layout = TextureLayout.LayoutRowMajor,
+			Flags = ResourceFlags.None,
+		};
+		ComPtr<ID3D12Resource> buffer = default;
+		SilkMarshal.ThrowHResult(_ctx.Device.CreateCommittedResource(
+			&heapProps, HeapFlags.None, &desc, ResourceStates.GenericRead, (ClearValue*)null, out buffer));
+
+		void* mapped;
+		var noRead = new Silk.NET.Direct3D12.Range { Begin = 0, End = 0 };
+		SilkMarshal.ThrowHResult(buffer.Map(0, &noRead, &mapped));
+		return new DirectX12StagingBlock(buffer, (nint)mapped);
 	}
 
 	public void Dispose()
 	{
-		// Anything still recorded but unexecuted has no GPU work behind it; drop it and release what it staged.
+		// Anything still recorded but unexecuted has no GPU work behind it, so what it staged is as free as the rest.
 		if (_recording)
 		{
 			_cmd.Close();
 			_recording = false;
-			foreach (var staging in _staging)
-				staging.Dispose();
-			_staging.Clear();
 		}
 		ReclaimStaging();
+		_staging.FreeAll();
 		if (_fenceEvent != 0)
 			CloseHandle(_fenceEvent);
 		_cmd.Dispose();

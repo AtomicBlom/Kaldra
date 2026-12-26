@@ -343,10 +343,10 @@ export function createBindGroup(handle, layoutHandle, entries) {
 	tables[T_BIND_GROUPS][handle] = device.createBindGroup({ layout: tables[T_BIND_GROUP_LAYOUTS][layoutHandle], entries: list });
 }
 
-export function writeTexture(textureHandle, mip, width, height, bytesPerRow, bytes) {
+export function writeTexture(textureHandle, mip, x, y, width, height, bytesPerRow, bytes) {
 	const u8 = bytes.slice();
 	queue.writeTexture(
-		{ texture: tables[T_TEXTURES][textureHandle], mipLevel: mip },
+		{ texture: tables[T_TEXTURES][textureHandle], mipLevel: mip, origin: { x, y } },
 		u8,
 		{ offset: 0, bytesPerRow, rowsPerImage: height },
 		{ width, height, depthOrArrayLayers: 1 });

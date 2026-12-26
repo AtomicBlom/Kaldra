@@ -52,14 +52,6 @@ internal static class WebGpuFormatMapping
 		_ => throw new WebGpuException($"No WebGPU format mapping for texture format {format}."),
 	};
 
-	/// <summary>Bytes per texel of a source-image encoding — sizes each mip's upload row.</summary>
-	public static int BytesPerTexel(TextureFormat format) => format switch
-	{
-		TextureFormat.Rgba8Srgb or TextureFormat.Rgba8Unorm => 4,
-		TextureFormat.Rgba16F => 8,
-		_ => throw new WebGpuException($"No texel size for texture format {format}."),
-	};
-
 	/// <summary>The format id of the canvas backbuffer given the browser's preferred format name. The canvas is
 	/// configured with the plain format and rendered through an sRGB view, matching the other backends' sRGB
 	/// swapchains so shared shaders need no encode branch.</summary>
