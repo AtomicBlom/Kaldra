@@ -32,4 +32,8 @@ public enum VertexFormat
 
 	/// <summary>Four 8-bit unsigned-normalized channels packed into one 32-bit word (4 bytes) — a packed RGBA8 colour the GPU unpacks to a float4 in [0,1] (a compact per-vertex colour, e.g. Dear ImGui's vertex colour).</summary>
 	UNorm4,
+
+	/// <summary>One 32-bit unsigned integer, which the shader reads as a <c>uint</c>: the layer of an array texture, or an id.
+	/// Hand it to the fragment stage as <c>nointerpolation</c>.</summary>
+	UInt,
 }

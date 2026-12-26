@@ -1,3 +1,5 @@
+using BinaryVibrance.Kaldra.Core.Materials;
+
 namespace BinaryVibrance.Kaldra.Graph;
 
 /// <summary>One descriptor-bound shader parameter, as the reflection sidecar declares it.</summary>
@@ -20,6 +22,8 @@ namespace BinaryVibrance.Kaldra.Graph;
 /// its last field); 0 for a raw buffer, a texture, a constant buffer, or an element the sidecar can't size.</param>
 /// <param name="ElementAlignment">A structured buffer's element alignment in bytes under std430 (its widest field's), so
 /// an array of it may pad each element to a multiple of this; 0 where <paramref name="ElementStride"/> is.</param>
+/// <param name="Dimension">A sampled texture's dimension as the shader spells it (<c>2D</c>, <c>2DArray</c>, <c>3D</c>,
+/// <c>Cube</c>; see <see cref="SampledShapes"/>); null for every other kind, or when the sidecar doesn't say.</param>
 public readonly record struct ShaderBinding(
 	string Name,
 	int Index,
@@ -27,8 +31,16 @@ public readonly record struct ShaderBinding(
 	int SlotCount = 1,
 	int ByteSize = 0,
 	int ElementStride = 0,
-	int ElementAlignment = 0)
+	int ElementAlignment = 0,
+	string? Dimension = null)
 {
+	/// <summary>
+	/// The shape a texture has to have to fill this sampler, or null when that is unknown or there is no such texture
+	/// (<see cref="SampledShapes.CheckFillable"/> refuses the latter when the technique is defined). Worked out once, since
+	/// every draw is held to it.
+	/// </summary>
+	public TextureShape? Shape { get; } = Dimension is null ? null : SampledShapes.For(Dimension);
+
 	/// <summary>
 	/// Whether a storage buffer of <paramref name="elementSize"/>-byte elements can be what this structured buffer reads:
 	/// its element size packed, or padded to its alignment, as the app's struct may be either. True when either side is

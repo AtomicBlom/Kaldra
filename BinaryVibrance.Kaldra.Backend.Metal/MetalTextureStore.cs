@@ -21,7 +21,9 @@ internal sealed class MetalTextureStore(MtlDevice device, MetalUploadBatch uploa
 	{
 		public MtlTexture Texture;
 		public bool Released;
-		public int Width, Height, BytesPerTexel, MipLevels, Layers;
+
+		// What it was created as, which an update is held to
+		public TextureDescriptor Descriptor;
 	}
 
 	private readonly List<StoredTexture> _textures = [];
@@ -50,52 +52,84 @@ internal sealed class MetalTextureStore(MtlDevice device, MetalUploadBatch uploa
 
 	public Texture Create(TextureData data)
 	{
-		var texture = Make(data.Width, data.Height, data.Format, data.MipsPerFace, data.LayerCount);
-		// The levels run face by face, each face's whole chain before the next: a cube's slice is its face.
+		var texture = Make(data.Descriptor);
 		for (var i = 0; i < data.Levels.Count; i++)
 		{
-			var level = data.Levels[i];
-			texture.Texture.Replace(i % texture.MipLevels, i / texture.MipLevels, new TextureRegion(0, 0, level.Width, level.Height), level.Pixels, level.Width * texture.BytesPerTexel);
+			var (level, region) = TextureUpdates.PlaceOf(data.Descriptor, i);
+			Replace(texture, level, region, data.Levels[i].Pixels);
 		}
 		return Keep(texture);
 	}
 
-	/// <summary>Make a texture of one level with nothing in it. Metal doesn't promise a new texture's memory is zeroed, so it
+	/// <summary>Make a texture with nothing in it. Metal doesn't promise a new texture's memory is zeroed, so every level of it
 	/// is cleared.</summary>
-	public Texture CreateBlank(int width, int height, TextureFormat format)
+	public Texture CreateBlank(in TextureDescriptor descriptor)
 	{
-		var texture = Make(width, height, format, mipLevels: 1, layers: 1);
-		var rowBytes = width * texture.BytesPerTexel;
-		var most = Math.Clamp(ClearedBytes / rowBytes, 1, height);
-		var nothing = new byte[most * rowBytes];
-		for (var row = 0; row < height; row += most)
+		var texture = Make(descriptor);
+		// The largest level's rows are the longest, so what clears it clears the rest
+		var most = Math.Clamp(ClearedBytes / (descriptor.Width * descriptor.Format.BytesPerTexel), 1, descriptor.Height);
+		var nothing = new byte[most * descriptor.Width * descriptor.Format.BytesPerTexel];
+		for (var level = 0; level < descriptor.MipLevels; level++)
 		{
-			var rows = Math.Min(most, height - row);
-			texture.Texture.Replace(0, 0, new TextureRegion(0, row, width, rows), nothing.AsSpan(0, rows * rowBytes), rowBytes);
+			var (width, height, depth) = descriptor.SizeAt(level);
+			// A volume has one layer and the rest one slice, so this is every image of the level
+			for (var z = 0; z < depth * descriptor.Layers; z++)
+				for (var row = 0; row < height; row += most)
+				{
+					var rows = Math.Min(most, height - row);
+					Replace(texture, level, new TextureRegion(0, row, width, rows, z), nothing.AsSpan(0, rows * width * descriptor.Format.BytesPerTexel));
+				}
 		}
 		return Keep(texture);
 	}
 
-	private StoredTexture Make(int width, int height, TextureFormat format, int mipLevels, int layers)
+	// Where a region's image z is in a texture: Metal counts a layer or a face as a slice, and a volume's slices as depth.
+	private static (int Slice, int Z) PlaceOf(in TextureDescriptor texture, int z) => texture.Shape == TextureShape.Volume ? (0, z) : (z, 0);
+
+	// Write part of one level from the CPU, a layer or a slice at a time.
+	private static void Replace(in StoredTexture texture, int level, in TextureRegion region, ReadOnlySpan<byte> texels)
+	{
+		var imageBytes = texels.Length / region.Depth;
+		for (var i = 0; i < region.Depth; i++)
+		{
+			var (slice, z) = PlaceOf(texture.Descriptor, region.Z + i);
+			texture.Texture.Replace(level, slice, z, region, texels.Slice(i * imageBytes, imageBytes), region.Width * texture.Descriptor.Format.BytesPerTexel);
+		}
+	}
+
+	private StoredTexture Make(in TextureDescriptor description)
 	{
 		if (_textures.Count + 1 >= InspectableResource.DebugTextureBase)
 			throw new MetalException($"This engine has minted {_textures.Count} texture ids, the most it can: ids are never reused.");
 
-		var isCube = layers == 6;
-		var descriptor = MtlTextureDescriptor.Create(isCube ? Mtl.TextureType.TypeCube : Mtl.TextureType.Type2D,
-			MetalFormatMapping.ToMetal(format), width, height, Mtl.TextureUsage.ShaderRead, _storage);
-		descriptor.SetMipLevels(mipLevels);
+		var (type, label) = description.Shape switch
+		{
+			TextureShape.Flat => (Mtl.TextureType.Type2D, "texture"),
+			TextureShape.Array => (Mtl.TextureType.Type2DArray, "array texture"),
+			TextureShape.Cube => (Mtl.TextureType.TypeCube, "cube texture"),
+			TextureShape.Volume => (Mtl.TextureType.Type3D, "volume texture"),
+			_ => throw new MetalException($"No Metal texture type for a {description.Shape} texture."),
+		};
+		var descriptor = MtlTextureDescriptor.Create(type, MetalFormatMapping.ToMetal(description.Format), description.Width, description.Height, Mtl.TextureUsage.ShaderRead, _storage);
+		descriptor.SetMipLevels(description.MipLevels);
+		// Only an array has an array length: a cube's six faces are part of its type, and Metal refuses to be told them
+		if (description.Shape == TextureShape.Array)
+			descriptor.SetArrayLength(description.Layers);
+		descriptor.SetDepth(description.Depth);
 		var texture = device.NewTexture(descriptor);
 		descriptor.Release();
-		ObjC.SetLabel(texture.Handle, isCube ? "cube texture" : "texture");
-		return new StoredTexture { Texture = texture, Width = width, Height = height, BytesPerTexel = format.BytesPerTexel, MipLevels = mipLevels, Layers = layers };
+		ObjC.SetLabel(texture.Handle, label);
+		return new StoredTexture { Texture = texture, Descriptor = description };
 	}
 
 	private Texture Keep(in StoredTexture texture)
 	{
 		_textures.Add(texture);
-		return new Texture(_textures.Count, texture.Width, texture.Height);
+		return new Texture(_textures.Count, texture.Descriptor);
 	}
+
+	/// <summary>What a live texture was created as.</summary>
+	public TextureDescriptor DescriptorOf(int textureId) => _textures[Slot(textureId)].Descriptor;
 
 	public nint Handle(int textureId) => _textures[Slot(textureId)].Texture.Handle;
 
@@ -103,17 +137,25 @@ internal sealed class MetalTextureStore(MtlDevice device, MetalUploadBatch uploa
 	public void FrameSubmitted() => _seen = _textures.Count;
 
 	/// <summary>
-	/// Write part of the top level: at once if no frame submitted could sample the texture, and otherwise as a blit in the
-	/// upload batch, which the GPU runs after those frames and before the next.
+	/// Write part of a level: at once if no frame submitted could sample the texture, and otherwise as blits in the upload
+	/// batch, which the GPU runs after those frames and before the next.
 	/// </summary>
-	public void Write(int textureId, in TextureRegion region, ReadOnlySpan<byte> texels)
+	public void Write(int textureId, int level, in TextureRegion region, ReadOnlySpan<byte> texels)
 	{
 		var texture = _textures[Slot(textureId)];
-		TextureUpdates.Check(textureId, texture.Width, texture.Height, texture.BytesPerTexel, texture.MipLevels, texture.Layers, region, texels.Length);
 		if (textureId <= _seen)
-			uploads.Write(texture.Texture, region, texels);
+		{
+			var imageBytes = texels.Length / region.Depth;
+			for (var i = 0; i < region.Depth; i++)
+			{
+				var (slice, z) = PlaceOf(texture.Descriptor, region.Z + i);
+				uploads.Write(texture.Texture, level, slice, z, region, texels.Slice(i * imageBytes, imageBytes));
+			}
+		}
 		else
-			texture.Texture.Replace(0, 0, region, texels, region.Width * texture.BytesPerTexel);
+		{
+			Replace(texture, level, region, texels);
+		}
 	}
 
 	/// <summary>Release a texture. A command buffer in flight that samples it holds its own reference, so Metal frees it

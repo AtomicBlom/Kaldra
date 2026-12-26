@@ -180,17 +180,18 @@ public class TextureReleaseTests
 	}
 
 	[Test]
-	public void A_texture_is_updated_only_whole_and_in_its_one_level()
+	public void An_update_is_refused_that_the_texture_cannot_take()
 	{
 		foreach (var backend in AvailableBackends())
 		{
 			using var scene = new Scene(backend);
 			var engine = scene.Engine;
 
-			// A mip chain's smaller levels would go on showing the old image.
+			// Part of an image is not enough to make its smaller levels from; all of it is.
 			var mipped = engine.CreateTexture(TextureData.FromRgba8(4, 4, [.. Enumerable.Repeat(Red, 16).SelectMany(texel => texel)], TextureFormat.Rgba8Unorm, generateMips: true));
-			Should.Throw<InvalidOperationException>(() => engine.UpdateTexture(mipped, Texels(Green)))
-				.Message.ShouldContain("mip level", customMessage: $"{backend.Name}: updating a mipped texture should say why not.");
+			Should.Throw<InvalidOperationException>(() => engine.UpdateTexture(mipped, new TextureRegion(0, 0, 2, 2), Texels(Green, 4)))
+				.Message.ShouldContain("mip level", customMessage: $"{backend.Name}: updating part of a mipped texture should say why not.");
+			Should.NotThrow(() => engine.UpdateTexture(mipped, Texels(Green)), $"{backend.Name}: updating all of a mipped texture");
 
 			// The texels are the whole image, rows tightly packed.
 			var texture = scene.Upload(Red);

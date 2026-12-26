@@ -42,31 +42,49 @@ internal sealed unsafe partial class DirectX12RenderContext
 	}
 
 	// Create an SRV over a loaded texture, exposing its full mip chain (unlike the transient WriteSrv, which is
-	// single-mip). Material textures sample through this. A cube map is viewed as a TextureCube (its six array
-	// slices); everything else as a Texture2D.
+	// single-mip). Material textures sample through this. The view's dimension is the texture's shape, which is what the
+	// shader's sampler was checked against.
 	private void WriteTextureSrv(int textureId, CpuDescriptorHandle dest)
 	{
-		var mips = _textures.MipLevels(textureId);
+		var texture = _textures.DescriptorOf(textureId);
+		var mips = (uint)texture.MipLevels;
 		var srv = new ShaderResourceViewDesc
 		{
 			Format = _textures.SrvFormat(textureId),
 			Shader4ComponentMapping = DefaultShader4ComponentMapping,
 		};
-		if (_textures.IsCube(textureId))
+		switch (texture.Shape)
 		{
-			srv.ViewDimension = SrvDimension.Texturecube;
-			srv.Anonymous = new ShaderResourceViewDescUnion
-			{
-				TextureCube = new TexcubeSrv { MostDetailedMip = 0, MipLevels = mips, ResourceMinLODClamp = 0f },
-			};
-		}
-		else
-		{
-			srv.ViewDimension = SrvDimension.Texture2D;
-			srv.Anonymous = new ShaderResourceViewDescUnion
-			{
-				Texture2D = new Tex2DSrv { MostDetailedMip = 0, MipLevels = mips, PlaneSlice = 0, ResourceMinLODClamp = 0f },
-			};
+			case TextureShape.Flat:
+				srv.ViewDimension = SrvDimension.Texture2D;
+				srv.Anonymous = new ShaderResourceViewDescUnion
+				{
+					Texture2D = new Tex2DSrv { MostDetailedMip = 0, MipLevels = mips, PlaneSlice = 0, ResourceMinLODClamp = 0f },
+				};
+				break;
+			case TextureShape.Array:
+				srv.ViewDimension = SrvDimension.Texture2Darray;
+				srv.Anonymous = new ShaderResourceViewDescUnion
+				{
+					Texture2DArray = new Tex2DArraySrv { MostDetailedMip = 0, MipLevels = mips, FirstArraySlice = 0, ArraySize = (uint)texture.Layers, PlaneSlice = 0, ResourceMinLODClamp = 0f },
+				};
+				break;
+			case TextureShape.Cube:
+				srv.ViewDimension = SrvDimension.Texturecube;
+				srv.Anonymous = new ShaderResourceViewDescUnion
+				{
+					TextureCube = new TexcubeSrv { MostDetailedMip = 0, MipLevels = mips, ResourceMinLODClamp = 0f },
+				};
+				break;
+			case TextureShape.Volume:
+				srv.ViewDimension = SrvDimension.Texture3D;
+				srv.Anonymous = new ShaderResourceViewDescUnion
+				{
+					Texture3D = new Tex3DSrv { MostDetailedMip = 0, MipLevels = mips, ResourceMinLODClamp = 0f },
+				};
+				break;
+			default:
+				throw new NotSupportedException($"No DirectX12 view for a {texture.Shape} texture.");
 		}
 		_ctx.Device.CreateShaderResourceView(_textures.Resource(textureId), &srv, dest);
 	}

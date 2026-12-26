@@ -37,6 +37,8 @@ You declare *what* each render pass reads and writes; Kaldra derives ordering, b
 
 **GPU particles** — a compute pass writes a storage buffer; a draw consumes it as an instance stream (the engine derives the compute→vertex barrier). Foliage instancing + wind rides the same path.
 
+**Textures of every shape** — flat images, cubes, **arrays** (many images of one size, picked by number: sprites and tiles that never bleed into each other) and **volumes** (noise, fog, tables of colours), on every backend; made whole, or blank and filled a layer at a time, with their mips kept up to date by the engine; an array cut from a tile sheet or loaded from files; and a texture that isn't the shape its shader samples refused by name.
+
 **2D / pixel-art** — sprite & tilemap batching, 2D deferred normal-mapped lighting, parallax layers, sprite-sheet animation, and a low-res world domain + nearest upscale (the upscale *is* the pixelation). Stylized toon/ramp lighting and a sky + day/night cycle.
 
 **Debug & profiling spine** — per-pass GPU timing HUD (Vulkan, DirectX 12, and Metal on Apple GPUs), a resource / G-buffer channel viewer, shader/asset hot-reload, render-graph export (`Dump`/DOT/JSON), a detached debug camera + frustum freeze, and a Dear ImGui debug HUD.
@@ -292,7 +294,7 @@ _image = engine.CreateTexture(TextureData.FromRgba8(w, h, pixels, TextureFormat.
 engine.ReleaseTexture(previous); // safe while frames that sampled it are still in flight
 ```
 
-An image whose content changes but whose size and format don't (a bitmap redrawn every frame, a video frame) is better updated in place: `engine.UpdateTexture(texture, texels)` writes the whole image into the texture it already is, ahead of the next frame, while the frames in flight keep sampling what they had. The handle, every material holding it and every cached binding stay, and a texture updated every frame comes to allocate nothing: the backend reuses the memory its uploads are staged in. Only a texture of one mip level and one layer can be updated (create it with `generateMips: false`), and the texels must be exactly its size.
+An image whose content changes but whose size and format don't (a bitmap redrawn every frame, a video frame) is better updated in place: `engine.UpdateTexture(texture, texels)` writes the whole image into the texture it already is, ahead of the next frame, while the frames in flight keep sampling what they had. The handle, every material holding it and every cached binding stay, and a texture updated every frame comes to allocate nothing: the backend reuses the memory its uploads are staged in. The texels must be exactly the texture's size. If it has mips the engine makes them again from the new image, on the CPU, so a picture redrawn every frame is cheaper without (`generateMips: false`).
 
 An image put together from many, such as a sprite sheet, never has to exist whole in your app's memory: make the texture blank and write each picture into its place.
 
@@ -302,11 +304,98 @@ foreach (var sprite in sprites)
 	engine.UpdateTexture(sheet, new TextureRegion(sprite.X, sprite.Y, sprite.Width, sprite.Height), sprite.Decode());
 ```
 
-A region is written the same way at any time, and leaves the rest of the texture as it is. The texels are taken from the span before the call returns, so one buffer can serve every picture, and however much is written between two frames, the engine keeps only so much of it waiting for the GPU at once. (In a browser, how much waits is up to the browser.)
+A region is written the same way at any time, and leaves the rest of the texture as it is. Only a texture without mips takes part of an image: the smaller levels are made from all of it. The texels are taken from the span before the call returns, so one buffer can serve every picture, and however much is written between two frames, the engine keeps only so much of it waiting for the GPU at once. (In a browser, how much waits is up to the browser.)
 
 Two rules keep this honest:
 - **Create, update and release between frames, never inside a pass.** A pass callback runs while the frame's commands are recorded; an upload made there only reaches the GPU ahead of the *next* frame, and a release could free what this frame already draws with. All three throw when called from a pass on the render thread (the `*Async` creators stay callable from other threads at any time). A producer that discovers what it needs while drawing resolves it in a step of its own before `engine.Render` — see `UIPainter.Prepare` below.
 - **A texture a `Material` holds cannot be released.** A material keeps its textures for as long as it lives — the engine's lifetime — so `ReleaseTexture` throws and names the material. Sample a texture you mean to replace through a draw list, or update it in place.
+
+### Draw tiles and sprites from an array
+
+On a sheet, a tile's neighbour is one texel away, so filtering and mips bleed it in, and a tile can't repeat across a quad. An **array texture** holds many images of one size and picks one by a whole number: each layer has its own edges and its own mips, and nothing of the layer beside it. One draw shows any number of them, since the layer travels with the instance.
+
+```csharp
+struct Tile { public Vector2 Place; public uint Picture; }   // where it goes, in tiles, and which layer it shows
+
+// once: cut the sheet you have into 16×16 tiles, a tile to a layer, left to right and then down
+var sheet = ImageLoader.Load("tiles.png", TextureFormat.Rgba8Srgb, generateMips: false);
+var tiles = engine.CreateTexture(TextureData.FromSheet(sheet, cellWidth: 16, cellHeight: 16));
+
+var corner = new VertexLayout(new VertexAttribute("CORNER", VertexFormat.Float2));
+engine.DefineTechnique("tiles", new TechniqueDescriptor("tiles", Layout: corner,
+	Instance: new VertexLayout(VertexInputRate.PerInstance, binding: 1,
+		new VertexAttribute("PLACE", VertexFormat.Float2), new VertexAttribute("PICTURE", VertexFormat.UInt))));
+var square = engine.CreateMesh<Vector2>([new(0, 0), new(1, 0), new(0, 1), new(1, 1)], corner, [0, 1, 2, 2, 1, 3]);
+var material = engine.CreateMaterial("tiles", tiles);
+
+// in the graph: every tile on screen in one draw
+g.Pass("tiles").Reads(view).Writes(screen).Draw(ctx => ctx.Draw(new DrawCall
+{
+	Technique = "tiles", Mesh = square, Material = material, Instances = DrawCall.From<Tile>(level.VisibleTiles),
+}));
+```
+
+```hlsl
+// tiles.slang
+#include "kaldra_platform.module.slang"
+
+struct View { float4 window; };   // xy: the place at the screen's top left; zw: how many tiles fit across and down
+ConstantBuffer<View> view;
+Sampler2DArray pictures;
+
+struct VsOut
+{
+	float4 position : SV_Position;
+	float2 uv : TEXCOORD0;
+	nointerpolation uint picture : TEXCOORD1;   // a whole number, the same all over the quad
+};
+
+[shader("vertex")]
+VsOut vertexMain(float2 corner : CORNER, float2 place : PLACE, uint picture : PICTURE)
+{
+	VsOut output;
+	output.position = KALDRA_FULLSCREEN_POS((place + corner - view.window.xy) / view.window.zw);
+	output.uv = corner;
+	output.picture = picture;
+	return output;
+}
+
+[shader("fragment")]
+float4 fragmentMain(VsOut input) : SV_Target
+{
+	return pictures.Sample(float3(input.uv, input.picture));
+}
+```
+
+The other ways to fill one:
+
+- **From files of one size**: `ImageLoader.LoadLayers(paths, format)`, a file to a layer in the order you give them.
+- **From images you have**: `TextureData.FromLayers(images)`.
+- **A layer at a time**: `engine.CreateTexture(TextureDescriptor.Array(16, 16, layers: 900, format, mips: true))` is blank, and `engine.UpdateTexture(tiles, layer, texels)` writes one layer and its mips and leaves the rest alone. The array never has to exist whole in your app's memory.
+
+An array has one size for all its layers, and a limit to how many: 256 can be counted on everywhere, desktop GPUs have 2048, and `engine.Capabilities.MaxTextureLayers` says. **A sheet is still the better choice** when your pictures come in many sizes (as layers each would take the room of the largest), when there are more of them than layers, or for a UI, whose draw lists sample flat textures only. For a few sizes, make an array for each.
+
+### Sample a volume
+
+A **volume texture** has depth as well, and is filtered across it as it is across the other two: a sample halfway between two slices is half of each. That is what a block of noise, a fog density or a table of colours wants, and what an array never does.
+
+```csharp
+var noise = engine.CreateTexture(TextureData.FromVolume(64, 64, 64, texels, TextureFormat.Rgba8Unorm, generateMips: true));
+engine.DefineTechnique("cloud", new TechniqueDescriptor("cloud", HasVertexInput: true, LinearFilter: true, Address: SamplerAddress.Repeat));
+var cloud = engine.CreateMaterial("cloud", noise);
+```
+
+```hlsl
+Sampler3D noise;
+…
+float density = noise.Sample(input.world * 0.1).r;   // all three coordinates count from 0 to 1 across the volume
+```
+
+A volume has no mips unless you ask for them, because of the other thing it is used for, a table looked up by value: its coordinates jump from pixel to pixel, which the GPU takes for a texture far away. In a table `n` texels a side, 0 and 1 are the middles of the first and last texels rather than the volume's edges, so look a colour up with `table.SampleLevel(colour * (n - 1) / n + 0.5 / n, 0)` and clamp the sampler.
+
+Like any texture you upload, a volume reaches a shader through a `Material`, and a draw takes its textures from a material or from the graph, not from both. So a material can grade its own colour by a table, but a pass over the finished frame can't sample the frame and a table together.
+
+A texture has to be the shape its shader's sampler declares: `Sampler2D`, `Sampler2DArray`, `SamplerCube` or `Sampler3D`. A material that gives an array to a `Sampler2D`, or six layers to a `SamplerCube`, throws `TechniqueMismatchException` naming the sampler and the texture, on every backend. How it is built, and what was turned down, is in [the design note](docs/design-notes/array-and-volume-textures.md).
 
 ### Draw a game UI
 

@@ -107,21 +107,32 @@ public interface IEngine : IEngineClipSpace, IDisposable
 	/// type crosses the boundary; the backend's texture store decodes nothing and just uploads the levels. The handle
 	/// lives until <see cref="ReleaseTexture"/> or the engine's end (it survives graph swaps).
 	/// <para>
+	/// The shader that reads it has to declare the sampler for its shape (<see cref="TextureShape"/>): <c>Sampler2D</c>,
+	/// <c>Sampler2DArray</c>, <c>SamplerCube</c> or <c>Sampler3D</c>. A pair that disagrees is refused when the material or
+	/// the technique is made, or at the draw.
+	/// </para>
+	/// <para>
 	/// Call it between frames, never from a pass callback, where it throws. An upload is submitted ahead of the next
 	/// frame, so a texture created while a frame is recording would be sampled by that frame before its pixels arrive.
 	/// A producer that discovers what it needs while drawing — a UI painter meeting a new image — resolves it in a step
 	/// of its own before <see cref="Render"/>.
 	/// </para>
 	/// </summary>
+	/// <exception cref="NotSupportedException">It is larger, or has more layers, than the device allows
+	/// (<see cref="EngineCapabilities.MaxTextureSize"/> and those beside it).</exception>
 	Texture CreateTexture(TextureData data);
 
 	/// <summary>
-	/// Make a texture of one mip level with nothing in it, every channel 0, to fill in with
-	/// <see cref="UpdateTexture(Texture, TextureRegion, ReadOnlySpan{byte})"/>: for an image put together from many, such as a
-	/// sprite sheet, which then never has to exist whole in the app's memory. In every other way it is a texture from
-	/// <see cref="CreateTexture(TextureData)"/>, and like that is made between frames.
+	/// Make a texture with nothing in it, every channel of every level 0, to fill in with
+	/// <see cref="UpdateTexture(Texture, TextureRegion, ReadOnlySpan{byte})"/>: for one put together from many images, such as
+	/// an array of tiles or a sprite sheet, which then never has to exist whole in the app's memory. In every other way it
+	/// is a texture from <see cref="CreateTexture(TextureData)"/>, and like that is made between frames.
+	/// <c>CreateTexture(width, height, format)</c> is short for a flat one without mips.
 	/// </summary>
-	Texture CreateTexture(int width, int height, TextureFormat format);
+	/// <param name="descriptor">What to make, from the factory for its shape: <see cref="TextureDescriptor.Array"/>.</param>
+	/// <exception cref="NotSupportedException">It is larger, or has more layers, than the device allows
+	/// (<see cref="EngineCapabilities.MaxTextureSize"/> and those beside it).</exception>
+	Texture CreateTexture(in TextureDescriptor descriptor);
 
 	/// <summary>
 	/// Queue a texture upload and return a <see cref="Task{Texture}"/> that completes once <see cref="ServicePendingUploads"/>
@@ -159,10 +170,14 @@ public interface IEngine : IEngineClipSpace, IDisposable
 	/// rebuilt, and a texture updated every frame comes to allocate nothing: the backend reuses the memory its uploads are
 	/// staged in.
 	/// <para>
-	/// <paramref name="texels"/> is the whole image, rows tightly packed, in the format the texture was created with
-	/// (<see cref="TextureData.Format"/>), so exactly width × height × bytes per texel. Only a texture of one mip level and
-	/// one layer can be updated: a mip chain would need regenerating from the new texels, and a cube has six faces, so
-	/// either throws, as does a length that does not fit.
+	/// <paramref name="texels"/> is the whole of the largest level, rows tightly packed, in the format the texture was
+	/// created with (<see cref="TextureData.Format"/>), so exactly width × height × bytes per texel; an array's layers, a
+	/// cube's faces and a volume's slices follow one another. Any other length throws.
+	/// </para>
+	/// <para>
+	/// The smaller levels of a texture with mips are made again from the new texels, by the filter that made them first
+	/// (<see cref="MipFilter"/>). That is work for the CPU at every update, so give a large image that changes every frame no
+	/// mips.
 	/// </para>
 	/// <para>
 	/// The texels reach the GPU ahead of the next frame, and the frames already submitted keep sampling what they had: the
@@ -175,11 +190,17 @@ public interface IEngine : IEngineClipSpace, IDisposable
 
 	/// <summary>
 	/// Write new texels into part of <paramref name="texture"/> in place, and leave the rest of it as it is: otherwise as
-	/// <see cref="UpdateTexture(Texture, ReadOnlySpan{byte})"/>, with the same textures refused. Of regions that overlap, the one
-	/// written last shows.
+	/// <see cref="UpdateTexture(Texture, ReadOnlySpan{byte})"/>. Of regions that overlap, the one written last shows.
+	/// <c>UpdateTexture(texture, layer, texels)</c> is short for one whole layer.
 	/// <para>
-	/// <paramref name="texels"/> is the region alone, rows tightly packed, so exactly its width × height × bytes per texel.
-	/// The region has to lie inside the texture, or it throws.
+	/// <paramref name="texels"/> is the region alone, rows tightly packed and then image after image, so exactly its width ×
+	/// height × depth × bytes per texel. The region has to lie inside the texture, or it throws.
+	/// </para>
+	/// <para>
+	/// A texture with mips takes whole images only: any whole layers of an array or faces of a cube, or all of a flat
+	/// texture or a volume. The smaller levels are made from the texels around every edge of the region too, and the engine
+	/// keeps no copy of those, so a smaller region throws. A layer written into a blank array ends up exactly as it would
+	/// have in an array created whole.
 	/// </para>
 	/// <para>
 	/// The texels are taken from the span before this returns, so any number of regions can be written between two frames,

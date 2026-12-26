@@ -75,7 +75,7 @@ public class TextureLevelTests
 			for (var y = 0; y < level.Height; y++)
 			{
 				for (var x = 0; x < level.Width; x++)
-					texels[(y * level.Width) + x] = MemoryMarshal.Read<uint>(Colour(i / data.MipsPerFace, i % data.MipsPerFace, QuarterOf(x, y, level)));
+					texels[(y * level.Width) + x] = MemoryMarshal.Read<uint>(Colour(i / data.Descriptor.MipLevels, i % data.Descriptor.MipLevels, QuarterOf(x, y, level)));
 			}
 		}
 	}
@@ -142,7 +142,7 @@ public class TextureLevelTests
 	private static (int Face, int Mip, int Quarter) Probed(TextureData data, int probe)
 	{
 		var level = probe / Quarters;
-		return (level / data.MipsPerFace, level % data.MipsPerFace, probe % Quarters);
+		return (level / data.Descriptor.MipLevels, level % data.Descriptor.MipLevels, probe % Quarters);
 	}
 
 	private static (float U, float V) MiddleOf(int quarter) => (0.25f + (0.5f * (quarter & 1)), 0.25f + (0.5f * (quarter >> 1)));
