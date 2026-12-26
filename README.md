@@ -292,7 +292,17 @@ _image = engine.CreateTexture(TextureData.FromRgba8(w, h, pixels, TextureFormat.
 engine.ReleaseTexture(previous); // safe while frames that sampled it are still in flight
 ```
 
-An image whose content changes but whose size and format don't (a bitmap redrawn every frame, a video frame) is better updated in place: `engine.UpdateTexture(texture, texels)` writes the whole image into the texture it already is, ahead of the next frame, while the frames in flight keep sampling what they had. The handle, every material holding it and every cached binding stay, and after a texture's first update nothing allocates: the backend keeps one staging buffer for it. Only a texture of one mip level and one layer can be updated (create it with `generateMips: false`), and the texels must be exactly its size.
+An image whose content changes but whose size and format don't (a bitmap redrawn every frame, a video frame) is better updated in place: `engine.UpdateTexture(texture, texels)` writes the whole image into the texture it already is, ahead of the next frame, while the frames in flight keep sampling what they had. The handle, every material holding it and every cached binding stay, and a texture updated every frame comes to allocate nothing: the backend reuses the memory its uploads are staged in. Only a texture of one mip level and one layer can be updated (create it with `generateMips: false`), and the texels must be exactly its size.
+
+An image put together from many, such as a sprite sheet, never has to exist whole in your app's memory: make the texture blank and write each picture into its place.
+
+```csharp
+var sheet = engine.CreateTexture(4096, 4096, TextureFormat.Rgba8Srgb); // every channel 0
+foreach (var sprite in sprites)
+	engine.UpdateTexture(sheet, new TextureRegion(sprite.X, sprite.Y, sprite.Width, sprite.Height), sprite.Decode());
+```
+
+A region is written the same way at any time, and leaves the rest of the texture as it is. The texels are taken from the span before the call returns, so one buffer can serve every picture, and however much is written between two frames, the engine keeps only so much of it waiting for the GPU at once. (In a browser, how much waits is up to the browser.)
 
 Two rules keep this honest:
 - **Create, update and release between frames, never inside a pass.** A pass callback runs while the frame's commands are recorded; an upload made there only reaches the GPU ahead of the *next* frame, and a release could free what this frame already draws with. All three throw when called from a pass on the render thread (the `*Async` creators stay callable from other threads at any time). A producer that discovers what it needs while drawing resolves it in a step of its own before `engine.Render` — see `UIPainter.Prepare` below.

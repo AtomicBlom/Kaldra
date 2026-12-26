@@ -256,6 +256,8 @@ internal sealed partial class WebGpuEngine : EngineBase
 
 	protected override Texture UploadTexture(TextureData data) => _textures.Create(data);
 
+	protected override Texture MakeBlankTexture(int width, int height, TextureFormat format) => _textures.CreateBlank(width, height, format);
+
 	// The view's handle goes back to the allocator on release and is handed to the next view created, so the bind groups
 	// naming it go first — a draw list caches one per texture it samples.
 	protected override void RetireTexture(Texture texture)
@@ -265,7 +267,7 @@ internal sealed partial class WebGpuEngine : EngineBase
 	}
 
 	// queue.writeTexture, ordered after the frames already submitted; the view and its bind groups stay.
-	protected override void WriteTexels(Texture texture, ReadOnlySpan<byte> texels) => _textures.Write(texture.Id, texels);
+	protected override void WriteTexels(Texture texture, in TextureRegion region, ReadOnlySpan<byte> texels) => _textures.Write(texture.Id, region, texels);
 
 	public override void Dispose()
 	{

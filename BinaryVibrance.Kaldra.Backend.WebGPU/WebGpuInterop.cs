@@ -73,7 +73,7 @@ internal static partial class WebGpuInterop
 	public static partial void WriteBuffer(int bufferHandle, int dstOffset, [JSMarshalAs<JSType.MemoryView>] Span<byte> bytes);
 
 	[JSImport("writeTexture", Module)]
-	public static partial void WriteTexture(int textureHandle, int mip, int width, int height, int bytesPerRow, [JSMarshalAs<JSType.MemoryView>] Span<byte> bytes);
+	public static partial void WriteTexture(int textureHandle, int mip, int x, int y, int width, int height, int bytesPerRow, [JSMarshalAs<JSType.MemoryView>] Span<byte> bytes);
 
 	// ── Per-frame ──
 

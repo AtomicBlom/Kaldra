@@ -30,13 +30,6 @@ internal sealed unsafe class DirectX12TextureStore : IDisposable
 
 		// Its shape, which an update is held to (TextureUpdates.Check).
 		public int Width, Height, BytesPerTexel;
-
-		// The upload-heap buffer its updates are staged in, laid out as its one subresource's copyable footprint: made by
-		// the first update and kept until the texture goes, so an update every frame allocates nothing. Null until then.
-		public ComPtr<ID3D12Resource> Staging;
-		public PlacedSubresourceFootprint StagingFootprint;
-		public uint StagingRows;
-		public ulong StagingRowBytes;
 	}
 
 	private readonly DirectX12Context _ctx;
@@ -75,6 +68,38 @@ internal sealed unsafe class DirectX12TextureStore : IDisposable
 	/// <summary>Upload a texture + its mip chain and return a handle a material can bundle.</summary>
 	public Texture Create(TextureData data)
 	{
+		// Created ready to receive the copies, which are recorded into the shared upload batch rather than a list of their
+		// own. The batch executes before the frame that samples the texture, so nothing has to wait here.
+		var texture = MakeResource(data.Width, data.Height, data.Format, data.MipsPerFace, data.LayerCount, ResourceStates.CopyDest);
+		for (var i = 0; i < data.Levels.Count; i++)
+		{
+			// The levels are face-major, which is the order D3D12 counts subresources in.
+			var level = data.Levels[i];
+			CopyRows(texture, (uint)i, new TextureRegion(0, 0, level.Width, level.Height), level.Pixels);
+		}
+		Transition(_uploads.Recorder(), texture.Resource, ResourceStates.CopyDest, ResourceStates.PixelShaderResource);
+		return Keep(texture);
+	}
+
+	/// <summary>Make a texture of one level with nothing in it, and return its handle. D3D12 zeroes new committed memory
+	/// "almost always", which isn't a promise, so the texture is cleared: only a render target or an unordered-access texture
+	/// has a clear of its own, so zeros are staged once and copied over all of it.</summary>
+	public Texture CreateBlank(int width, int height, TextureFormat format)
+	{
+		var texture = MakeResource(width, height, format, mipLevels: 1, layers: 1, ResourceStates.CopyDest);
+		var pitch = PitchOf(width * texture.BytesPerTexel);
+		var most = Math.Min(height, StagingBlocks<DirectX12StagingBlock>.BlockBytes / pitch);
+		_uploads.Stage(most * pitch, out var nothing, out var offset).Clear();
+		// No more is staged until every copy out of it is recorded, so all of them are in the batch that holds it.
+		for (var row = 0; row < height; row += most)
+			CopyPiece(texture, subresource: 0, new TextureRegion(0, row, width, Math.Min(most, height - row)), nothing, offset, pitch);
+		Transition(_uploads.Recorder(), texture.Resource, ResourceStates.CopyDest, ResourceStates.PixelShaderResource);
+		return Keep(texture);
+	}
+
+	// A DEFAULT-heap committed texture with the full mip chain. A cube map is six array slices viewed as a TextureCube.
+	private StoredTexture MakeResource(int width, int height, TextureFormat textureFormat, int mipLevels, int layers, ResourceStates state)
+	{
 		// Ids are never reused, and from DebugTextureBase up they name graph resources instead; refuse before allocating.
 		if (_textures.Count + 1 >= InspectableResource.DebugTextureBase)
 		{
@@ -84,111 +109,93 @@ internal sealed unsafe class DirectX12TextureStore : IDisposable
 				"up name graph resources for the resource viewer.");
 		}
 
-		var format = data.Format switch
+		var format = textureFormat switch
 		{
 			TextureFormat.Rgba8Srgb => DxgiFormat.FormatR8G8B8A8UnormSrgb,
 			TextureFormat.Rgba8Unorm => DxgiFormat.FormatR8G8B8A8Unorm,
 			TextureFormat.Rgba16F => DxgiFormat.FormatR16G16B16A16Float,
-			_ => throw new NotSupportedException($"No DirectX12 texture format mapping for {data.Format}."),
+			_ => throw new NotSupportedException($"No DirectX12 texture format mapping for {textureFormat}."),
 		};
-		// A cube map is six array slices viewed as a TextureCube; the per-slice mip count is MipsPerFace and the
-		// total subresource count (slices × mips, face-major like the Levels list) drives the footprints + copies.
-		var mipsPerFace = (uint)data.MipsPerFace;
-		var arraySize = (ushort)data.LayerCount;
-		var subresourceCount = (uint)data.Levels.Count;
-
-		// DEFAULT-heap committed texture with the full mip chain, created ready to receive the copy.
 		var defaultHeap = new HeapProperties { Type = HeapType.Default, CPUPageProperty = CpuPageProperty.Unknown, MemoryPoolPreference = MemoryPool.Unknown, CreationNodeMask = 1, VisibleNodeMask = 1 };
 		var desc = new ResourceDesc
 		{
 			Dimension = ResourceDimension.Texture2D,
 			Alignment = 0,
-			Width = (ulong)data.Width,
-			Height = (uint)data.Height,
-			DepthOrArraySize = arraySize,
-			MipLevels = (ushort)mipsPerFace,
+			Width = (ulong)width,
+			Height = (uint)height,
+			DepthOrArraySize = (ushort)layers,
+			MipLevels = (ushort)mipLevels,
 			Format = format,
 			SampleDesc = new Silk.NET.DXGI.SampleDesc { Count = 1, Quality = 0 },
 			Layout = TextureLayout.LayoutUnknown,
 			Flags = ResourceFlags.None,
 		};
-		ComPtr<ID3D12Resource> texture = default;
+		ComPtr<ID3D12Resource> resource = default;
 		SilkMarshal.ThrowHResult(_ctx.Device.CreateCommittedResource(
-			&defaultHeap, HeapFlags.None, &desc, ResourceStates.CopyDest, (ClearValue*)null, out texture));
+			&defaultHeap, HeapFlags.None, &desc, state, (ClearValue*)null, out resource));
 
-		// Footprints: where each subresource lands in the staging buffer (256-aligned row pitch, per-subresource offset).
-		var layouts = stackalloc PlacedSubresourceFootprint[(int)subresourceCount];
-		var numRows = stackalloc uint[(int)subresourceCount];
-		var rowSizes = stackalloc ulong[(int)subresourceCount];
-		ulong totalBytes;
-		_ctx.Device.GetCopyableFootprints(&desc, 0, subresourceCount, 0, layouts, numRows, rowSizes, &totalBytes);
-
-		var staging = CreateUploadBuffer(totalBytes);
-		void* mapped;
-		var noRead = new Silk.NET.Direct3D12.Range { Begin = 0, End = 0 };
-		SilkMarshal.ThrowHResult(staging.Map(0, &noRead, &mapped));
-		for (var i = 0; i < data.Levels.Count; i++)
+		return new StoredTexture
 		{
-			var level = data.Levels[i];
-			var srcPitch = level.Pixels.Length / level.Height; // tightly packed source row (bytes-per-texel from the level)
-			var dstPitch = (int)layouts[i].Footprint.RowPitch; // 256-aligned
-			var rowBytes = (int)rowSizes[i];                // unpadded bytes per row
-			fixed (byte* src = level.Pixels)
-				for (var r = 0; r < numRows[i]; r++)
-					System.Buffer.MemoryCopy(src + r * srcPitch, (byte*)mapped + layouts[i].Offset + (ulong)(r * dstPitch), rowBytes, rowBytes);
+			Resource = resource,
+			Format = format,
+			MipLevels = (uint)mipLevels,
+			IsCube = layers == 6,
+			Width = width,
+			Height = height,
+			BytesPerTexel = textureFormat.BytesPerTexel,
+		};
+	}
+
+	private Texture Keep(in StoredTexture texture)
+	{
+		_textures.Add(texture);
+		return new Texture(_textures.Count, texture.Width, texture.Height);
+	}
+
+	// Copy tightly packed texels into part of one subresource that is open to copies, as many rows at a time as are staged
+	// in one piece, each padded to the row pitch D3D12 copies by.
+	private void CopyRows(in StoredTexture texture, uint subresource, in TextureRegion region, ReadOnlySpan<byte> texels)
+	{
+		var rowBytes = texels.Length / region.Height;
+		var pitch = PitchOf(rowBytes);
+		var most = StagingBlocks<DirectX12StagingBlock>.BlockBytes / pitch;
+		for (var row = 0; row < region.Height; row += most)
+		{
+			var rows = Math.Min(most, region.Height - row);
+			var staged = _uploads.Stage(rows * pitch, out var buffer, out var offset);
+			for (var i = 0; i < rows; i++)
+				texels.Slice((row + i) * rowBytes, rowBytes).CopyTo(staged[(i * pitch)..]);
+			CopyPiece(texture, subresource, region with { Y = region.Y + row, Height = rows }, buffer, offset, pitch);
 		}
-		staging.Unmap(0, (Silk.NET.Direct3D12.Range*)null);
+	}
 
-		// Recorded into the shared upload batch rather than a list of its own: lay each subresource in, then
-		// transition the whole texture to a shader resource. The batch executes before the frame that samples it, so
-		// nothing has to wait here.
-		var cmd = _uploads.Recorder();
-		for (var i = 0u; i < subresourceCount; i++)
+	// Record the copy of one staged piece into the part of a subresource it fills.
+	private void CopyPiece(in StoredTexture texture, uint subresource, in TextureRegion part, ComPtr<ID3D12Resource> staging, ulong offset, int pitch)
+	{
+		var to = new TextureCopyLocation
 		{
-			var dst = new TextureCopyLocation
-			{
-				PResource = texture.Handle,
-				Type = TextureCopyType.SubresourceIndex,
-				Anonymous = new TextureCopyLocationUnion { SubresourceIndex = i },
-			};
-			var src = new TextureCopyLocation
-			{
-				PResource = staging.Handle,
-				Type = TextureCopyType.PlacedFootprint,
-				Anonymous = new TextureCopyLocationUnion { PlacedFootprint = layouts[i] },
-			};
-			cmd.CopyTextureRegion(&dst, 0, 0, 0, &src, (Box*)null);
-		}
-		var barrier = new ResourceBarrier
+			PResource = texture.Resource.Handle,
+			Type = TextureCopyType.SubresourceIndex,
+			Anonymous = new TextureCopyLocationUnion { SubresourceIndex = subresource },
+		};
+		var from = new TextureCopyLocation
 		{
-			Type = ResourceBarrierType.Transition,
-			Flags = ResourceBarrierFlags.None,
-			Anonymous = new ResourceBarrierUnion
+			PResource = staging.Handle,
+			Type = TextureCopyType.PlacedFootprint,
+			Anonymous = new TextureCopyLocationUnion
 			{
-				Transition = new ResourceTransitionBarrier
+				PlacedFootprint = new PlacedSubresourceFootprint
 				{
-					PResource = texture.Handle,
-					Subresource = 0xffffffff, // all subresources
-					StateBefore = ResourceStates.CopyDest,
-					StateAfter = ResourceStates.PixelShaderResource,
+					Offset = offset,
+					Footprint = new SubresourceFootprint { Format = texture.Format, Width = (uint)part.Width, Height = (uint)part.Height, Depth = 1, RowPitch = (uint)pitch },
 				},
 			},
 		};
-		cmd.ResourceBarrier(1, &barrier);
-		_uploads.Retire(staging);
-
-		_textures.Add(new StoredTexture
-		{
-			Resource = texture,
-			Format = format,
-			MipLevels = mipsPerFace,
-			IsCube = data.IsCube,
-			Width = data.Width,
-			Height = data.Height,
-			BytesPerTexel = data.Levels[0].Pixels.Length / (data.Width * data.Height),
-		});
-		return new Texture(_textures.Count, data.Width, data.Height);
+		_uploads.Recorder().CopyTextureRegion(&to, (uint)part.X, (uint)part.Y, 0, &from, (Box*)null);
 	}
+
+	// A row of that many bytes, padded to what D3D12 copies by (D3D12_TEXTURE_DATA_PITCH_ALIGNMENT).
+	private static int PitchOf(int rowBytes) => (rowBytes + 255) & ~255;
 
 	/// <summary>The texture resource a material binding creates an SRV over.</summary>
 	public ComPtr<ID3D12Resource> Resource(int textureId) => _textures[Slot(textureId)].Resource;
@@ -203,78 +210,22 @@ internal sealed unsafe class DirectX12TextureStore : IDisposable
 	public bool IsCube(int textureId) => _textures[Slot(textureId)].IsCube;
 
 	/// <summary>
-	/// Copy <paramref name="texels"/> into a texture's resource in place, through the upload batch, ahead of the next
-	/// frame. The resource is not replaced, so the SRVs naming it stay. Its staging buffer is made by the first update and
-	/// kept, so later ones allocate nothing.
+	/// Copy <paramref name="texels"/> into part of a texture's resource in place, through the upload batch, ahead of the next
+	/// frame. The resource is not replaced, so the SRVs naming it stay.
 	/// <para>
-	/// Two hazards, both answered by queue order rather than a wait. The staging buffer is rewritten while the last batch
-	/// may still be copying from it, so the batch is opened first: opening one waits out the one before, which was
-	/// executed a frame ago and has long finished. And frames already executed may still sample the texture, so the copy
-	/// is bracketed by transitions out of and back into <c>PixelShaderResource</c>: a transition waits for the queue's
-	/// earlier work on the resource, so the write follows those reads on the GPU.
+	/// Frames already executed may still sample the texture, and an update before this one may still be writing it. Queue
+	/// order answers both rather than a wait: the copy is bracketed by transitions out of and back into
+	/// <c>PixelShaderResource</c>, and a transition waits for the queue's earlier work on the resource.
 	/// </para>
 	/// </summary>
-	public void Write(int textureId, ReadOnlySpan<byte> texels)
+	public void Write(int textureId, in TextureRegion region, ReadOnlySpan<byte> texels)
 	{
-		var slot = Slot(textureId);
-		var texture = _textures[slot];
-		TextureUpdates.Check(textureId, texture.Width, texture.Height, texture.BytesPerTexel, (int)texture.MipLevels, texture.IsCube ? 6 : 1, texels.Length);
+		var texture = _textures[Slot(textureId)];
+		TextureUpdates.Check(textureId, texture.Width, texture.Height, texture.BytesPerTexel, (int)texture.MipLevels, texture.IsCube ? 6 : 1, region, texels.Length);
 
-		var cmd = _uploads.Recorder();
-		if (texture.Staging.Handle is null)
-		{
-			var desc = new ResourceDesc
-			{
-				Dimension = ResourceDimension.Texture2D,
-				Alignment = 0,
-				Width = (ulong)texture.Width,
-				Height = (uint)texture.Height,
-				DepthOrArraySize = 1,
-				MipLevels = 1,
-				Format = texture.Format,
-				SampleDesc = new Silk.NET.DXGI.SampleDesc { Count = 1, Quality = 0 },
-				Layout = TextureLayout.LayoutUnknown,
-				Flags = ResourceFlags.None,
-			};
-			PlacedSubresourceFootprint footprint;
-			uint rows;
-			ulong rowBytes, totalBytes;
-			_ctx.Device.GetCopyableFootprints(&desc, 0, 1, 0, &footprint, &rows, &rowBytes, &totalBytes);
-			texture.Staging = CreateUploadBuffer(totalBytes);
-			texture.StagingFootprint = footprint;
-			texture.StagingRows = rows;
-			texture.StagingRowBytes = rowBytes;
-			_textures[slot] = texture;
-		}
-
-		void* mapped;
-		var noRead = new Silk.NET.Direct3D12.Range { Begin = 0, End = 0 };
-		SilkMarshal.ThrowHResult(texture.Staging.Map(0, &noRead, &mapped));
-		var srcPitch = texture.Width * texture.BytesPerTexel;
-		var dstPitch = (int)texture.StagingFootprint.Footprint.RowPitch;
-		var rowSize = (int)texture.StagingRowBytes;
-		fixed (byte* src = texels)
-		{
-			for (var r = 0; r < texture.StagingRows; r++)
-				System.Buffer.MemoryCopy(src + r * srcPitch, (byte*)mapped + texture.StagingFootprint.Offset + (ulong)(r * dstPitch), rowSize, rowSize);
-		}
-		texture.Staging.Unmap(0, (Silk.NET.Direct3D12.Range*)null);
-
-		Transition(cmd, texture.Resource, ResourceStates.PixelShaderResource, ResourceStates.CopyDest);
-		var dst = new TextureCopyLocation
-		{
-			PResource = texture.Resource.Handle,
-			Type = TextureCopyType.SubresourceIndex,
-			Anonymous = new TextureCopyLocationUnion { SubresourceIndex = 0 },
-		};
-		var source = new TextureCopyLocation
-		{
-			PResource = texture.Staging.Handle,
-			Type = TextureCopyType.PlacedFootprint,
-			Anonymous = new TextureCopyLocationUnion { PlacedFootprint = texture.StagingFootprint },
-		};
-		cmd.CopyTextureRegion(&dst, 0, 0, 0, &source, (Box*)null);
-		Transition(cmd, texture.Resource, ResourceStates.CopyDest, ResourceStates.PixelShaderResource);
+		Transition(_uploads.Recorder(), texture.Resource, ResourceStates.PixelShaderResource, ResourceStates.CopyDest);
+		CopyRows(texture, subresource: 0, region, texels);
+		Transition(_uploads.Recorder(), texture.Resource, ResourceStates.CopyDest, ResourceStates.PixelShaderResource);
 	}
 
 	private static void Transition(ComPtr<ID3D12GraphicsCommandList> cmd, ComPtr<ID3D12Resource> resource, ResourceStates before, ResourceStates after)
@@ -325,30 +276,6 @@ internal sealed unsafe class DirectX12TextureStore : IDisposable
 	{
 		if (texture.Resource.Handle is not null)
 			texture.Resource.Dispose();
-		if (texture.Staging.Handle is not null)
-			texture.Staging.Dispose();
-	}
-
-	private ComPtr<ID3D12Resource> CreateUploadBuffer(ulong size)
-	{
-		var heapProps = new HeapProperties { Type = HeapType.Upload, CPUPageProperty = CpuPageProperty.Unknown, MemoryPoolPreference = MemoryPool.Unknown, CreationNodeMask = 1, VisibleNodeMask = 1 };
-		var desc = new ResourceDesc
-		{
-			Dimension = ResourceDimension.Buffer,
-			Alignment = 0,
-			Width = size,
-			Height = 1,
-			DepthOrArraySize = 1,
-			MipLevels = 1,
-			Format = DxgiFormat.FormatUnknown,
-			SampleDesc = new Silk.NET.DXGI.SampleDesc { Count = 1, Quality = 0 },
-			Layout = TextureLayout.LayoutRowMajor,
-			Flags = ResourceFlags.None,
-		};
-		ComPtr<ID3D12Resource> buffer = default;
-		SilkMarshal.ThrowHResult(_ctx.Device.CreateCommittedResource(
-			&heapProps, HeapFlags.None, &desc, ResourceStates.GenericRead, (ClearValue*)null, out buffer));
-		return buffer;
 	}
 
 	public void Dispose()

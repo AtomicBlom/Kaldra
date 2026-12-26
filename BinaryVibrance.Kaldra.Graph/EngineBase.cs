@@ -868,6 +868,15 @@ public abstract class EngineBase : IEngine
 	}
 
 	/// <inheritdoc/>
+	public Texture CreateTexture(int width, int height, TextureFormat format)
+	{
+		ThrowIfRecording(nameof(CreateTexture));
+		ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
+		ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
+		return MakeBlankTexture(width, height, format);
+	}
+
+	/// <inheritdoc/>
 	public void ReleaseTexture(Texture texture)
 	{
 		AssertRenderThread(nameof(ReleaseTexture));
@@ -877,11 +886,14 @@ public abstract class EngineBase : IEngine
 	}
 
 	/// <inheritdoc/>
-	public void UpdateTexture(Texture texture, ReadOnlySpan<byte> texels)
+	public void UpdateTexture(Texture texture, ReadOnlySpan<byte> texels) => UpdateTexture(texture, new TextureRegion(0, 0, texture.Width, texture.Height), texels);
+
+	/// <inheritdoc/>
+	public void UpdateTexture(Texture texture, TextureRegion region, ReadOnlySpan<byte> texels)
 	{
 		AssertRenderThread(nameof(UpdateTexture));
 		ThrowIfRecording(nameof(UpdateTexture));
-		WriteTexels(texture, texels);
+		WriteTexels(texture, region, texels);
 	}
 
 	/// <summary>Upload canonical-layout geometry and mint its handle — the backend half of <see cref="CreateMesh(ReadOnlySpan{Vertex}, ReadOnlySpan{uint})"/>.</summary>
@@ -893,8 +905,15 @@ public abstract class EngineBase : IEngine
 	/// <summary>Upload a skinned mesh's bind pose — the backend half of <see cref="CreateSkinnedMesh"/>.</summary>
 	protected abstract Mesh UploadSkinnedMesh(ReadOnlySpan<SkinnedVertex> vertices, ReadOnlySpan<uint> indices);
 
-	/// <summary>Upload a texture and its mips and mint its handle — the backend half of <see cref="CreateTexture"/>.</summary>
+	/// <summary>Upload a texture and its mips and mint its handle — the backend half of <see cref="CreateTexture(TextureData)"/>.</summary>
 	protected abstract Texture UploadTexture(TextureData data);
+
+	/// <summary>
+	/// Make a texture of one level with every channel 0 and mint its handle — the backend half of
+	/// <see cref="CreateTexture(int, int, TextureFormat)"/>. An API that doesn't promise new memory is zeroed has to have it
+	/// cleared.
+	/// </summary>
+	protected abstract Texture MakeBlankTexture(int width, int height, TextureFormat format);
 
 	/// <summary>
 	/// Kill a mesh's handle at once and free its buffers once no frame in flight can read them — the backend half of
@@ -911,12 +930,13 @@ public abstract class EngineBase : IEngine
 	protected abstract void RetireTexture(Texture texture);
 
 	/// <summary>
-	/// Copy new texels into a texture's existing image ahead of the next frame — the backend half of
-	/// <see cref="UpdateTexture"/>. Called between frames. The copy must be ordered after every frame already submitted
-	/// that may sample the image, and it must allocate nothing after the texture's first update. Every backend holds the
-	/// texture to the same shape first, through <see cref="TextureUpdates.Check"/>.
+	/// Copy new texels into part of a texture's existing image ahead of the next frame — the backend half of
+	/// <see cref="UpdateTexture(Texture, TextureRegion, ReadOnlySpan{byte})"/>, and of the update of a whole texture, whose region
+	/// is all of it. Called between frames. The copy must be ordered after every frame already submitted that may sample the
+	/// image and after every update before it, and the same updates made every frame must come to allocate nothing. Every
+	/// backend holds the texture to the same shape first, through <see cref="TextureUpdates.Check"/>.
 	/// </summary>
-	protected abstract void WriteTexels(Texture texture, ReadOnlySpan<byte> texels);
+	protected abstract void WriteTexels(Texture texture, in TextureRegion region, ReadOnlySpan<byte> texels);
 
 	// The pass whose callback is running, or null between passes and between frames. Set by RecordFrame; read by
 	// ThrowIfRecording on the render thread only, so it needs no synchronisation.

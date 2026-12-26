@@ -7,20 +7,27 @@ namespace BinaryVibrance.Kaldra.Backend.Metal;
 
 /// <summary>
 /// The app's uploaded textures: each a shared-storage Metal texture (managed on an Intel or AMD Mac) holding its CPU-built
-/// mip chain, written with <c>replaceRegion</c> when it is made (nothing on the GPU reads it yet) and by a blit when it is
-/// updated. Apple GPUs share memory with the CPU, so a shared texture costs nothing to sample. Ids are 1-based and never
-/// reused, so <c>default(Texture)</c> and a released texture's stale handle both fail rather than naming another texture.
+/// mip chain, written with <c>replaceRegion</c> until a frame that could sample it is submitted (nothing on the GPU reads it
+/// yet) and by a blit after that. Apple GPUs share memory with the CPU, so a shared texture costs nothing to sample. Ids are
+/// 1-based and never reused, so <c>default(Texture)</c> and a released texture's stale handle both fail rather than naming
+/// another texture.
 /// </summary>
-internal sealed class MetalTextureStore(MtlDevice device) : IDisposable
+internal sealed class MetalTextureStore(MtlDevice device, MetalUploadBatch uploads) : IDisposable
 {
+	// How much of a blank texture is cleared at a time.
+	private const int ClearedBytes = 1 << 20;
+
 	private struct StoredTexture
 	{
 		public MtlTexture Texture;
 		public bool Released;
-		public int Width, Height, BytesPerTexel, MipLevels;
+		public int Width, Height, BytesPerTexel, MipLevels, Layers;
 	}
 
 	private readonly List<StoredTexture> _textures = [];
+
+	// The textures there were when a frame was last submitted: any of them may be in it.
+	private int _seen;
 
 	// A Mac with an Intel or AMD GPU (one outside the Apple7 family) takes no shared texture, so there each is managed:
 	// Metal keeps the CPU's copy and the GPU's in step, and replaceRegion and the update blits work on it alike.
@@ -43,52 +50,70 @@ internal sealed class MetalTextureStore(MtlDevice device) : IDisposable
 
 	public Texture Create(TextureData data)
 	{
+		var texture = Make(data.Width, data.Height, data.Format, data.MipsPerFace, data.LayerCount);
+		// The levels run face by face, each face's whole chain before the next: a cube's slice is its face.
+		for (var i = 0; i < data.Levels.Count; i++)
+		{
+			var level = data.Levels[i];
+			texture.Texture.Replace(i % texture.MipLevels, i / texture.MipLevels, new TextureRegion(0, 0, level.Width, level.Height), level.Pixels, level.Width * texture.BytesPerTexel);
+		}
+		return Keep(texture);
+	}
+
+	/// <summary>Make a texture of one level with nothing in it. Metal doesn't promise a new texture's memory is zeroed, so it
+	/// is cleared.</summary>
+	public Texture CreateBlank(int width, int height, TextureFormat format)
+	{
+		var texture = Make(width, height, format, mipLevels: 1, layers: 1);
+		var rowBytes = width * texture.BytesPerTexel;
+		var most = Math.Clamp(ClearedBytes / rowBytes, 1, height);
+		var nothing = new byte[most * rowBytes];
+		for (var row = 0; row < height; row += most)
+		{
+			var rows = Math.Min(most, height - row);
+			texture.Texture.Replace(0, 0, new TextureRegion(0, row, width, rows), nothing.AsSpan(0, rows * rowBytes), rowBytes);
+		}
+		return Keep(texture);
+	}
+
+	private StoredTexture Make(int width, int height, TextureFormat format, int mipLevels, int layers)
+	{
 		if (_textures.Count + 1 >= InspectableResource.DebugTextureBase)
 			throw new MetalException($"This engine has minted {_textures.Count} texture ids, the most it can: ids are never reused.");
 
-		var bytesPerTexel = MetalFormatMapping.BytesPerTexel(data.Format);
-		var mipCount = data.MipsPerFace;
-		var descriptor = MtlTextureDescriptor.Create(data.IsCube ? Mtl.TextureType.TypeCube : Mtl.TextureType.Type2D,
-			MetalFormatMapping.ToMetal(data.Format), data.Width, data.Height, Mtl.TextureUsage.ShaderRead, _storage);
-		descriptor.SetMipLevels(mipCount);
+		var isCube = layers == 6;
+		var descriptor = MtlTextureDescriptor.Create(isCube ? Mtl.TextureType.TypeCube : Mtl.TextureType.Type2D,
+			MetalFormatMapping.ToMetal(format), width, height, Mtl.TextureUsage.ShaderRead, _storage);
+		descriptor.SetMipLevels(mipLevels);
 		var texture = device.NewTexture(descriptor);
 		descriptor.Release();
-		ObjC.SetLabel(texture.Handle, data.IsCube ? "cube texture" : "texture");
+		ObjC.SetLabel(texture.Handle, isCube ? "cube texture" : "texture");
+		return new StoredTexture { Texture = texture, Width = width, Height = height, BytesPerTexel = format.BytesPerTexel, MipLevels = mipLevels, Layers = layers };
+	}
 
-		// The levels run face by face, each face's whole chain before the next: a cube's slice is its face.
-		for (var layer = 0; layer < data.LayerCount; layer++)
-		{
-			for (var mip = 0; mip < mipCount; mip++)
-			{
-				var level = data.Levels[layer * mipCount + mip];
-				texture.Replace(mip, layer, level.Width, level.Height, level.Pixels, level.Width * bytesPerTexel);
-			}
-		}
-
-		_textures.Add(new StoredTexture { Texture = texture, Width = data.Width, Height = data.Height, BytesPerTexel = bytesPerTexel, MipLevels = mipCount });
-		return new Texture(_textures.Count, data.Width, data.Height);
+	private Texture Keep(in StoredTexture texture)
+	{
+		_textures.Add(texture);
+		return new Texture(_textures.Count, texture.Width, texture.Height);
 	}
 
 	public nint Handle(int textureId) => _textures[Slot(textureId)].Texture.Handle;
 
-	/// <summary>Throw unless <paramref name="length"/> bytes are a whole top level of the texture.</summary>
-	public void CheckWrite(int textureId, int length)
-	{
-		var texture = _textures[Slot(textureId)];
-		TextureUpdates.Check(textureId, texture.Width, texture.Height, texture.BytesPerTexel, texture.MipLevels, 1, length);
-	}
-
-	/// <summary>Whether <paramref name="textureId"/> names a texture that has not been released.</summary>
-	public bool IsLive(int textureId) => textureId >= 1 && textureId <= _textures.Count && !_textures[textureId - 1].Released;
+	/// <summary>A frame is going to the GPU, which may sample any texture there is.</summary>
+	public void FrameSubmitted() => _seen = _textures.Count;
 
 	/// <summary>
-	/// Copy a whole top level from <paramref name="buffer"/> at <paramref name="offset"/> into the texture, on the GPU's
-	/// timeline: the blit is ordered after the frames already submitted that sample it, and before the passes after it.
+	/// Write part of the top level: at once if no frame submitted could sample the texture, and otherwise as a blit in the
+	/// upload batch, which the GPU runs after those frames and before the next.
 	/// </summary>
-	public void EncodeWrite(MtlBlitEncoder blit, int textureId, nint buffer, int offset)
+	public void Write(int textureId, in TextureRegion region, ReadOnlySpan<byte> texels)
 	{
 		var texture = _textures[Slot(textureId)];
-		blit.CopyToTexture(buffer, offset, texture.Width * texture.BytesPerTexel, texture.Width, texture.Height, texture.Texture.Handle, 0, 0);
+		TextureUpdates.Check(textureId, texture.Width, texture.Height, texture.BytesPerTexel, texture.MipLevels, texture.Layers, region, texels.Length);
+		if (textureId <= _seen)
+			uploads.Write(texture.Texture, region, texels);
+		else
+			texture.Texture.Replace(0, 0, region, texels, region.Width * texture.BytesPerTexel);
 	}
 
 	/// <summary>Release a texture. A command buffer in flight that samples it holds its own reference, so Metal frees it

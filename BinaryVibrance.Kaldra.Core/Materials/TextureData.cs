@@ -5,7 +5,7 @@ namespace BinaryVibrance.Kaldra.Core.Materials;
 
 /// <summary>
 /// A neutral, GPU-API-free description of a texture and its mip chain — the engine-boundary type
-/// <see cref="IEngine.CreateTexture"/> consumes. Produced by an asset loader (<c>BinaryVibrance.Kaldra.Assets</c>) or built
+/// <see cref="IEngine.CreateTexture(TextureData)"/> consumes. Produced by an asset loader (<c>BinaryVibrance.Kaldra.Assets</c>) or built
 /// directly from raw pixels via <see cref="FromRgba8"/>; the backend's texture store turns it into a sampled
 /// image. Mips are generated here on the CPU (a deterministic integer box filter) so both backends upload
 /// byte-identical level data — the cleanest path to cross-backend pixel parity and the reason no GPU

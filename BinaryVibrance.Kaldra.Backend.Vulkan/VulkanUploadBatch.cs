@@ -1,3 +1,4 @@
+using BinaryVibrance.Kaldra.Graph;
 using Silk.NET.Vulkan;
 using VMASharp;
 using Buffer = Silk.NET.Vulkan.Buffer;
@@ -20,38 +21,46 @@ namespace BinaryVibrance.Kaldra.Backend.Vulkan;
 /// CPU waiting for anything.
 /// </para>
 /// <para>
-/// The fence exists only to know when the staging buffers may be freed, and it is checked one batch late — by the
+/// The fence exists only to know when the staging may be used again, and it is checked one batch late — by the
 /// time a frame's uploads are flushed, the previous frame's copies have long finished, so the wait costs nothing in
 /// the steady state while remaining correct if they somehow have not.
+/// </para>
+/// <para>
+/// The exception is a load that stages more than <see cref="StagingBlocks{T}"/> has room for. The batch is then submitted
+/// part-way and the next one waits for it, which bounds the memory a load takes; the copies still reach the queue in the
+/// order they were recorded.
 /// </para>
 /// </summary>
 internal sealed unsafe class VulkanUploadBatch : IDisposable
 {
+	// What a copy out of a buffer asks of the offset it starts at: a multiple of the texel size and of 4.
+	private const int Alignment = 16;
+
 	private readonly VulkanContext _ctx;
 	private readonly Vk _vk;
+	private readonly VulkanMemoryAllocator _allocator;
 	private readonly CommandPool _pool;
 	private readonly Fence _fence;
+	private readonly StagingBlocks<VulkanStagingBlock> _staging;
 
 	private CommandBuffer _cmd;
 	private bool _recording;
 	private bool _submitted;
 
-	// Staging allocations the open batch will need until its copies have run. They move to _inFlight on submit and
-	// are freed once the fence for that submit is known signalled.
-	private readonly List<(Buffer Buffer, Allocation Allocation)> _staging = [];
-	private readonly List<(Buffer Buffer, Allocation Allocation)> _inFlight = [];
-
-	public VulkanUploadBatch(VulkanContext ctx, CommandPool pool)
+	public VulkanUploadBatch(VulkanContext ctx, VulkanMemoryAllocator allocator, CommandPool pool)
 	{
 		_ctx = ctx;
 		_vk = ctx.Vk;
+		_allocator = allocator;
 		_pool = pool;
+		_staging = new StagingBlocks<VulkanStagingBlock>(MakeBlock, FreeBlock);
 		FenceCreateInfo info = new() { SType = StructureType.FenceCreateInfo };
 		_vk.CreateFence(_ctx.Device, in info, null, out _fence).Check("vkCreateFence");
 	}
 
 	/// <summary>The command buffer to record copies and layout transitions into, opening the batch if it is not
-	/// already open. Every upload in one drain shares it.</summary>
+	/// already open. Every upload in one drain shares it. Ask again after <see cref="Stage"/>, which may have submitted
+	/// the batch and opened the next.</summary>
 	public CommandBuffer Recorder()
 	{
 		if (_recording)
@@ -79,21 +88,34 @@ internal sealed unsafe class VulkanUploadBatch : IDisposable
 		return _cmd;
 	}
 
-	/// <summary>Hand the batch a staging buffer to destroy once its copies have run.</summary>
-	public void Retire(Buffer buffer, Allocation allocation) => _staging.Add((buffer, allocation));
+	/// <summary>
+	/// Put <paramref name="bytes"/>, at most a staging block of them, where the GPU can copy them from: record that copy
+	/// into <see cref="Recorder"/> next. Out of room, it submits the batch first and waits for the blocks to come free.
+	/// </summary>
+	public (Buffer Buffer, ulong Offset) Stage(ReadOnlySpan<byte> bytes)
+	{
+		if (!_staging.HasRoom(bytes.Length, Alignment))
+			Flush();
+		Recorder(); // opened first, since that is what frees the blocks of the batch before
+		var (block, offset) = _staging.Reserve(bytes.Length, Alignment);
+		bytes.CopyTo(new Span<byte>((byte*)block.Mapped + offset, bytes.Length));
+		return (block.Buffer, (ulong)offset);
+	}
 
-	/// <summary>Submit whatever has been recorded. No-op when nothing has. Does not wait.</summary>
+	/// <summary>Submit whatever has been recorded, without waiting. When nothing has, take back the staging of a batch
+	/// that has run.</summary>
 	public void Flush()
 	{
+		_staging.Age();
 		if (!_recording)
+		{
+			if (_submitted && _vk.GetFenceStatus(_ctx.Device, _fence) == Result.Success)
+				ReclaimStaging();
 			return;
+		}
 
 		_vk.EndCommandBuffer(_cmd).Check("vkEndCommandBuffer");
 		_recording = false;
-
-		// The previous batch's staging is freed here rather than at its own submit, which is the whole point: the
-		// fence it waits on was signalled a frame ago, so this is a check rather than a stall.
-		ReclaimStaging();
 
 		var cmd = _cmd;
 		SubmitInfo submit = new()
@@ -105,12 +127,10 @@ internal sealed unsafe class VulkanUploadBatch : IDisposable
 		_vk.ResetFences(_ctx.Device, 1, in _fence).Check("vkResetFences");
 		_vk.QueueSubmit(_ctx.GraphicsQueue, 1, in submit, _fence).Check("vkQueueSubmit");
 		_submitted = true;
-
-		_inFlight.AddRange(_staging);
-		_staging.Clear();
+		_staging.Submitted();
 	}
 
-	// Free the staging of the last submitted batch, waiting for its fence if it somehow has not signalled yet. Also
+	// Take back the staging of the last submitted batch, waiting for its fence if it somehow has not signalled yet. Also
 	// what makes the single command buffer reusable — it cannot be re-recorded while a submission still reads it.
 	private void ReclaimStaging()
 	{
@@ -119,30 +139,39 @@ internal sealed unsafe class VulkanUploadBatch : IDisposable
 
 		_vk.WaitForFences(_ctx.Device, 1, in _fence, true, ulong.MaxValue).Check("vkWaitForFences");
 		_submitted = false;
+		_staging.Completed();
+	}
 
-		foreach (var (buffer, allocation) in _inFlight)
+	private VulkanStagingBlock MakeBlock()
+	{
+		BufferCreateInfo info = new()
 		{
-			_vk.DestroyBuffer(_ctx.Device, buffer, null);
-			allocation.Dispose();
-		}
-		_inFlight.Clear();
+			SType = StructureType.BufferCreateInfo,
+			Size = StagingBlocks<VulkanStagingBlock>.BlockBytes,
+			Usage = BufferUsageFlags.TransferSrcBit,
+			SharingMode = SharingMode.Exclusive,
+		};
+		var buffer = _allocator.CreateBuffer(in info, new AllocationCreateInfo { Usage = MemoryUsage.CPU_Only }, out var allocation);
+		return new VulkanStagingBlock(buffer, allocation, allocation.Map());
+	}
+
+	private void FreeBlock(VulkanStagingBlock block)
+	{
+		block.Allocation.Unmap();
+		_vk.DestroyBuffer(_ctx.Device, block.Buffer, null);
+		block.Allocation.Dispose();
 	}
 
 	public void Dispose()
 	{
-		// Anything still recorded but unsubmitted has no GPU work behind it; drop it and free what it staged.
+		// Anything still recorded but unsubmitted has no GPU work behind it, so what it staged is as free as the rest.
 		if (_recording)
 		{
 			_vk.EndCommandBuffer(_cmd);
 			_recording = false;
-			foreach (var (buffer, allocation) in _staging)
-			{
-				_vk.DestroyBuffer(_ctx.Device, buffer, null);
-				allocation.Dispose();
-			}
-			_staging.Clear();
 		}
 		ReclaimStaging();
+		_staging.FreeAll();
 		if (_cmd.Handle != 0)
 			_vk.FreeCommandBuffers(_ctx.Device, _pool, 1, in _cmd);
 		_vk.DestroyFence(_ctx.Device, _fence, null);

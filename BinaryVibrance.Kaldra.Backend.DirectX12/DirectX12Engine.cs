@@ -516,6 +516,8 @@ public sealed unsafe partial class DirectX12Engine : EngineBase
 
 	protected override Texture UploadTexture(TextureData data) => _textures.Create(data);
 
+	protected override Texture MakeBlankTexture(int width, int height, TextureFormat format) => _textures.CreateBlank(width, height, format);
+
 	// Unlike a mesh, a texture may still have a copy pending: its upload is recorded into a batch that executes ahead of
 	// the next frame. So it waits for the next value the frame fence signals — after the next frame, which follows the
 	// flushed batch on this queue, or after WaitIdle, which flushes the batch before signalling. Nothing else is keyed by
@@ -525,7 +527,7 @@ public sealed unsafe partial class DirectX12Engine : EngineBase
 
 	// Recorded into the upload batch, which executes ahead of the next frame, as a new texture's upload does. A release
 	// that follows still waits for the next fence value, which covers the batch.
-	protected override void WriteTexels(Texture texture, ReadOnlySpan<byte> texels) => _textures.Write(texture.Id, texels);
+	protected override void WriteTexels(Texture texture, in TextureRegion region, ReadOnlySpan<byte> texels) => _textures.Write(texture.Id, region, texels);
 
 	[DllImport("kernel32", SetLastError = true)]
 	private static extern nint CreateEventW(nint lpEventAttributes, int bManualReset, int bInitialState, nint lpName);

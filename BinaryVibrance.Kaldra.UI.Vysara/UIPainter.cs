@@ -386,7 +386,7 @@ public sealed class UIPainter
 	/// <summary>
 	/// The texture for <paramref name="source"/>, uploading it the first time any surface names it. A source whose content
 	/// <see cref="TextureSource.Version"/> moved since its upload has its new texels written into the same texture
-	/// (<see cref="IEngine.UpdateTexture"/>), so a bitmap rewritten every frame keeps one texture and allocates nothing;
+	/// (<see cref="IEngine.UpdateTexture(Texture, ReadOnlySpan{byte})"/>), so a bitmap rewritten every frame keeps one texture and allocates nothing;
 	/// every surface naming it rebinds the handle it already had. Only a source whose size no longer matches its texture
 	/// gets a new texture, and the old one released.
 	/// <para>

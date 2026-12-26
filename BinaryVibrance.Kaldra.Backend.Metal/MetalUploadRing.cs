@@ -4,10 +4,10 @@ namespace BinaryVibrance.Kaldra.Backend.Metal;
 
 /// <summary>
 /// Per-frame CPU data the GPU reads once (CPU instance streams, draw-list geometry, bone palettes, blocks too big for
-/// <c>set*Bytes</c>, the texels of texture updates), bump-allocated from one shared buffer per frame slot. A slot's
-/// buffer is rewritten only once the engine has waited for the frame that last read it, so a write never lands under the
-/// GPU. A frame that outgrows its buffer moves to a bigger one, which the slot keeps; the old one is held until the slot
-/// comes round again, because a handle already given out for it may not have been encoded yet.
+/// <c>set*Bytes</c>), bump-allocated from one shared buffer per frame slot. A slot's buffer is rewritten only once the
+/// engine has waited for the frame that last read it, so a write never lands under the GPU. A frame that outgrows its
+/// buffer moves to a bigger one, which the slot keeps; the old one is held until the slot comes round again, because a
+/// handle already given out for it may not have been encoded yet.
 /// <para>
 /// Releasing a retired buffer is safe only because nothing in the backend is keyed by a buffer's handle: Metal binds per
 /// draw, with no descriptor sets to cache. A released object's address can go to the next object made, so a cache keyed
