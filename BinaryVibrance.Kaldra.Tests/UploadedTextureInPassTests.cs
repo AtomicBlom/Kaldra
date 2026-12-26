@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
 
+using BinaryVibrance.Kaldra.Backend.DirectX12;
 using BinaryVibrance.Kaldra.Core.Diagnostics;
 using BinaryVibrance.Kaldra.Core.Geometry;
 using BinaryVibrance.Kaldra.Core.Graph;
@@ -134,7 +135,9 @@ public class UploadedTextureInPassTests
 	}
 
 	[Test]
-	public void A_table_replaced_while_frames_sample_it_is_the_new_one_from_the_next_frame()
+	[Arguments(true)]
+	[Arguments(false)] // the validation layers give every object a handle of its own, where a driver may give a dead one's to the next
+	public void A_table_replaced_while_frames_sample_it_is_the_new_one_from_the_next_frame(bool validated)
 	{
 		ForEachBackend((scene, name) =>
 		{
@@ -170,7 +173,7 @@ public class UploadedTextureInPassTests
 				ShouldBeNear(Rgb(shown, x, y), expected, $"{name}: the last table, pixel ({x}, {y})");
 				ShouldBeNear((Red(dispatched, x, y), 0, 0), (expected.R, 0, 0), $"{name}: the last table, dispatched, pixel ({x}, {y})");
 			});
-		});
+		}, new EngineSettings { EnableValidation = validated });
 	}
 
 	[Test]
@@ -353,7 +356,8 @@ public class UploadedTextureInPassTests
 			};
 			try
 			{
-				using var scene = new Scene(backend, settings ?? new EngineSettings());
+				// Which state the textures in a DirectX 12 descriptor table are in is checked on the GPU or not at all
+				using var scene = new Scene(backend, settings ?? new DirectX12EngineSettings { GpuBasedValidation = true });
 				test(scene, backend.Name);
 			}
 			finally
