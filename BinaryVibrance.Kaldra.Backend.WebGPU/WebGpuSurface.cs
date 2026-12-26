@@ -27,6 +27,15 @@ public sealed record WebGpuSurface
 	/// <summary>Whether the device granted <c>float32-filterable</c> (linear sampling of r32/rg32/rgba32 float).</summary>
 	public required bool Float32Filterable { get; init; }
 
+	/// <summary>The device's <c>maxTextureDimension2D</c>: 8192 or more.</summary>
+	public required int MaxTextureSize { get; init; }
+
+	/// <summary>The device's <c>maxTextureArrayLayers</c>: 256 or more.</summary>
+	public required int MaxTextureLayers { get; init; }
+
+	/// <summary>The device's <c>maxTextureDimension3D</c>: 2048 or more.</summary>
+	public required int MaxVolumeSize { get; init; }
+
 	/// <summary>
 	/// The abstract format the backbuffer's render pipelines must target. The canvas is rendered through an sRGB
 	/// <em>view</em> of its preferred format (so shader/clear values are sRGB-encoded on write, matching the desktop
@@ -47,6 +56,10 @@ public sealed record WebGpuSurface
 			PreferredFormat = root.GetProperty("format").GetString() ?? "bgra8unorm",
 			MinUniformBufferOffsetAlignment = root.TryGetProperty("minUniformBufferOffsetAlignment", out var u) ? u.GetInt32() : 256,
 			Float32Filterable = root.TryGetProperty("float32Filterable", out var f) && f.GetBoolean(),
+			// The least any WebGPU device has, where the shim does not say
+			MaxTextureSize = root.TryGetProperty("maxTextureDimension2D", out var size) ? size.GetInt32() : 8192,
+			MaxTextureLayers = root.TryGetProperty("maxTextureArrayLayers", out var layers) ? layers.GetInt32() : 256,
+			MaxVolumeSize = root.TryGetProperty("maxTextureDimension3D", out var volume) ? volume.GetInt32() : 2048,
 		};
 	}
 }

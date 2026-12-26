@@ -68,7 +68,7 @@ ConstantBuffer<ViewProj> view;
 ConstantBuffer<PerDraw>  draw;
 ```
 
-Slang numbers them for each target in declaration order: SPIR-V bindings in one list, D3D registers per kind (`t`, `s`, `b` and `u` counted apart, a `Sampler2D` taking a `t` and an `s`), WGSL bindings in one list (a `Sampler2D` taking two). Every stage of a module gets the same numbers. The build writes each target's numbers to its own reflection sidecar, and each backend binds by its own:
+Slang numbers them for each target in declaration order: SPIR-V bindings in one list, D3D registers per kind (`t`, `s`, `b` and `u` counted apart, a `Sampler2D` taking a `t` and an `s`), WGSL bindings in one list (a `Sampler2D` taking two). Every stage of a module gets the same numbers, and a `Sampler2DArray`, a `SamplerCube` or a `Sampler3D` counts as a `Sampler2D` does. The build writes each target's numbers to its own reflection sidecar, and each backend binds by its own:
 
 | Target | Sidecar | The backend binds |
 |---|---|---|
@@ -77,9 +77,15 @@ Slang numbers them for each target in declaration order: SPIR-V bindings in one 
 | WGSL | `<name>.wgsl.json` | each bind-group entry at its reflected binding (§6) |
 | Metal | `<name>.metal.json` | each texture, sampler and buffer at its reflected index (§10) |
 
-What a shader does state is **order**. A pass's inputs fill a technique's slots kind by kind in declaration order: its `k`-th sampled input goes to the `k`-th `Sampler2D` declared, its `k`-th storage buffer to the `k`-th buffer, and its uniform slots are filled as §5 says. So a module that every lit shader includes declares its resources before the shader's own, and they come first in every pass that draws with it.
+What a shader does state is **order**. A pass's inputs fill a technique's slots kind by kind in declaration order: its `k`-th sampled input goes to the `k`-th sampler declared, whatever its shape, its `k`-th storage buffer to the `k`-th buffer, and its uniform slots are filled as §5 says. So a module that every lit shader includes declares its resources before the shader's own, and they come first in every pass that draws with it.
 
 A fragment shader's outputs go by the pass's order too: `SV_Target0` is the first image the pass names, across its `.Writes` and `.Blends` calls in the order they are made, `SV_Target1` the second. The order the graph declared the images in doesn't come into it.
+
+**A sampler's shape is checked against its texture.** `Sampler2D` takes a flat texture or a graph's target, `Sampler2DArray` an array, `SamplerCube` a cube and `Sampler3D` a volume. Any other pairing throws, naming the sampler and the texture, rather than drawing black. No Kaldra texture fills a `SamplerCubeArray`, a `Sampler1D` or a `Sampler2DMS`, so `DefineTechnique` refuses a shader that declares one.
+
+**An array's layer is the third coordinate, a whole number.** `tiles.Sample(float3(uv, layer))` reads one layer, and never its neighbours. Carry the layer from the vertex stage as `nointerpolation uint`: interpolated, a layer that is the same at all three corners can arrive as 6.9999998, which Vulkan and DirectX 12 round to layer 7 and WebGPU and Metal cut off to 6. Give it to the instance as `VertexFormat.UInt`. A layer past the last reads the last, on every backend and without a word. A volume's third coordinate is 0..1 and filtered like the other two.
+
+**Don't ask a `Sampler2DArray` for its size.** `GetDimensions` on one compiles to wrong code for WebGPU and Metal. Pass the count in a constant buffer.
 
 Don't write `[[vk::binding]]` or `: register(...)` yourself. They buy nothing, since every backend binds by whatever its reflection reports, and a register survives into the WGSL compile, where it becomes that parameter's WGSL binding (warning 39029) and registers of different kinds (`b1` and `t1`) collide.
 
@@ -125,11 +131,13 @@ The binding is **positional, never by name**, for draws and dispatches alike: a 
 
 ## 6. WebGPU: bind groups from the WGSL
 
-Slang assigns WGSL bindings in declaration order, a combined `Sampler2D` taking **two** (texture + sampler), and the WebGPU backend recovers the real assignments from the emitted WGSL and its sidecar.
+Slang assigns WGSL bindings in declaration order, a combined `Sampler2D` taking **two** (texture + sampler), and the WebGPU backend recovers the real assignments from the emitted WGSL and its sidecar. A bind group's layout also fixes each texture's dimension, which it reads from the WGSL too (`texture_2d_array`, `texture_3d`, `texture_cube`).
 
 The four sidecars are *different index spaces for the same source*. A `ShaderReflection` records which one it holds, and building a Vulkan or DirectX 12 layout from a WGSL reflection throws rather than producing a layout that looks plausible and binds the wrong things.
 
-Consequences worth knowing: WGSL has no push constants (`KALDRA_PUSH_CONSTANT` becomes a uniform), and vertex-input locations may be permuted relative to stream order, which is why the backend parses them rather than assuming.
+Consequences worth knowing: WGSL has no push constants (`KALDRA_PUSH_CONSTANT` becomes a uniform), and vertex-input locations may be permuted relative to stream order, which is why the backend parses them rather than assuming. And WGSL lets `Sample` choose its own mip level only where every pixel makes the call: inside an `if` that depends on the pixel, use `SampleLevel` or `SampleGrad`, or sample first and choose afterwards.
+
+Don't pass a vertex-input struct whole to a function, unless the function is `[ForceInline]`: Slang then gives every field of the struct `@location(0)` in the WGSL, and the browser refuses the shader. Pass the fields.
 
 ---
 

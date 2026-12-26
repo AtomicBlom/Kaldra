@@ -113,8 +113,11 @@ internal sealed partial class WebGpuBindingModel
 	public const int LayoutDepthTexture = 7;
 	public const int LayoutUnfilterableTexture = 8;
 	public const int LayoutNonFilteringSampler = 9;
-	// A sampled texture entry's extra word: its view dimension (mirrors VIEW_DIMENSIONS in the shim). 0 = "2d".
+	// How a view is sampled, and a sampled texture entry's extra word (mirror VIEW_DIMENSIONS in the shim).
+	public const int ViewDimensionFlat = 0;
 	public const int ViewDimensionCube = 1;
+	public const int ViewDimensionArray = 2;
+	public const int ViewDimensionVolume = 3;
 
 	/// <summary>
 	/// Flatten the layout into the <c>(binding, visibility, kind, extra)</c> int quads the shim's
@@ -338,15 +341,21 @@ internal sealed partial class WebGpuBindingModel
 			};
 		}
 
-		// The layout entry's extra word: the format of a storage texture; the view dimension of a sampled one (a bind group
-		// layout entry must name "cube" for a `texture_cube<f32>` / `texture_depth_cube`, as its default is "2d"); 0 otherwise.
+		// The layout entry's extra word: the format of a storage texture; the view dimension of a sampled one, which a bind
+		// group layout entry must name wherever it isn't "2d"; 0 otherwise. A dimension no texture has (a cube array, 1D) comes
+		// out flat here, and the technique is refused as it is defined (SampledShapes.CheckFillable).
 		public int LayoutExtra()
 		{
 			if (Type.StartsWith("texture_storage_", StringComparison.Ordinal))
 				return StorageTextureFormatId();
-			if (Type.StartsWith("texture_cube", StringComparison.Ordinal) || Type == "texture_depth_cube")
-				return ViewDimensionCube;
-			return 0;
+			var open = Type.IndexOf('<');
+			return (open < 0 ? Type : Type[..open]) switch
+			{
+				"texture_cube" or "texture_depth_cube" => ViewDimensionCube,
+				"texture_2d_array" or "texture_depth_2d_array" => ViewDimensionArray,
+				"texture_3d" => ViewDimensionVolume,
+				_ => ViewDimensionFlat,
+			};
 		}
 	}
 }

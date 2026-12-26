@@ -169,6 +169,9 @@ internal sealed unsafe partial class VulkanEngine : EngineBase, IReattachableSur
 			MaxColorAttachments = (int)_ctx.MaxColorAttachments,
 			MinUniformBufferOffsetAlignment = (int)_ctx.MinUniformBufferOffsetAlignment,
 			Float32Filterable = _ctx.Float32Filterable,
+			MaxTextureSize = (int)_ctx.MaxTextureSize,
+			MaxTextureLayers = (int)_ctx.MaxTextureLayers,
+			MaxVolumeSize = (int)_ctx.MaxVolumeSize,
 		};
 		_windowExtent = new Extent2D((uint)width, (uint)height);
 		_presentTarget = offscreen
@@ -276,7 +279,8 @@ internal sealed unsafe partial class VulkanEngine : EngineBase, IReattachableSur
 			new MaterialLayout(reflection.SampleCount, reflection.MaterialParameterBytes, bindings.ComparedCount),
 			reflection.UniformBufferBytes,
 			descriptor.HasFragmentPush ? VulkanTechnique.FragmentPushSize : 0,
-			descriptor.HasListPush ? VulkanTechnique.ListPushSize : 0);
+			descriptor.HasListPush ? VulkanTechnique.ListPushSize : 0,
+			bindings.SampledTextures);
 	}
 
 	// Evict the baked pipelines after a hot-reload so the next bake rebuilds from the re-registered templates.
@@ -312,7 +316,9 @@ internal sealed unsafe partial class VulkanEngine : EngineBase, IReattachableSur
 
 	protected override Texture UploadTexture(TextureData data) => _textures.Create(data);
 
-	protected override Texture MakeBlankTexture(int width, int height, TextureFormat format) => _textures.CreateBlank(width, height, format);
+	protected override Texture MakeBlankTexture(in TextureDescriptor descriptor) => _textures.CreateBlank(descriptor);
+
+	protected override TextureDescriptor DescriptorOf(Texture texture) => _textures.DescriptorOf(texture.Id);
 
 	// The same schedule as a mesh: the next frame is the last that can read the texture, because the upload batch
 	// filling a just-created one is submitted ahead of it. Cached sets naming its view go now, while the handle is
@@ -325,7 +331,8 @@ internal sealed unsafe partial class VulkanEngine : EngineBase, IReattachableSur
 	}
 
 	// Recorded into the upload batch, which is submitted ahead of the next frame, as a new texture's upload is.
-	protected override void WriteTexels(Texture texture, in TextureRegion region, ReadOnlySpan<byte> texels) => _textures.Write(texture.Id, region, texels);
+	protected override void WriteTexels(Texture texture, int level, in TextureRegion region, ReadOnlySpan<byte> texels) =>
+		_textures.Write(texture.Id, level, region, texels);
 
 	// Free what was released once the frames that could read it are done: meshes, textures, and the cached sets their
 	// release evicted.

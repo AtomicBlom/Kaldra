@@ -19,6 +19,9 @@ internal static class TestCapabilities
 		MaxColorAttachments = 8,
 		MinUniformBufferOffsetAlignment = 256,
 		Float32Filterable = true,
+		MaxTextureSize = 16384,
+		MaxTextureLayers = 2048,
+		MaxVolumeSize = 2048,
 	};
 
 	/// <summary>The narrowest device the record can describe: single-sampled, no async compute, no timing — what a
@@ -31,6 +34,9 @@ internal static class TestCapabilities
 		MaxColorAttachments = 8,
 		MinUniformBufferOffsetAlignment = 256,
 		Float32Filterable = false,
+		MaxTextureSize = 8192,
+		MaxTextureLayers = 256,
+		MaxVolumeSize = 2048,
 	};
 
 	/// <summary>A device offering 2x and 4x MSAA but nothing wider — for asserting that the rejection message names

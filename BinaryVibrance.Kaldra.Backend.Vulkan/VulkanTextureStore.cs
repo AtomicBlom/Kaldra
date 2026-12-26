@@ -25,9 +25,8 @@ internal sealed unsafe class VulkanTextureStore : IDisposable
 		public ImageView View;
 		public bool Released; // the id's slot after IEngine.ReleaseTexture: no image, and Slot refuses it
 
-		// Its shape, which an update is held to (TextureUpdates.Check).
-		public int Width, Height, BytesPerTexel;
-		public uint MipLevels, Layers;
+		// What it was created as, which an update is held to
+		public TextureDescriptor Descriptor;
 	}
 
 	private readonly VulkanContext _ctx;
@@ -69,9 +68,7 @@ internal sealed unsafe class VulkanTextureStore : IDisposable
 	/// <summary>Upload a texture + its mip chain and return a handle a material can bundle.</summary>
 	public Texture Create(TextureData data)
 	{
-		// A cube map is six array layers created CUBE_COMPATIBLE and viewed as a cube; a 2D texture is one layer.
-		// MipsPerFace is the per-layer mip count (== Levels.Count for a 2D image, since it has one layer).
-		var texture = MakeImage(data.Width, data.Height, data.Format, (uint)data.MipsPerFace, (uint)data.LayerCount);
+		var texture = MakeImage(data.Descriptor);
 
 		// Recorded into the shared upload batch rather than a command buffer of its own: the transition to
 		// ShaderReadOnly at the end is what orders these copies before any later-submitted draw that samples the
@@ -79,50 +76,55 @@ internal sealed unsafe class VulkanTextureStore : IDisposable
 		OpenNew(texture);
 		for (var i = 0; i < data.Levels.Count; i++)
 		{
-			// Face-major (Levels[face*mipsPerFace + mip]); a 2D image is one layer, so this is its plain mip chain.
-			var level = data.Levels[i];
-			CopyRows(texture.Image, (uint)i % texture.MipLevels, (uint)i / texture.MipLevels, new TextureRegion(0, 0, level.Width, level.Height), level.Pixels);
+			var (level, region) = TextureUpdates.PlaceOf(data.Descriptor, i);
+			CopyImages(texture, level, region, data.Levels[i].Pixels);
 		}
-		Close(texture);
+		Close(texture, WholeOf(texture));
 		return Keep(texture);
 	}
 
-	/// <summary>Make a texture of one level with nothing in it, and return its handle. Vulkan leaves an image's first contents
-	/// undefined, so it is cleared.</summary>
-	public Texture CreateBlank(int width, int height, TextureFormat format)
+	/// <summary>Make a texture with nothing in it, and return its handle. Vulkan leaves an image's first contents undefined, so
+	/// every level of it is cleared.</summary>
+	public Texture CreateBlank(in TextureDescriptor descriptor)
 	{
-		var texture = MakeImage(width, height, format, mipLevels: 1, layers: 1);
+		var texture = MakeImage(descriptor);
 		var range = WholeOf(texture);
 		ClearColorValue nothing = default;
 		OpenNew(texture);
 		_vk.CmdClearColorImage(_uploads.Recorder(), texture.Image, ImageLayout.TransferDstOptimal, in nothing, 1, in range);
-		Close(texture);
+		Close(texture, range);
 		return Keep(texture);
 	}
 
 	/// <summary>The sampled image view a material binding points at.</summary>
 	public ImageView View(int textureId) => _textures[Slot(textureId)].View;
 
+	/// <summary>What a live texture was created as.</summary>
+	public TextureDescriptor DescriptorOf(int textureId) => _textures[Slot(textureId)].Descriptor;
+
 	/// <summary>
-	/// Copy <paramref name="texels"/> into part of a texture's image in place, through the upload batch, ahead of the next
-	/// frame. The image is not replaced, so its view, and every set naming it, stays.
+	/// Copy <paramref name="texels"/> into part of one level of a texture's image in place, through the upload batch, ahead of
+	/// the next frame. The image is not replaced, so its view, and every set naming it, stays. Only the level and the layers
+	/// written change layout, so filling a large array a layer at a time costs each time what that layer does.
 	/// <para>
 	/// Frames already submitted may still sample the image, and an update before this one may still be writing it. Queue
 	/// order answers both rather than a wait: the copy starts with a barrier whose first scope is every earlier command on
 	/// the queue, so the GPU finishes those first.
 	/// </para>
 	/// </summary>
-	public void Write(int textureId, in TextureRegion region, ReadOnlySpan<byte> texels)
+	public void Write(int textureId, int level, in TextureRegion region, ReadOnlySpan<byte> texels)
 	{
 		var texture = _textures[Slot(textureId)];
-		TextureUpdates.Check(textureId, texture.Width, texture.Height, texture.BytesPerTexel, (int)texture.MipLevels, (int)texture.Layers, region, texels.Length);
+		// A volume's slices are one subresource, however many of them are written
+		var isVolume = texture.Descriptor.Shape == TextureShape.Volume;
+		ImageSubresourceRange written = new(ImageAspectFlags.ColorBit, (uint)level, 1, isVolume ? 0 : (uint)region.Z, isVolume ? 1 : (uint)region.Depth);
 
-		TransitionImage(_uploads.Recorder(), texture.Image, WholeOf(texture),
+		TransitionImage(_uploads.Recorder(), texture.Image, written,
 			ImageLayout.ShaderReadOnlyOptimal, ImageLayout.TransferDstOptimal,
 			PipelineStageFlags2.AllCommandsBit, AccessFlags2.None,
 			PipelineStageFlags2.AllTransferBit, AccessFlags2.TransferWriteBit);
-		CopyRows(texture.Image, mip: 0, layer: 0, region, texels);
-		Close(texture);
+		CopyImages(texture, level, region, texels);
+		Close(texture, written);
 	}
 
 	/// <summary>
@@ -162,7 +164,7 @@ internal sealed unsafe class VulkanTextureStore : IDisposable
 	}
 
 	// A device-local sampled image, with nothing in it yet and in no layout.
-	private StoredTexture MakeImage(int width, int height, TextureFormat textureFormat, uint mipLevels, uint layers)
+	private StoredTexture MakeImage(in TextureDescriptor descriptor)
 	{
 		// Ids are never reused, and from DebugTextureBase up they name graph resources instead; refuse before allocating.
 		if (_textures.Count + 1 >= InspectableResource.DebugTextureBase)
@@ -173,21 +175,29 @@ internal sealed unsafe class VulkanTextureStore : IDisposable
 				"up name graph resources for the resource viewer.");
 		}
 
-		var format = textureFormat switch
+		var format = descriptor.Format switch
 		{
 			TextureFormat.Rgba8Srgb => VkFormat.R8G8B8A8Srgb,
 			TextureFormat.Rgba8Unorm => VkFormat.R8G8B8A8Unorm,
 			TextureFormat.Rgba16F => VkFormat.R16G16B16A16Sfloat,
-			_ => throw new VulkanException($"No Vulkan texture format mapping for {textureFormat}."),
+			_ => throw new VulkanException($"No Vulkan texture format mapping for {descriptor.Format}."),
 		};
-		var isCube = layers == 6;
+		var viewType = descriptor.Shape switch
+		{
+			TextureShape.Flat => ImageViewType.Type2D,
+			TextureShape.Array => ImageViewType.Type2DArray,
+			TextureShape.Cube => ImageViewType.TypeCube,
+			TextureShape.Volume => ImageViewType.Type3D,
+			_ => throw new VulkanException($"No Vulkan image view for a {descriptor.Shape} texture."),
+		};
+		var (mipLevels, layers) = ((uint)descriptor.MipLevels, (uint)descriptor.Layers);
 		ImageCreateInfo imageInfo = new()
 		{
 			SType = StructureType.ImageCreateInfo,
-			Flags = isCube ? ImageCreateFlags.CreateCubeCompatibleBit : ImageCreateFlags.None,
-			ImageType = ImageType.Type2D,
+			Flags = descriptor.Shape == TextureShape.Cube ? ImageCreateFlags.CreateCubeCompatibleBit : ImageCreateFlags.None,
+			ImageType = descriptor.Shape == TextureShape.Volume ? ImageType.Type3D : ImageType.Type2D,
 			Format = format,
-			Extent = new Extent3D((uint)width, (uint)height, 1),
+			Extent = new Extent3D((uint)descriptor.Width, (uint)descriptor.Height, (uint)descriptor.Depth),
 			MipLevels = mipLevels,
 			ArrayLayers = layers,
 			Samples = SampleCountFlags.Count1Bit,
@@ -206,7 +216,7 @@ internal sealed unsafe class VulkanTextureStore : IDisposable
 		{
 			SType = StructureType.ImageViewCreateInfo,
 			Image = image,
-			ViewType = isCube ? ImageViewType.TypeCube : ImageViewType.Type2D,
+			ViewType = viewType,
 			Format = format,
 			SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, mipLevels, 0, layers),
 		};
@@ -217,21 +227,18 @@ internal sealed unsafe class VulkanTextureStore : IDisposable
 			Image = image,
 			Allocation = allocation,
 			View = view,
-			Width = width,
-			Height = height,
-			BytesPerTexel = textureFormat.BytesPerTexel,
-			MipLevels = mipLevels,
-			Layers = layers,
+			Descriptor = descriptor,
 		};
 	}
 
 	private Texture Keep(in StoredTexture texture)
 	{
 		_textures.Add(texture);
-		return new Texture(_textures.Count, texture.Width, texture.Height);
+		return new Texture(_textures.Count, texture.Descriptor);
 	}
 
-	private static ImageSubresourceRange WholeOf(in StoredTexture texture) => new(ImageAspectFlags.ColorBit, 0, texture.MipLevels, 0, texture.Layers);
+	private static ImageSubresourceRange WholeOf(in StoredTexture texture) =>
+		new(ImageAspectFlags.ColorBit, 0, (uint)texture.Descriptor.MipLevels, 0, (uint)texture.Descriptor.Layers);
 
 	// Make a new image ready to copy into.
 	private void OpenNew(in StoredTexture texture) =>
@@ -240,16 +247,28 @@ internal sealed unsafe class VulkanTextureStore : IDisposable
 			PipelineStageFlags2.TopOfPipeBit, AccessFlags2.None,
 			PipelineStageFlags2.AllTransferBit, AccessFlags2.TransferWriteBit);
 
-	// Make an image that was copied into ready to sample, for every draw after this.
-	private void Close(in StoredTexture texture) =>
-		TransitionImage(_uploads.Recorder(), texture.Image, WholeOf(texture),
+	// Make what was copied into of an image ready to sample, for every draw after this.
+	private void Close(in StoredTexture texture, in ImageSubresourceRange written) =>
+		TransitionImage(_uploads.Recorder(), texture.Image, written,
 			ImageLayout.TransferDstOptimal, ImageLayout.ShaderReadOnlyOptimal,
 			PipelineStageFlags2.AllTransferBit, AccessFlags2.TransferWriteBit,
 			PipelineStageFlags2.AllCommandsBit, AccessFlags2.ShaderSampledReadBit);
 
-	// Copy tightly packed texels into part of one level of an image that is open to copies, as many rows at a time as are
-	// staged in one piece. The pieces don't overlap, so nothing has to order them.
-	private void CopyRows(Image image, uint mip, uint layer, in TextureRegion region, ReadOnlySpan<byte> texels)
+	// Copy tightly packed texels into part of one level of a texture that is open to copies, a layer or a slice at a time.
+	private void CopyImages(in StoredTexture texture, int level, in TextureRegion region, ReadOnlySpan<byte> texels)
+	{
+		var isVolume = texture.Descriptor.Shape == TextureShape.Volume;
+		var imageBytes = texels.Length / region.Depth;
+		for (var i = 0; i < region.Depth; i++)
+		{
+			var z = region.Z + i;
+			CopyRows(texture.Image, (uint)level, isVolume ? 0 : (uint)z, isVolume ? z : 0, region, texels.Slice(i * imageBytes, imageBytes));
+		}
+	}
+
+	// Copy one image, as many rows at a time as are staged in one piece. The pieces don't overlap, so nothing has to order
+	// them.
+	private void CopyRows(Image image, uint mip, uint layer, int slice, in TextureRegion region, ReadOnlySpan<byte> texels)
 	{
 		var rowBytes = texels.Length / region.Height;
 		var most = StagingBlocks<VulkanStagingBlock>.BlockBytes / rowBytes;
@@ -261,7 +280,7 @@ internal sealed unsafe class VulkanTextureStore : IDisposable
 			{
 				BufferOffset = offset,
 				ImageSubresource = new ImageSubresourceLayers { AspectMask = ImageAspectFlags.ColorBit, MipLevel = mip, BaseArrayLayer = layer, LayerCount = 1 },
-				ImageOffset = new Offset3D(region.X, region.Y + row, 0),
+				ImageOffset = new Offset3D(region.X, region.Y + row, slice),
 				ImageExtent = new Extent3D((uint)region.Width, (uint)rows, 1),
 			};
 			_vk.CmdCopyBufferToImage(_uploads.Recorder(), staging, image, ImageLayout.TransferDstOptimal, 1, in copy);

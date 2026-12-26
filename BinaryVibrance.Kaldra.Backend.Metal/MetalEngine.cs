@@ -108,6 +108,10 @@ internal sealed partial class MetalEngine : EngineBase
 			MinUniformBufferOffsetAlignment = 256,
 			// Filtering a 32-bit float texture is an Apple7 feature; not every device the backend runs on has it.
 			Float32Filterable = false,
+			// Only the oldest Apple GPUs have less than 16384 (the A8, 8192); a Mac's never do
+			MaxTextureSize = OperatingSystem.IsMacOS() || _device.SupportsFamily(Mtl.GpuFamily.Apple3) ? 16384 : 8192,
+			MaxTextureLayers = 2048,
+			MaxVolumeSize = 2048,
 		};
 
 		// Shader hot-reload, opt-in: an external process rewrites an app's loose .metal source or its .metal.json sidecar
@@ -178,7 +182,8 @@ internal sealed partial class MetalEngine : EngineBase
 			new MaterialLayout(template.SampleCount, shape.MaterialParameterBytes, template.Bindings.ComparedCount),
 			[.. shape.UniformBufferBytes],
 			template.Bindings.PushByteSize,
-			descriptor.HasListPush ? template.Bindings.PushByteSize : 0);
+			descriptor.HasListPush ? template.Bindings.PushByteSize : 0,
+			ShaderBindingMap.From(shape).SampledTextures);
 	}
 
 	// A logical shader's Metal source (required) or reflection sidecar (absent for a shader that binds nothing): the
@@ -282,13 +287,15 @@ internal sealed partial class MetalEngine : EngineBase
 
 	protected override Texture UploadTexture(TextureData data) => _textures.Create(data);
 
-	protected override Texture MakeBlankTexture(int width, int height, TextureFormat format) => _textures.CreateBlank(width, height, format);
+	protected override Texture MakeBlankTexture(in TextureDescriptor descriptor) => _textures.CreateBlank(descriptor);
+
+	protected override TextureDescriptor DescriptorOf(Texture texture) => _textures.DescriptorOf(texture.Id);
 
 	protected override void RetireTexture(Texture texture) => _textures.Release(texture.Id);
 
 	// Into a texture no frame could be sampling, at once. Otherwise recorded into the upload batch, which is committed ahead of
 	// the next frame.
-	protected override void WriteTexels(Texture texture, in TextureRegion region, ReadOnlySpan<byte> texels) => _textures.Write(texture.Id, region, texels);
+	protected override void WriteTexels(Texture texture, int level, in TextureRegion region, ReadOnlySpan<byte> texels) => _textures.Write(texture.Id, level, region, texels);
 
 	protected override void FlushUploads() => _textureUploads.Flush();
 

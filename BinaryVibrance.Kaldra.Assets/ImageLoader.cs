@@ -31,6 +31,35 @@ public static class ImageLoader
 		}
 	}
 
+	/// <summary>
+	/// Load images of one size as an array texture, a file to a layer: <c>paths[3]</c> is what a shader reads at layer 3. The
+	/// order is the caller's to give, because it is what numbers the layers; a folder's files come in no order that is the
+	/// same everywhere, and sorted by name <c>tile10</c> is before <c>tile2</c>.
+	/// </summary>
+	/// <param name="paths">The files, first layer first.</param>
+	/// <param name="format">Whether the texels are sRGB colour (albedo) or linear data (normal map, mask).</param>
+	/// <param name="generateMips">Give each layer its own mip chain (default true).</param>
+	/// <exception cref="InvalidDataException">A file can't be decoded, or isn't the first one's size.</exception>
+	public static TextureData LoadLayers(IReadOnlyList<string> paths, TextureFormat format, bool generateMips = true)
+	{
+		ArgumentNullException.ThrowIfNull(paths);
+		if (paths.Count == 0)
+			throw new ArgumentException("An array has at least one layer, and no files were given.", nameof(paths));
+
+		var layers = new TextureData[paths.Count];
+		for (var i = 0; i < paths.Count; i++)
+		{
+			var layer = layers[i] = Load(paths[i], format, generateMips);
+			if (layer.Width != layers[0].Width || layer.Height != layers[0].Height)
+			{
+				throw new InvalidDataException(
+					$"'{paths[i]}' is {layer.Width}×{layer.Height} and '{paths[0]}', the first layer, is {layers[0].Width}×{layers[0].Height}. " +
+					"Every layer of an array is one size; pictures of many sizes go on a sheet, or into one array for each size.");
+			}
+		}
+		return TextureData.FromLayers(layers);
+	}
+
 	/// <summary>Decode an encoded image from a stream (e.g. a glTF-embedded image) to neutral <see cref="TextureData"/>.</summary>
 	public static TextureData Decode(Stream encoded, TextureFormat format, bool generateMips = true)
 	{

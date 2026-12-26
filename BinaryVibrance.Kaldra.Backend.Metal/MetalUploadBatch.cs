@@ -36,10 +36,11 @@ internal sealed class MetalUploadBatch : IDisposable
 	}
 
 	/// <summary>
-	/// Copy tightly packed texels into part of a texture's top level on the GPU's timeline, as many rows at a time as are
-	/// staged in one piece. The command buffer keeps the texture alive until it has run, so it may be released after this.
+	/// Copy tightly packed texels into part of one image of a texture on the GPU's timeline, as many rows at a time as are
+	/// staged in one piece: <paramref name="slice"/> is its array layer or cube face, <paramref name="z"/> how deep into a
+	/// volume it is. The command buffer keeps the texture alive until it has run, so it may be released after this.
 	/// </summary>
-	public void Write(MtlTexture texture, in TextureRegion region, ReadOnlySpan<byte> texels)
+	public void Write(MtlTexture texture, int level, int slice, int z, in TextureRegion region, ReadOnlySpan<byte> texels)
 	{
 		var rowBytes = texels.Length / region.Height;
 		var most = StagingBlocks<MtlBuffer>.BlockBytes / rowBytes;
@@ -52,7 +53,7 @@ internal sealed class MetalUploadBatch : IDisposable
 			Open(); // first, since that is what frees the blocks of the batch before
 			var (block, offset) = _staging.Reserve(piece.Length, Alignment);
 			block.Write(piece, offset);
-			_blit.CopyToTexture(block.Handle, offset, rowBytes, region with { Y = region.Y + row, Height = rows }, texture.Handle, slice: 0, level: 0);
+			_blit.CopyToTexture(block.Handle, offset, rowBytes, region with { Y = region.Y + row, Height = rows }, texture.Handle, slice, z, level);
 		}
 	}
 

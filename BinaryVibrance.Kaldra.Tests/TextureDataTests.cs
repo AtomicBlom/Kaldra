@@ -168,13 +168,13 @@ public class TextureDataTests
 
 		var data = TextureData.FromCubeFaces(4, faces, TextureFormat.Rgba8Unorm);
 
-		data.IsCube.ShouldBeTrue();
-		data.LayerCount.ShouldBe(6);
-		data.MipsPerFace.ShouldBe(3);
+		data.Descriptor.ShouldBe(TextureDescriptor.Cube(4, TextureFormat.Rgba8Unorm, mips: true));
+		data.Descriptor.Layers.ShouldBe(6);
+		data.Descriptor.MipLevels.ShouldBe(3);
 		data.Levels.Count.ShouldBe(18);
-		// Face-major: Levels[face * MipsPerFace] is that face's base level, carrying its red value.
+		// Face-major: Levels[face * MipLevels] is that face's base level, carrying its red value.
 		for (var face = 0; face < 6; face++)
-			data.Levels[face * data.MipsPerFace].Pixels[0].ShouldBe((byte)(face * 40));
+			data.Levels[face * data.Descriptor.MipLevels].Pixels[0].ShouldBe((byte)(face * 40));
 	}
 
 	[Test]
@@ -182,9 +182,9 @@ public class TextureDataTests
 	{
 		var data = TextureData.FromCubeFaces(8, new byte[6 * 8 * 8 * 4], TextureFormat.Rgba8Unorm, generateMips: false);
 
-		data.IsCube.ShouldBeTrue();
+		data.Descriptor.ShouldBe(TextureDescriptor.Cube(8, TextureFormat.Rgba8Unorm));
 		data.Levels.Count.ShouldBe(6);
-		data.MipsPerFace.ShouldBe(1);
+		data.Descriptor.MipLevels.ShouldBe(1);
 	}
 
 	[Test]
@@ -207,5 +207,98 @@ public class TextureDataTests
 
 		(mip.Width, mip.Height).ShouldBe((1, 1));
 		mip.Pixels[0].ShouldBe((byte)60);
+	}
+
+	[Test]
+	public void FromLayers_keeps_each_image_s_own_levels_in_order()
+	{
+		var images = Enumerable.Range(0, 3).Select(i => TextureData.FromRgba8(4, 2, Solid(4, 2, (byte)(i * 50), 0, 0, 255), TextureFormat.Rgba8Srgb)).ToArray();
+
+		var array = TextureData.FromLayers(images);
+
+		array.Descriptor.ShouldBe(TextureDescriptor.Array(4, 2, 3, TextureFormat.Rgba8Srgb, mips: true));
+		array.Levels.Count.ShouldBe(9);
+		for (var layer = 0; layer < 3; layer++)
+			for (var mip = 0; mip < 3; mip++)
+				array.Levels[layer * 3 + mip].Pixels.ShouldBeSameAs(images[layer].Levels[mip].Pixels);
+	}
+
+	[Test]
+	public void FromLayers_names_the_layer_that_differs()
+	{
+		var tile = TextureData.FromRgba8(4, 4, Solid(4, 4, 1, 2, 3, 4), TextureFormat.Rgba8Srgb);
+
+		Refused(tile, tile, TextureData.FromRgba8(4, 8, Solid(4, 8, 1, 2, 3, 4), TextureFormat.Rgba8Srgb)).ShouldContain("Layer 2 is 4×8");
+		Refused(tile, TextureData.FromRgba8(4, 4, Solid(4, 4, 1, 2, 3, 4), TextureFormat.Rgba8Unorm)).ShouldContain("Layer 1 is 4×4 Rgba8Unorm");
+		Refused(tile, TextureData.FromRgba8(4, 4, Solid(4, 4, 1, 2, 3, 4), TextureFormat.Rgba8Srgb, generateMips: false)).ShouldContain("1 mip level(s)");
+		Refused(TextureData.FromLayers([tile, tile]), tile).ShouldContain("Layer 0 is an array");
+		Refused().ShouldContain("at least one layer");
+
+		static string Refused(params TextureData[] layers) => Should.Throw<ArgumentException>(() => TextureData.FromLayers(layers)).Message;
+	}
+
+	[Test]
+	public void FromSheet_cuts_cells_left_to_right_then_down_and_leaves_what_is_between_them()
+	{
+		// Three cells by two, 4×2 each, 1 texel around the sheet and 2 between cells. A texel's red is its cell, its green
+		// where it is in the cell; what belongs to no cell is all 255.
+		const int cellWidth = 4, cellHeight = 2, margin = 1, spacing = 2;
+		const int width = 2 * margin + 3 * cellWidth + 2 * spacing, height = 2 * margin + 2 * cellHeight + spacing;
+		var sheet = Solid(width, height, 255, 255, 255, 255);
+		for (var cell = 0; cell < 6; cell++)
+			for (var texel = 0; texel < cellWidth * cellHeight; texel++)
+			{
+				var x = margin + cell % 3 * (cellWidth + spacing) + texel % cellWidth;
+				var y = margin + cell / 3 * (cellHeight + spacing) + texel / cellWidth;
+				(sheet[(y * width + x) * 4], sheet[(y * width + x) * 4 + 1]) = ((byte)cell, (byte)texel);
+			}
+		var image = TextureData.FromRgba8(width, height, sheet, TextureFormat.Rgba8Unorm, generateMips: false);
+
+		var tiles = TextureData.FromSheet(image, cellWidth, cellHeight, margin, spacing);
+
+		tiles.Descriptor.ShouldBe(TextureDescriptor.Array(cellWidth, cellHeight, 6, TextureFormat.Rgba8Unorm, mips: true));
+		for (var cell = 0; cell < 6; cell++)
+		{
+			var level = tiles.Levels[cell * tiles.Descriptor.MipLevels];
+			for (var texel = 0; texel < cellWidth * cellHeight; texel++)
+				(level.Pixels[texel * 4], level.Pixels[texel * 4 + 1]).ShouldBe(((byte)cell, (byte)texel));
+			// Down to one texel, a cell still has nothing in it of the cells beside it
+			for (var mip = 1; mip < tiles.Descriptor.MipLevels; mip++)
+				tiles.Levels[cell * tiles.Descriptor.MipLevels + mip].Pixels[0].ShouldBe((byte)cell);
+		}
+
+		TextureData.FromSheet(image, cellWidth, cellHeight, margin, spacing, count: 4, generateMips: false)
+			.Descriptor.ShouldBe(TextureDescriptor.Array(cellWidth, cellHeight, 4, TextureFormat.Rgba8Unorm));
+	}
+
+	[Test]
+	public void FromSheet_refuses_cells_that_do_not_fit_the_sheet()
+	{
+		var sheet = TextureData.FromRgba8(32, 16, Solid(32, 16, 1, 2, 3, 4), TextureFormat.Rgba8Srgb, generateMips: false);
+		TextureData.FromSheet(sheet, 16, 16).Descriptor.Layers.ShouldBe(2);
+
+		Should.Throw<ArgumentException>(() => TextureData.FromSheet(sheet, 15, 16)).Message.ShouldContain("Cells 15 wide");
+		Should.Throw<ArgumentException>(() => TextureData.FromSheet(sheet, 16, 12)).Message.ShouldContain("Cells 12 high");
+		Should.Throw<ArgumentException>(() => TextureData.FromSheet(sheet, 16, 16, spacing: 1));
+		Should.Throw<ArgumentException>(() => TextureData.FromSheet(sheet, 64, 16));
+		Should.Throw<ArgumentOutOfRangeException>(() => TextureData.FromSheet(sheet, 16, 16, count: 3)).Message.ShouldContain("2 cells");
+		Should.Throw<ArgumentOutOfRangeException>(() => TextureData.FromSheet(sheet, 16, 16, count: 0));
+		Should.Throw<ArgumentOutOfRangeException>(() => TextureData.FromSheet(sheet, 0, 16));
+		Should.Throw<ArgumentException>(() => TextureData.FromSheet(TextureData.FromLayers([sheet, sheet]), 16, 16)).Message.ShouldContain("one flat image");
+	}
+
+	[Test]
+	public void FromVolume_is_one_chain_whose_depth_halves_too_and_only_when_asked()
+	{
+		var texels = Solid(4, 2 * 6, 9, 9, 9, 9);
+
+		var table = TextureData.FromVolume(4, 2, 6, texels, TextureFormat.Rgba8Unorm);
+		table.Descriptor.ShouldBe(TextureDescriptor.Volume(4, 2, 6, TextureFormat.Rgba8Unorm));
+		table.Levels.ShouldHaveSingleItem().Pixels.ShouldBe(texels);
+
+		var fog = TextureData.FromVolume(4, 2, 6, texels, TextureFormat.Rgba8Unorm, generateMips: true);
+		fog.Levels.Select(level => (level.Width, level.Height, level.Depth, level.Pixels.Length)).ShouldBe([(4, 2, 6, 192), (2, 1, 3, 24), (1, 1, 1, 4)]);
+
+		Should.Throw<ArgumentException>(() => TextureData.FromVolume(4, 2, 5, texels, TextureFormat.Rgba8Unorm)).Message.ShouldContain("4×2×5 volume");
 	}
 }
