@@ -1,6 +1,5 @@
 using BinaryVibrance.Kaldra.Core.Geometry;
 using BinaryVibrance.Kaldra.Core.Graph;
-using BinaryVibrance.Kaldra.Core.Materials;
 using BinaryVibrance.Kaldra.Graph;
 using Silk.NET.Core.Native;
 using Silk.NET.Direct3D12;
@@ -37,6 +36,9 @@ internal sealed unsafe class DirectX12Technique : IDisposable
 
 	/// <summary>Root-parameter slot for the SRV descriptor table (sampled inputs), or -1 if the technique samples nothing.</summary>
 	public int TableParam { get; private set; } = -1;
+
+	/// <summary>Root-parameter slot for the sampler descriptor table (always <see cref="DirectX12SamplerHeap.Table"/>), or -1 if the technique samples nothing. Present exactly when <see cref="TableParam"/> is.</summary>
+	public int SamplerParam { get; private set; } = -1;
 
 	/// <summary>Number of sampled inputs the technique binds (the SRV table's descriptor count) — how many textures a material fills.</summary>
 	public int InputCount { get; }
@@ -161,17 +163,19 @@ internal sealed unsafe class DirectX12Technique : IDisposable
 	// with no metadata, so GetDimensions yields 0 and the particle update early-outs every thread). Only a RAW
 	// buffer with no reflected stride (a ByteAddressBuffer) keeps the root-UAV-by-address path. No compute technique
 	// mixes an image and a buffer. All visible to ShaderVisibility.All (compute isn't covered by the per-stage
-	// VERTEX/PIXEL visibilities). A static sampler per sampled input pairs with the SRV table. Every register is the
+	// VERTEX/PIXEL visibilities). A sampler table pairs with the SRV table, a range per sampled input. Every register is the
 	// one the DXIL reflection gives the parameter (DirectX12Registers).
 	private void BakeCompute(DirectX12Context ctx, DirectX12TechniqueTemplate template)
 	{
-		// root constants + N uniform CBVs + M read-only structured-buffer root SRVs + optional SRV table + storage.
-		var parameters = stackalloc RootParameter[3 + template.UniformBufferCount + template.InputBufferCount];
+		// root constants + N uniform CBVs + M read-only structured-buffer root SRVs + optional SRV and sampler tables + storage.
+		var parameters = stackalloc RootParameter[4 + template.UniformBufferCount + template.InputBufferCount];
 		var paramCount = 0;
 		var registers = template.Registers;
 		var uavTableCount = template.StorageImages > 0 ? template.StorageImages : template.StorageBuffers;
 		var srvRanges = stackalloc DescriptorRange[Math.Max(1, template.InputCount)];
 		FillRanges(srvRanges, DescriptorRangeType.Srv, registers.Textures, template.InputCount);
+		var samplerRanges = stackalloc DescriptorRange[Math.Max(1, template.InputCount)];
+		FillSamplerRanges(samplerRanges, template);
 		var uavRanges = stackalloc DescriptorRange[Math.Max(1, uavTableCount)];
 		FillRanges(uavRanges, DescriptorRangeType.Uav, template.StorageImages > 0 ? registers.StorageImages : registers.ReadWriteBuffers, uavTableCount);
 		// A structured buffer (stride known from reflection) and a storage image both bind via the UAV table;
@@ -219,6 +223,13 @@ internal sealed unsafe class DirectX12Technique : IDisposable
 				ShaderVisibility = ShaderVisibility.All,
 				Anonymous = new RootParameterUnion { DescriptorTable = new RootDescriptorTable { NumDescriptorRanges = (uint)template.InputCount, PDescriptorRanges = srvRanges } },
 			};
+			SamplerParam = paramCount;
+			parameters[paramCount++] = new RootParameter
+			{
+				ParameterType = RootParameterType.TypeDescriptorTable,
+				ShaderVisibility = ShaderVisibility.All,
+				Anonymous = new RootParameterUnion { DescriptorTable = new RootDescriptorTable { NumDescriptorRanges = (uint)template.InputCount, PDescriptorRanges = samplerRanges } },
+			};
 		}
 		if (template.StorageImages > 0 || bufferViaTable)
 		{
@@ -241,33 +252,10 @@ internal sealed unsafe class DirectX12Technique : IDisposable
 			};
 		}
 
-		var samplers = stackalloc StaticSamplerDesc[template.InputCount > 0 ? template.InputCount : 1];
-		for (var i = 0; i < template.InputCount; i++)
-		{
-			// A slot the shader samples by comparison takes a comparison sampler, as a graphics technique's does
-			var compare = template.ComparedInputs is { } c && i < c.Length && c[i];
-			samplers[i] = new StaticSamplerDesc
-			{
-				Filter = compare ? Filter.ComparisonMinMagLinearMipPoint : template.LinearFilter ? Filter.MinMagMipLinear : Filter.MinMagMipPoint,
-				AddressU = compare ? TextureAddressMode.Clamp : ToTextureAddress(template.Address),
-				AddressV = compare ? TextureAddressMode.Clamp : ToTextureAddress(template.Address),
-				AddressW = compare ? TextureAddressMode.Clamp : ToTextureAddress(template.Address),
-				ComparisonFunc = compare ? ToD3DCompare(template.SampleCompare!.Value) : ComparisonFunc.Never,
-				BorderColor = StaticBorderColor.OpaqueBlack,
-				MinLOD = 0f,
-				MaxLOD = float.MaxValue,
-				ShaderRegister = (uint)registers.Samplers[i],
-				RegisterSpace = 0,
-				ShaderVisibility = ShaderVisibility.All,
-			};
-		}
-
 		var rootDesc = new RootSignatureDesc
 		{
 			NumParameters = (uint)paramCount,
 			PParameters = parameters,
-			NumStaticSamplers = (uint)template.InputCount,
-			PStaticSamplers = template.InputCount > 0 ? samplers : null,
 			Flags = RootSignatureFlags.None,
 		};
 		SerializeRootSignature(ctx, &rootDesc);
@@ -304,23 +292,48 @@ internal sealed unsafe class DirectX12Technique : IDisposable
 		}
 	}
 
+	// One sampler range per sampled input, never one shared between them: Slang lowers each combined Sampler2D to a
+	// Texture2D and a SamplerState of its own (a t register and an s register, both reflected), and a pipeline whose shader
+	// names a register its root signature leaves out isn't created. Each range names its sampler's place in the heap of all
+	// of them (DirectX12SamplerHeap). A slot the shader samples by comparison (SampleCmp) takes the one that compares by
+	// the technique's SampleCompare.
+	private static void FillSamplerRanges(DescriptorRange* ranges, in DirectX12TechniqueTemplate template)
+	{
+		for (var i = 0; i < template.InputCount; i++)
+		{
+			var compared = template.ComparedInputs is { } c && i < c.Length && c[i];
+			ranges[i] = new DescriptorRange
+			{
+				RangeType = DescriptorRangeType.Sampler,
+				NumDescriptors = 1,
+				BaseShaderRegister = (uint)template.Registers.Samplers[i],
+				RegisterSpace = 0,
+				OffsetInDescriptorsFromTableStart = compared
+					? DirectX12SamplerHeap.PlaceOf(template.SampleCompare!.Value)
+					: DirectX12SamplerHeap.PlaceOf(template.LinearFilter, template.Address),
+			};
+		}
+	}
+
 	private void BakeGraphics(DirectX12Context ctx, DirectX12TechniqueTemplate template, ReadOnlySpan<Format> colorFormats, Format depthFormat, bool depthReadOnly, int samples)
 	{
 		// Root signature: optionally a 32-bit root-constants block (the MVP for a mesh or particle technique, or a
 		// 16-float scalar block for a post pass — one or the other, mirroring the Vulkan layout), and optionally one SRV
-		// descriptor table + a static sampler per input. Every register is the one the DXIL reflection gives the
+		// descriptor table + one sampler table, a range per input in each. Every register is the one the DXIL reflection gives the
 		// parameter (DirectX12Registers).
 		// A draw-list technique (HasListPush) wants an all-stage root-constants block (vertex reads scale/translate,
 		// pixel reads the tag/paper-white/hdr flag), so it pre-empts the vertex-only MVP push even though it also
 		// reads a vertex stream.
 		var hasRootConstants = template.HasFragmentPush || template.HasListPush;
-		// Root constants + N uniform CBVs + one SRV table + M storage-buffer root SRVs.
-		var parameters = stackalloc RootParameter[2 + template.UniformBufferCount + template.InputBufferCount];
+		// Root constants + N uniform CBVs + one SRV table and one sampler table + M storage-buffer root SRVs.
+		var parameters = stackalloc RootParameter[3 + template.UniformBufferCount + template.InputBufferCount];
 		var paramCount = 0;
 		var registers = template.Registers;
 		// The SRV table: one range per sampled input, the k-th at the k-th texture's reflected register.
 		var ranges = stackalloc DescriptorRange[Math.Max(1, template.InputCount)];
 		FillRanges(ranges, DescriptorRangeType.Srv, registers.Textures, template.InputCount);
+		var samplerRanges = stackalloc DescriptorRange[Math.Max(1, template.InputCount)];
+		FillSamplerRanges(samplerRanges, template);
 
 		if (hasRootConstants)
 		{
@@ -358,6 +371,13 @@ internal sealed unsafe class DirectX12Technique : IDisposable
 				ShaderVisibility = ShaderVisibility.Pixel,
 				Anonymous = new RootParameterUnion { DescriptorTable = new RootDescriptorTable { NumDescriptorRanges = (uint)template.InputCount, PDescriptorRanges = ranges } },
 			};
+			SamplerParam = paramCount;
+			parameters[paramCount++] = new RootParameter
+			{
+				ParameterType = RootParameterType.TypeDescriptorTable,
+				ShaderVisibility = ShaderVisibility.Pixel,
+				Anonymous = new RootParameterUnion { DescriptorTable = new RootDescriptorTable { NumDescriptorRanges = (uint)template.InputCount, PDescriptorRanges = samplerRanges } },
+			};
 		}
 		// App-writable storage buffers (g.Storage SSBOs) as read-only root SRVs, each at its reflected t register. Bound
 		// from each Storage resource's UPLOAD address by a pass's .Reads, exactly as the compute skin path binds its
@@ -375,42 +395,12 @@ internal sealed unsafe class DirectX12Technique : IDisposable
 				};
 			}
 		}
-		// One static sampler PER sampled input: Slang lowers each combined Sampler2D to a Texture2D + its OWN
-		// SamplerState (a t register and an s register, both reflected), so a pass that samples N inputs references N.
-		// A single shared sampler satisfies a 1-input pass (blit, the bloom down/up taps) but a 2+-input pass
-		// (bloom composite, SSAO, deferred lighting) references s1.. — absent from the root signature, the PS would
-		// reference a sampler the root signature doesn't declare and CreateGraphicsPipelineState fails. Static
-		// samplers don't count against the 64-DWORD root budget, so N of them is free.
-		// A slot the shader samples by comparison (SampleCmp) takes a filtered comparison sampler, clamped to the edge,
-		// comparing by the technique's SampleCompare: the hardware's 2×2 PCF.
-		var samplerCount = template.InputCount;
-		var samplers = stackalloc StaticSamplerDesc[samplerCount > 0 ? samplerCount : 1];
-		for (var i = 0; i < samplerCount; i++)
-		{
-			var compare = template.ComparedInputs is { } c && i < c.Length && c[i];
-			samplers[i] = new StaticSamplerDesc
-			{
-				Filter = compare ? Filter.ComparisonMinMagLinearMipPoint : template.LinearFilter ? Filter.MinMagMipLinear : Filter.MinMagMipPoint,
-				AddressU = compare ? TextureAddressMode.Clamp : ToTextureAddress(template.Address),
-				AddressV = compare ? TextureAddressMode.Clamp : ToTextureAddress(template.Address),
-				AddressW = compare ? TextureAddressMode.Clamp : ToTextureAddress(template.Address),
-				ComparisonFunc = compare ? ToD3DCompare(template.SampleCompare!.Value) : ComparisonFunc.Never,
-				BorderColor = StaticBorderColor.OpaqueBlack,
-				MinLOD = 0f,
-				MaxLOD = float.MaxValue,
-				ShaderRegister = (uint)registers.Samplers[i],
-				RegisterSpace = 0,
-				ShaderVisibility = ShaderVisibility.Pixel,
-			};
-		}
 		// A pass that reads any vertex stream (mesh, instanced, or particle) needs the input-assembler layout flag.
 		var flags = template.Layout is not null || template.Instance is not null ? RootSignatureFlags.AllowInputAssemblerInputLayout : RootSignatureFlags.None;
 		var rootDesc = new RootSignatureDesc
 		{
 			NumParameters = (uint)paramCount,
 			PParameters = paramCount > 0 ? parameters : null,
-			NumStaticSamplers = (uint)samplerCount,
-			PStaticSamplers = samplerCount > 0 ? samplers : null,
 			Flags = flags,
 		};
 		SerializeRootSignature(ctx, &rootDesc);
@@ -567,7 +557,7 @@ internal sealed unsafe class DirectX12Technique : IDisposable
 	};
 
 	// Exhaustive so a new DepthCompare member fails loud here instead of silently keeping the previous test.
-	private static ComparisonFunc ToD3DCompare(DepthCompare compare) => compare switch
+	internal static ComparisonFunc ToD3DCompare(DepthCompare compare) => compare switch
 	{
 		DepthCompare.Never => ComparisonFunc.Never,
 		DepthCompare.Less => ComparisonFunc.Less,
@@ -589,17 +579,6 @@ internal sealed unsafe class DirectX12Technique : IDisposable
 		Blend.DestColor => Blend.DestAlpha,
 		Blend.InvDestColor => Blend.InvDestAlpha,
 		_ => factor,
-	};
-
-	// Exhaustive so a new SamplerAddress member fails loud here instead of silently mapping to Clamp.
-	private static TextureAddressMode ToTextureAddress(SamplerAddress address) => address switch
-	{
-		SamplerAddress.Clamp => TextureAddressMode.Clamp,
-		SamplerAddress.Repeat => TextureAddressMode.Wrap,
-		SamplerAddress.MirrorRepeat => TextureAddressMode.Mirror,
-		SamplerAddress.ClampToBorder => TextureAddressMode.Border,
-		SamplerAddress.MirrorClampToEdge => TextureAddressMode.MirrorOnce,
-		_ => throw new NotSupportedException($"DirectX12: SamplerAddress '{address}' is not mapped to a TextureAddressMode."),
 	};
 
 	private static Format ToDxgiFormat(VertexFormat format) => format switch

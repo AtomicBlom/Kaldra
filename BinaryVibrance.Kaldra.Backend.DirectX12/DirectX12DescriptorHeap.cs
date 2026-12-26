@@ -41,6 +41,7 @@ namespace BinaryVibrance.Kaldra.Backend.DirectX12;
 internal sealed unsafe class DirectX12DescriptorHeap : IDisposable
 {
 	private readonly DirectX12Context _ctx;
+	private readonly DirectX12SamplerHeap _samplers;
 	private readonly uint _frameCount;
 	private readonly uint _increment;
 
@@ -64,9 +65,10 @@ internal sealed unsafe class DirectX12DescriptorHeap : IDisposable
 
 	private ID3D12GraphicsCommandList* _cmd;
 
-	public DirectX12DescriptorHeap(DirectX12Context ctx, uint persistentCapacity, uint transientPerFrame, uint frameCount)
+	public DirectX12DescriptorHeap(DirectX12Context ctx, DirectX12SamplerHeap samplers, uint persistentCapacity, uint transientPerFrame, uint frameCount)
 	{
 		_ctx = ctx;
+		_samplers = samplers;
 		_frameCount = frameCount;
 		_persistentCapacity = persistentCapacity;
 		_regionSize = transientPerFrame;
@@ -79,6 +81,15 @@ internal sealed unsafe class DirectX12DescriptorHeap : IDisposable
 	private uint Capacity => _persistentCapacity + (_regionSize * _frameCount);
 
 	public ComPtr<ID3D12DescriptorHeap> Heap => _heap;
+
+	/// <summary>
+	/// How many times the heaps have been bound. Binding them leaves every descriptor table a command list has set
+	/// undefined, so a table set once and kept is set again when this has moved.
+	/// </summary>
+	public ulong Binds { get; private set; }
+
+	/// <summary>Where every technique's sampler table starts, in the sampler heap bound beside this one.</summary>
+	public GpuDescriptorHandle SamplerTable => _samplers.Table;
 
 	/// <summary>
 	/// Begin a frame on <paramref name="cmd"/>: bind the heap and rewind <paramref name="slot"/>'s own transient
@@ -168,12 +179,14 @@ internal sealed unsafe class DirectX12DescriptorHeap : IDisposable
 		_regionEnd = _next + _regionSize;
 	}
 
+	// Both heaps in one call: each call unbinds whatever it doesn't name
 	private void BindHeap()
 	{
 		if (_cmd is null)
 			return;
-		var heap = _heap.Handle;
-		_cmd->SetDescriptorHeaps(1, &heap);
+		var heaps = stackalloc ID3D12DescriptorHeap*[] { _heap.Handle, _samplers.Heap.Handle };
+		_cmd->SetDescriptorHeaps(2, heaps);
+		Binds++;
 	}
 
 	// Move to a heap big enough for both regions. The persistent descriptors are restored from the shadow heap (their
