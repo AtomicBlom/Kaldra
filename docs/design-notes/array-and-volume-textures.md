@@ -71,7 +71,7 @@ A texture whose shape isn't the one the shader declared is reported by some APIs
 Reflection already names each sampled texture's shape. `DefineTechnique` keeps them in slot order, and they are held against:
 
 - **a material's textures**, when the material or the technique is made (whichever is second), on hot reload, and at the first draw of a pair, which is where a material's other mismatches are found;
-- **a pass's sampled inputs**, at the draw or dispatch, where a graph's targets are flat or cubes;
+- **the textures a draw or dispatch names itself**, when it is recorded, where a graph's targets are flat or cubes and an uploaded texture is any shape ([uploaded-textures-in-passes.md](uploaded-textures-in-passes.md));
 - **a draw list's textures**. A draw list is flat only: its vertices have two texture coordinates and nowhere to put a layer.
 
 The error names the technique, the shader's variable and the shape it was declared with, and the texture and the shape it has. A technique that declares a sampler no Kaldra texture can fill (a cube array, a 1D or a multisampled texture) is refused when it is defined.
@@ -113,7 +113,6 @@ Uploaded cubes were refused here for want of the same thing. A cube is six layer
 ## What is left out
 
 - **Arrays and volumes as render targets, or written by compute.** Those need an axis on `ResourceHandle` and `Domain` and, for arrays, barriers per layer: [subresource-state.md](subresource-state.md) and `Planning.md` §5.1 ②. `TextureShape` is meant to be the word that work uses too. [Issue 200](https://github.com/AtomicBlom/Kaldra/issues/200).
-- **An uploaded texture beside a graph's targets in one draw.** A draw takes its textures from a material or from the graph, never both, whatever their shape. So a pass over the finished frame can't grade it by an uploaded table; a material can grade its own colour. Volumes make that worth changing, but it is a change to how every draw binds, not to textures.
 - **Cube arrays, 1D textures and compressed formats.**
 - **Arrays in the UI's draw lists**, as above.
 - **Reading a texture's size in a shader.** `GetDimensions` on a combined `Sampler2DArray` compiles to wrong code for WebGPU and Metal in the Slang version in use. Pass the count in a constant instead.
