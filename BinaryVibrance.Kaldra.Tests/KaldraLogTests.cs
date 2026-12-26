@@ -52,11 +52,17 @@ public class KaldraLogTests
 	[Test]
 	public void Clearing_the_sink_restores_the_console_default()
 	{
-		Capture(() => KaldraLog.Info("swallowed")).Count.ShouldBe(1);
-
-		// Back to the default sink: nothing is captured, and writing must not throw.
-		KaldraLog.Sink.ShouldBeNull();
-		Should.NotThrow(() => KaldraLog.Info("goes to the console"));
+		// The tests keep a sink of their own there (UnheardErrors), as an app may.
+		var previous = KaldraLog.Sink;
+		try
+		{
+			KaldraLog.Sink = null;
+			Should.NotThrow(() => KaldraLog.Info("goes to the console"));
+		}
+		finally
+		{
+			KaldraLog.Sink = previous;
+		}
 	}
 
 	[Test]

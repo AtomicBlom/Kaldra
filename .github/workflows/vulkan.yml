@@ -1,0 +1,97 @@
+name: Vulkan
+
+# Runs the engine's tests on a GitHub-hosted Linux machine, where the Vulkan backend is the one that registers: the GPU
+# tests draw on Mesa's software driver under the validation layer, with its synchronisation checks on
+# (VulkanSynchronizationChecks), so a barrier that is missing or waits for too little fails a pull request. The
+# self-hosted runner of the CI workflow has no Vulkan, so its GPU tests draw on DirectX 12 alone. The layer checks the
+# commands the engine records, not what a GPU does with them, so a software driver serves as well as a card.
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vulkan-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_VERSION: '11.0.100'
+  # Slang.Sdk packages slangc for Windows alone: this is the Slang release its version holds, from Slang itself.
+  SLANG_VERSION: '2025.13.2'
+  SLANG_SHA256: f16ff65615e75cf7732fb109755358d9e410b7f7f093b6e3da4cb1de72eea744
+
+jobs:
+  tests:
+    # Not an older Ubuntu: 24.04's validation layer predates the check of what shaders read.
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check out VMASharp
+        run: git submodule update --init --recursive external/VMASharp
+
+      - name: Check out Vysara beside the engine
+        run: |
+          rm -rf ../Vysara
+          git clone --depth 1 https://github.com/AtomicBlom/Vysara.git ../Vysara
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      # xvfb is a display for the tests that present to a (hidden) window.
+      - name: Install a software Vulkan driver and the validation layer
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libvulkan1 mesa-vulkan-drivers vulkan-validationlayers vulkan-tools xvfb
+          vulkaninfo --summary
+
+      - name: Fetch slangc
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/slang.tar.gz" \
+            "https://github.com/shader-slang/slang/releases/download/v$SLANG_VERSION/slang-$SLANG_VERSION-linux-x86_64.tar.gz"
+          echo "$SLANG_SHA256  $RUNNER_TEMP/slang.tar.gz" | sha256sum -c
+          mkdir "$RUNNER_TEMP/slang"
+          tar -xzf "$RUNNER_TEMP/slang.tar.gz" -C "$RUNNER_TEMP/slang"
+          "$RUNNER_TEMP/slang/bin/slangc" -version
+          # MSBuild reads the environment as properties, so the SDK tests' own builds find slangc too.
+          echo "SlangCompiler=$RUNNER_TEMP/slang/bin/slangc" >> "$GITHUB_ENV"
+
+      # As in the Metal workflow: without a token GitHub Packages answers 401, and everything restored here is on nuget.org.
+      - name: Restore from nuget.org only
+        run: dotnet nuget disable source github --configfile nuget.config
+
+      # As in the Metal workflow: signing DXIL takes Windows' DXC, and the DirectX 12 backend never registers here. Off as
+      # a global property, and in the environment for the SDK tests' own builds.
+      - name: Build
+        env:
+          KaldraEmitDxil: 'false'
+        run: dotnet build BinaryVibrance.Kaldra.Tests -c Release -p:KaldraEmitDxil=false
+
+      # The GPU tests skip themselves where there is no Vulkan, and pass with the layer missing or its checks off, so all
+      # three are settled first: these tests fail if a missing barrier goes unreported, and strict makes their skipping fail.
+      - name: Check that a missing barrier is reported here
+        run: >
+          dotnet run --project BinaryVibrance.Kaldra.Tests -c Release --no-build --
+          --treenode-filter "/*/*/VulkanSynchronizationChecksTests/*" --zero-tests-policy strict
+
+      # Silk.NET looks for GLFW among the system's libraries and not in the folder the tests carry it in, so that folder is
+      # made one of the system's.
+      - name: Test
+        env:
+          KaldraEmitDxil: 'false'
+          LD_LIBRARY_PATH: ${{ github.workspace }}/BinaryVibrance.Kaldra.Tests/bin/Release/net11.0/runtimes/linux-x64/native
+        run: xvfb-run --auto-servernum dotnet run --project BinaryVibrance.Kaldra.Tests -c Release --no-build
+
+      - name: Keep the test report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: vulkan-test-results
+          path: BinaryVibrance.Kaldra.Tests/bin/Release/net11.0/TestResults/
+          if-no-files-found: warn
