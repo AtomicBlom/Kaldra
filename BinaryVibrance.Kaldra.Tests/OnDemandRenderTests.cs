@@ -59,6 +59,36 @@ public class OnDemandRenderTests
 	}
 
 	[Test]
+	public void An_invalidate_from_inside_a_frame_schedules_the_next()
+	{
+		var (app, driver, engine, _) = Start(RenderMode.OnDemand);
+		engine.Rendering = app.RequestRedraw; // as an app given a captured frame does, to draw what it made of it
+		driver.Tick(AFrame); // first frame → 1
+
+		engine.Rendering = null;
+		driver.Tick(AFrame);
+		engine.RenderCount.ShouldBe(2);
+
+		driver.Tick(AFrame);
+		engine.RenderCount.ShouldBe(2); // back to idle
+	}
+
+	[Test]
+	public void A_frame_that_throws_is_still_owed()
+	{
+		var (app, driver, engine, _) = Start(RenderMode.OnDemand);
+		driver.Tick(AFrame); // first frame → 1
+
+		app.RequestRedraw();
+		engine.Rendering = () => throw new InvalidOperationException("on purpose");
+		Should.Throw<InvalidOperationException>(() => driver.Tick(AFrame));
+
+		engine.Rendering = null;
+		driver.Tick(AFrame);
+		engine.RenderCount.ShouldBe(3); // the one that threw, and the one drawn in its place
+	}
+
+	[Test]
 	public void A_resize_forces_the_next_frame_even_without_invalidate()
 	{
 		var (_, driver, engine, _) = Start(RenderMode.OnDemand);
@@ -108,6 +138,8 @@ public class OnDemandRenderTests
 	{
 		public int RenderCount { get; private set; }
 
+		public Action? Rendering { get; set; }
+
 		public string BackendName => "counting";
 		public string DeviceName => "counting";
 		public EngineCapabilities Capabilities { get; } = TestCapabilities.Permissive;
@@ -118,7 +150,12 @@ public class OnDemandRenderTests
 		public double LastFrameGpuMilliseconds => 0;
 		public IReadOnlyList<InspectableResource> InspectableResources => [];
 
-		public void Render(FrameInputs inputs) => RenderCount++;
+		public void Render(FrameInputs inputs)
+		{
+			RenderCount++;
+			Rendering?.Invoke();
+		}
+
 		public void Resize(int width, int height) { }
 		public void SetGraph(RenderGraph graph) { }
 		public void ServicePendingUploads() { }

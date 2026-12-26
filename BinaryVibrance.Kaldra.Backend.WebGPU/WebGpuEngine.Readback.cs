@@ -1,5 +1,6 @@
 using System.Runtime.Versioning;
 
+using BinaryVibrance.Kaldra.Core.Diagnostics;
 using BinaryVibrance.Kaldra.Core.Graph;
 using BinaryVibrance.Kaldra.Graph;
 
@@ -61,7 +62,7 @@ internal sealed partial class WebGpuEngine
 	}
 
 	// Drive the async map after the frame is submitted: start it the frame the copy was recorded, then poll until it
-	// lands and deliver the PNG.
+	// lands and deliver the capture.
 	private void ServiceCapture()
 	{
 		switch (_captureState)
@@ -73,11 +74,17 @@ internal sealed partial class WebGpuEngine
 
 			case CaptureState.Mapping:
 				var padded = new byte[_captureBufferSize];
-				if (!WebGpuInterop.TryFetchReadback(CaptureSlot, padded))
+				var landed = WebGpuInterop.TryFetchReadback(CaptureSlot, padded);
+				if (!landed && !WebGpuInterop.ReadbackFailed(CaptureSlot))
 					return;
-				DeliverCapture(_capture!, padded);
+				// Idle before it is delivered, so one that can't be written doesn't keep every later one waiting
+				var request = _capture!;
 				_capture = null;
 				_captureState = CaptureState.Idle;
+				if (landed)
+					DeliverCapture(request, padded);
+				else
+					KaldraLog.Error("[webgpu] The browser refused to read the captured frame back, so nothing was captured.");
 				break;
 		}
 	}

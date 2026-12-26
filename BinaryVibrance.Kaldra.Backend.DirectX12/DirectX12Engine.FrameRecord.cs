@@ -55,7 +55,6 @@ public sealed unsafe partial class DirectX12Engine
 		{
 			WaitForFrame(index);
 			WriteCapture(capture, _captureRowPitch);
-			Capture = null;
 		}
 	}
 

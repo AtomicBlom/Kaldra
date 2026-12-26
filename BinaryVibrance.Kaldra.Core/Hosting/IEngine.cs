@@ -333,7 +333,8 @@ public interface IEngine : IEngineClipSpace, IDisposable
 	/// <para>
 	/// A path ending in <c>.exr</c> writes a half-float OpenEXR file: linear, Rec. 709 primaries, 1.0 at 80 nits (scRGB), so
 	/// an HDR frame keeps its highlights and an SDR frame is decoded from sRGB to the same scale. Any other path writes an
-	/// 8-bit PNG, which an HDR frame can't be written to: that request is dropped with a warning.
+	/// 8-bit PNG, which an HDR frame can't be written to: that request is dropped with a warning. A file that can't be
+	/// written throws from that frame's <see cref="Render"/>, once the frame has been presented, and isn't tried again.
 	/// </para>
 	/// </summary>
 	/// <param name="path">The file to write; its extension picks the format.</param>
@@ -346,6 +347,10 @@ public interface IEngine : IEngineClipSpace, IDisposable
 	/// the engine as between any two frames. That is the captured frame's own call on every backend but the browser's, which
 	/// gets the pixels some frames later. An SDR frame arrives as 8-bit sRGB and an HDR one as half floats. A frame that
 	/// can't be read back drops the request, saying why in the log, and the call never comes.
+	/// </para>
+	/// <para>
+	/// Both the frame and the call need frames to be drawn, so an app that draws on demand
+	/// (<see cref="RenderMode.OnDemand"/>) invalidates for the first, and in a browser goes on until the call comes.
 	/// </para>
 	/// </summary>
 	/// <remarks>One capture is taken at a time, to a file or for the app: a request replaces one no frame has taken yet.</remarks>

@@ -36,12 +36,13 @@ internal sealed partial class WebGpuEngine
 		RecordAndSubmitFrame();
 
 		// Drive the async maps (started the frame after their copy submits, then polled to completion).
-		ServiceCapture();
 		ServiceGraphReadbacks();
 
 		var errors = WebGpuInterop.TakeErrors();
 		if (!string.IsNullOrEmpty(errors))
 			KaldraLog.Error($"[webgpu] {errors}");
+
+		ServiceCapture(); // last, as DeliverCapture asks
 	}
 
 	protected override void SubmitFrame()

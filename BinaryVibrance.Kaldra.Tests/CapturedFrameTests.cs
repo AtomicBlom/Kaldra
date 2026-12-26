@@ -132,6 +132,98 @@ public class CapturedFrameTests
 		}
 	}
 
+	[Test]
+	public void A_file_that_cannot_be_written_fails_one_frame_and_no_more()
+	{
+		foreach (var backend in AvailableBackends())
+		{
+			using var engine = Create(backend, hdr: false);
+			engine.RequestCapture(Path.Combine(Path.GetTempPath(), $"kaldra-missing-{Guid.NewGuid():N}", "frame.png"));
+
+			Should.Throw<DirectoryNotFoundException>(() => engine.Render(Inputs), backend.Name);
+			engine.Render(Inputs);
+
+			Take(engine).Width.ShouldBe(Width, backend.Name);
+		}
+	}
+
+	[Test]
+	public void A_capture_asked_for_while_a_frame_is_captured_is_the_next_frames()
+	{
+		foreach (var backend in AvailableBackends())
+		{
+			var taken = new List<string>();
+			IEngine? engine = null;
+			var asking = true;
+			engine = Create(backend, hdr: false, () =>
+			{
+				if (asking)
+					engine!.RequestCapture(_ => taken.Add("asked for by a pass"));
+				asking = false;
+			});
+			using (engine)
+			{
+				engine.RequestCapture(_ => taken.Add("asked for before the frame"));
+				engine.Render(Inputs);
+				taken.ShouldBe(["asked for before the frame"], backend.Name);
+
+				engine.Render(Inputs);
+				engine.Render(Inputs);
+				taken.ShouldBe(["asked for before the frame", "asked for by a pass"], backend.Name);
+			}
+		}
+	}
+
+	[Test]
+	public void A_request_replaces_one_no_frame_has_taken()
+	{
+		foreach (var backend in AvailableBackends())
+		{
+			using var engine = Create(backend, hdr: false);
+			var taken = new List<string>();
+			engine.RequestCapture(_ => taken.Add("first"));
+			engine.RequestCapture(_ => taken.Add("second"));
+
+			engine.Render(Inputs);
+			engine.Render(Inputs);
+
+			taken.ShouldBe(["second"], backend.Name);
+		}
+	}
+
+	[Test]
+	public void A_frame_resized_after_it_was_asked_for_comes_at_its_new_size()
+	{
+		foreach (var backend in AvailableBackends())
+		{
+			using var engine = Create(backend, hdr: false);
+			engine.Render(Inputs);
+			CapturedFrame? taken = null;
+			engine.RequestCapture(frame => taken = frame);
+			engine.Resize(Width + 7, Height + 3);
+
+			// Vulkan rebuilds its target at the end of the frame it learns of the resize in, so that one is the old size
+			engine.Render(Inputs);
+			(taken.ShouldNotBeNull().Width, taken.Height).ShouldBeOneOf((Width, Height), (Width + 7, Height + 3));
+			taken.Pixels.Length.ShouldBe(taken.Width * taken.Height * 4, backend.Name);
+
+			var next = Take(engine);
+			(next.Width, next.Height, next.Pixels.Length).ShouldBe((Width + 7, Height + 3, (Width + 7) * (Height + 3) * 4), backend.Name);
+		}
+	}
+
+	[Test]
+	public void A_capture_needs_somewhere_to_go()
+	{
+		foreach (var backend in AvailableBackends())
+		{
+			using var engine = Create(backend, hdr: false);
+			Should.Throw<ArgumentNullException>(() => engine.RequestCapture((string)null!), backend.Name);
+			Should.Throw<ArgumentNullException>(() => engine.RequestCapture((Action<CapturedFrame>)null!), backend.Name);
+			engine.Render(Inputs);
+		}
+	}
+
 	private static CapturedFrame Take(IEngine engine)
 	{
 		CapturedFrame? taken = null;

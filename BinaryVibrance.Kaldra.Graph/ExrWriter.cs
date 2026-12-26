@@ -19,6 +19,9 @@ public static class ExrWriter
 	private const byte ZipCompression = 3;
 	private const int MaxName = 31; // without the version flag for longer ones, which older readers refuse
 
+	// Names a reader expects to say how the file is laid out: it refuses a text there, or takes it for the layout.
+	private static readonly string[] LayoutNames = ["chunkCount", "tiles", "type", "version"];
+
 	// The file's channels, in the order the format requires: sorted by name. Each is an index into an RGBA pixel.
 	private static readonly (string Name, int Component)[] Channels = [("A", 3), ("B", 2), ("G", 1), ("R", 0)];
 
@@ -32,8 +35,9 @@ public static class ExrWriter
 	/// <exception cref="ArgumentException">A text's keyword is one an OpenEXR file can't hold, or is already taken.</exception>
 	public static void WriteRgba(string path, int width, int height, ReadOnlySpan<Half> rgba, float whiteLuminance, params ReadOnlySpan<ImageText> texts)
 	{
+		var (header, chunks) = Encode(width, height, rgba, whiteLuminance, texts); // before the file is made, which empties one already there
 		using var stream = File.Create(path);
-		WriteRgba(stream, width, height, rgba, whiteLuminance, texts);
+		Write(stream, header, chunks);
 	}
 
 	/// <summary>Encodes an RGBA half-float image to <paramref name="stream"/>: the filesystem-free path.</summary>
@@ -46,6 +50,12 @@ public static class ExrWriter
 	/// <exception cref="ArgumentException">A text's keyword is one an OpenEXR file can't hold, or is already taken.</exception>
 	public static void WriteRgba(Stream stream, int width, int height, ReadOnlySpan<Half> rgba, float whiteLuminance, params ReadOnlySpan<ImageText> texts)
 	{
+		var (header, chunks) = Encode(width, height, rgba, whiteLuminance, texts);
+		Write(stream, header, chunks);
+	}
+
+	private static (byte[] Header, byte[][] Chunks) Encode(int width, int height, ReadOnlySpan<Half> rgba, float whiteLuminance, ReadOnlySpan<ImageText> texts)
+	{
 		ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
 		ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
 		if (rgba.Length != width * height * 4)
@@ -56,11 +66,15 @@ public static class ExrWriter
 		var chunks = new byte[blocks][];
 		for (var block = 0; block < blocks; block++)
 			chunks[block] = Chunk(rgba, width, height, block * LinesPerBlock);
+		return (header, chunks);
+	}
 
+	private static void Write(Stream stream, byte[] header, byte[][] chunks)
+	{
 		stream.Write(header);
 		// The offset table: where each block starts, from the start of the file.
 		Span<byte> offset = stackalloc byte[8];
-		var at = (long)header.Length + blocks * 8L;
+		var at = (long)header.Length + chunks.Length * 8L;
 		foreach (var chunk in chunks)
 		{
 			BinaryPrimitives.WriteInt64LittleEndian(offset, at);
@@ -112,6 +126,8 @@ public static class ExrWriter
 		foreach (var (keyword, text) in texts)
 		{
 			ArgumentNullException.ThrowIfNull(text);
+			if (LayoutNames.Contains(keyword))
+				throw new ArgumentException($"An OpenEXR file keeps the name '{keyword}' for how it is laid out, so no text can have it.", nameof(texts));
 			Attribute(keyword, "string", body => body.Write(Encoding.UTF8.GetBytes(text)));
 		}
 		w.Write((byte)0);   // end of header
