@@ -119,6 +119,47 @@ public class PersistentBufferTests
 		Console.WriteLine($"Checked: {string.Join(", ", checkedOn)}");
 	}
 
+	// Ordinary writes, so that Vulkan's validation layer sees them for what they are: it takes an atomic for a read alone, and
+	// says nothing of a barrier missing after one. A barrier missing between this buffer's passes, or its frames, fails here.
+	[Test]
+	public void Ordinary_writes_to_a_persistent_buffer_reach_later_passes_and_the_next_frame()
+	{
+		foreach (var backend in AvailableBackends())
+		{
+			using var engine = backend.Create(Surface.Offscreen(16, 16), 16, 16, new EngineSettings());
+			engine.DefineTechnique("plain.accumulate", TechniqueDescriptor.Compute("plain_accumulate"));
+			engine.DefineTechnique("atomic.read.fragment", new TechniqueDescriptor("atomic_read_fragment"));
+			engine.DefineTechnique("atomic.read.compute", TechniqueDescriptor.Compute("atomic_read_compute"));
+
+			ResourceHandle? fromFragment = null, fromCompute = null;
+			engine.SetGraph(RenderGraph.Define(g =>
+			{
+				var counters = g.PersistentBuffer<uint>("counters", Counters);
+				var row = g.Domain("row", Counters, 1);
+				var shown = row.Color("shown", Format.R32Uint);
+				var copied = row.Color("copied", Format.R32F);
+				ResourceHandle[] countersOnly = [counters];
+				ResourceHandle[] copiedOnly = [copied];
+
+				g.Compute("accumulate").ReadWrites(counters).Dispatch(ctx => ctx.Dispatch("plain.accumulate", (1, 1, 1), default, default, countersOnly));
+				g.Compute("accumulate.again").ReadWrites(counters).Dispatch(ctx => ctx.Dispatch("plain.accumulate", (1, 1, 1), default, default, countersOnly));
+				g.Pass("show").Reads(counters).Writes(shown).Draw(ctx => ctx.FullScreen("atomic.read.fragment"));
+				g.Compute("copy").Reads(counters).ReadWrites(copied).Dispatch(ctx => ctx.Dispatch("atomic.read.compute", (1, 1, 1), default, default, copiedOnly));
+				fromFragment = g.Readback(shown);
+				fromCompute = g.Readback(copied);
+				g.Pass("view").Writes(g.Backbuffer).Draw(_ => { });
+				g.Present(g.Backbuffer);
+			}));
+
+			const int Frames = 10;
+			RenderFrames(engine, Frames);
+			var read = Read(engine, fromFragment!, fromCompute!, backend.Name);
+			read[0].ShouldBeInRange(2u * (Frames - 3), 2u * Frames, $"{backend.Name}: two adds a frame, read back a frame or two late");
+			for (var i = 0; i < Counters; i++)
+				read[i].ShouldBe(read[0] * (uint)(i + 1), $"{backend.Name}: counter {i}");
+		}
+	}
+
 	private static void RenderFrames(IEngine engine, int frames)
 	{
 		var inputs = new FrameInputs { Time = 0, DeltaSeconds = 1.0 / 60.0 };

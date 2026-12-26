@@ -11,8 +11,8 @@ namespace BinaryVibrance.Kaldra.Backend.DirectX12;
 /// <summary>
 /// Owns GPU-resident textures — the DirectX12 counterpart of the Vulkan backend's <c>VulkanTextureStore</c>.
 /// Each texture is a DEFAULT-heap committed <c>Texture2D</c> (or <c>Texture3D</c>, for a volume) with a full mip chain,
-/// uploaded once from an UPLOAD-heap staging buffer via per-subresource <c>CopyTextureRegion</c>, then left in
-/// <c>PixelShaderResource</c>. Mip levels arrive pre-built on the CPU in <see cref="TextureData"/>, so the
+/// uploaded once from an UPLOAD-heap staging buffer via per-subresource <c>CopyTextureRegion</c>, then left where
+/// any shader stage may sample it. Mip levels arrive pre-built on the CPU in <see cref="TextureData"/>, so the
 /// store just lays each level into the staging buffer at the footprint <c>GetCopyableFootprints</c> reports.
 /// The copies are recorded into the shared <see cref="DirectX12UploadBatch"/>, which executes them ahead of the
 /// frame that samples them rather than blocking on each one. A texture lives until teardown or, when the app releases
@@ -29,6 +29,9 @@ internal sealed unsafe class DirectX12TextureStore : IDisposable
 		// What it was created as, which its SRVs follow and an update is held to
 		public TextureDescriptor Descriptor;
 	}
+
+	// Where every texture rests between uploads: readable by any stage, since a dispatch may sample one as a draw does.
+	private const ResourceStates Sampled = ResourceStates.PixelShaderResource | ResourceStates.NonPixelShaderResource;
 
 	private readonly DirectX12Context _ctx;
 	private readonly List<StoredTexture> _textures = [];
@@ -74,7 +77,7 @@ internal sealed unsafe class DirectX12TextureStore : IDisposable
 			var (level, region) = TextureUpdates.PlaceOf(data.Descriptor, i);
 			CopyImages(texture, level, region, data.Levels[i].Pixels);
 		}
-		Transition(_uploads.Recorder(), texture.Resource, ResourceStates.CopyDest, ResourceStates.PixelShaderResource);
+		Transition(_uploads.Recorder(), texture.Resource, ResourceStates.CopyDest, Sampled);
 		return Keep(texture);
 	}
 
@@ -97,7 +100,7 @@ internal sealed unsafe class DirectX12TextureStore : IDisposable
 				for (var row = 0; row < height; row += most)
 					CopyPiece(texture, level, new TextureRegion(0, row, width, Math.Min(most, height - row), z), nothing, offset, PitchOf(width * texelBytes));
 		}
-		Transition(_uploads.Recorder(), texture.Resource, ResourceStates.CopyDest, ResourceStates.PixelShaderResource);
+		Transition(_uploads.Recorder(), texture.Resource, ResourceStates.CopyDest, Sampled);
 		return Keep(texture);
 	}
 
@@ -226,15 +229,15 @@ internal sealed unsafe class DirectX12TextureStore : IDisposable
 	/// <para>
 	/// Frames already executed may still sample the texture, and an update before this one may still be writing it. Queue
 	/// order answers both rather than a wait: the copy is bracketed by transitions out of and back into
-	/// <c>PixelShaderResource</c>, and a transition waits for the queue's earlier work on the resource.
+	/// the shader-resource states, and a transition waits for the queue's earlier work on the resource.
 	/// </para>
 	/// </summary>
 	public void Write(int textureId, int level, in TextureRegion region, ReadOnlySpan<byte> texels)
 	{
 		var texture = _textures[Slot(textureId)];
-		TransitionWritten(texture, level, region, ResourceStates.PixelShaderResource, ResourceStates.CopyDest);
+		TransitionWritten(texture, level, region, Sampled, ResourceStates.CopyDest);
 		CopyImages(texture, level, region, texels);
-		TransitionWritten(texture, level, region, ResourceStates.CopyDest, ResourceStates.PixelShaderResource);
+		TransitionWritten(texture, level, region, ResourceStates.CopyDest, Sampled);
 	}
 
 	// A barrier names one subresource or all of them, so several layers of one level are a barrier each

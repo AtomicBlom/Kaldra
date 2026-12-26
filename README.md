@@ -308,7 +308,7 @@ A region is written the same way at any time, and leaves the rest of the texture
 
 Two rules keep this honest:
 - **Create, update and release between frames, never inside a pass.** A pass callback runs while the frame's commands are recorded; an upload made there only reaches the GPU ahead of the *next* frame, and a release could free what this frame already draws with. All three throw when called from a pass on the render thread (the `*Async` creators stay callable from other threads at any time). A producer that discovers what it needs while drawing resolves it in a step of its own before `engine.Render` — see `UIPainter.Prepare` below.
-- **A texture a `Material` holds cannot be released.** A material keeps its textures for as long as it lives — the engine's lifetime — so `ReleaseTexture` throws and names the material. Sample a texture you mean to replace through a draw list, or update it in place.
+- **A texture a `Material` holds cannot be released.** A material keeps its textures for as long as it lives — the engine's lifetime — so `ReleaseTexture` throws and names the material. Name a texture you mean to replace in the draw (`Sampled`, a `FullScreen` draw's inputs) or in a draw list, or update it in place.
 
 ### Draw tiles and sprites from an array
 
@@ -393,9 +393,31 @@ float density = noise.Sample(input.world * 0.1).r;   // all three coordinates co
 
 A volume has no mips unless you ask for them, because of the other thing it is used for, a table looked up by value: its coordinates jump from pixel to pixel, which the GPU takes for a texture far away. In a table `n` texels a side, 0 and 1 are the middles of the first and last texels rather than the volume's edges, so look a colour up with `table.SampleLevel(colour * (n - 1) / n + 0.5 / n, 0)` and clamp the sampler.
 
-Like any texture you upload, a volume reaches a shader through a `Material`, and a draw takes its textures from a material or from the graph, not from both. So a material can grade its own colour by a table, but a pass over the finished frame can't sample the frame and a table together.
+A texture has to be the shape its shader's sampler declares: `Sampler2D`, `Sampler2DArray`, `SamplerCube` or `Sampler3D`. A material or a draw that gives an array to a `Sampler2D`, or six layers to a `SamplerCube`, throws `TechniqueMismatchException` naming the sampler and the texture, on every backend. How it is built, and what was turned down, is in [the design note](docs/design-notes/array-and-volume-textures.md).
 
-A texture has to be the shape its shader's sampler declares: `Sampler2D`, `Sampler2DArray`, `SamplerCube` or `Sampler3D`. A material that gives an array to a `Sampler2D`, or six layers to a `SamplerCube`, throws `TechniqueMismatchException` naming the sampler and the texture, on every backend. How it is built, and what was turned down, is in [the design note](docs/design-notes/array-and-volume-textures.md).
+### Grade a finished frame
+
+A pass samples textures you uploaded beside the targets it rendered: name them together in the draw. So the last pass of a frame can look each colour up in a table, dither it with blue noise, or lay a texture over it.
+
+```csharp
+var table = engine.CreateTexture(TextureData.FromVolume(32, 32, 32, texels, TextureFormat.Rgba8Unorm));
+engine.DefineTechnique("grade", new TechniqueDescriptor("grade", LinearFilter: true));
+
+g.Pass("grade").Samples(lit).Writes(g.Backbuffer)
+	.Draw(ctx => ctx.FullScreen("grade", lit, table));
+```
+
+```hlsl
+Sampler2D frame;   // the first texture the draw names
+Sampler3D table;   // the second
+…
+float3 colour = saturate(frame.Sample(input.uv).rgb);
+return table.SampleLevel(colour * 31.0 / 32.0 + 0.5 / 32.0, 0);
+```
+
+**The first texture goes to the first sampler the shader declares, the second to the second**, whichever were rendered and whichever uploaded. A dispatch's `sampled` and a draw's `Sampled = [albedo, shadowMap]` work the same way. Declare a target with `.Samples`, as ever; an uploaded texture is declared nowhere, since nothing in the frame writes it. A draw takes its textures from `Sampled` or from a `Material`, not from both.
+
+Name one texture for each sampler. A draw that names too few or too many, one of another shape, or one that was released throws, and says which sampler it was for. To change the table, assign another `Texture` to what the closure reads (a field, say) and release the old one: the next frame has the new one, and the graph isn't rebuilt. All the textures of a technique share its filter and its `Address`, so noise tiled over a frame wants `Address: SamplerAddress.Repeat`. [The design note](docs/design-notes/uploaded-textures-in-passes.md) says why it is built this way.
 
 ### Draw a game UI
 

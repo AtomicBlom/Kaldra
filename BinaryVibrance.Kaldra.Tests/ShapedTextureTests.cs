@@ -554,9 +554,7 @@ public class ShapedTextureTests
 
 		public Scene(IRenderBackend backend)
 		{
-			// Baked afresh: a DirectX 12 pipeline some drivers load from the cache samples as another does that differs only in
-			// its sampler, and every shape here has two techniques like that
-			Engine = backend.Create(Surface.Offscreen(W, H), W, H, new EngineSettings { PersistentPipelineCache = false });
+			Engine = backend.Create(Surface.Offscreen(W, H), W, H, new EngineSettings());
 			_square = Engine.CreateMesh<Vector2>([new(0, 0), new(1, 0), new(0, 1), new(1, 1)], Corner, [0, 1, 2, 2, 1, 3]);
 			foreach (var shape in Enum.GetValues<TextureShape>())
 			{

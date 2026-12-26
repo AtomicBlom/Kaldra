@@ -38,7 +38,7 @@ internal sealed unsafe partial class DirectX12RenderContext
 			_descriptors.CommitPersistent(index, (uint)baked.InputCount);
 			_materialTables[key] = index;
 		}
-		_cmd.SetGraphicsRootDescriptorTable((uint)baked.TableParam, _descriptors.PersistentGpu(index));
+		BindTextures(baked, _descriptors.PersistentGpu(index));
 	}
 
 	// Create an SRV over a loaded texture, exposing its full mip chain (unlike the transient WriteSrv, which is
@@ -89,20 +89,22 @@ internal sealed unsafe partial class DirectX12RenderContext
 		_ctx.Device.CreateShaderResourceView(_textures.Resource(textureId), &srv, dest);
 	}
 
-	// Bind a draw-list texture: a loaded texture (full mip chain) by id, or — for a graph resource (id offset by
-	// DebugTextureBase: a TextureRef the pass declared with .Samples, or an inspectable one for the resource viewer) — a
-	// single-mip SRV over this frame's image (its resolve, where multisampled), through the resource's sampleable format
-	// (R32_FLOAT for depth). The
-	// graph has already moved a declared one to a shader-resource state for this pass.
-	private void WriteListTextureSrv(int id, CpuDescriptorHandle dest)
+	// Create an SRV for whatever a TextureRef.BindingId names: a loaded texture with its full mip chain, or, for an id
+	// offset by DebugTextureBase, this frame's image of a graph resource (its resolve, where multisampled) as WriteSrv
+	// views it. The graph has moved a resource the pass .Samples to a shader-resource state for it.
+	private void WriteSampledSrv(int bindingId, CpuDescriptorHandle dest)
 	{
-		if (id < InspectableResource.DebugTextureBase || _transients is null)
+		if (bindingId < InspectableResource.DebugTextureBase)
 		{
-			WriteTextureSrv(id, dest);
+			WriteTextureSrv(bindingId, dest);
 			return;
 		}
-		// A graph resource is sampled as a pass input is, through its resolve where it is multisampled
-		WriteSrv(id - InspectableResource.DebugTextureBase, dest);
+		if (_transients is null)
+			throw new InvalidOperationException("DirectX12: sampling a graph resource requires an active graph (SetGraph).");
+		var id = bindingId - InspectableResource.DebugTextureBase;
+		if (!_transients.IsTransient(id))
+			throw new NotSupportedException("DirectX12: sampling the backbuffer or a buffer resource is not supported.");
+		WriteSrv(id, dest);
 	}
 
 	// Push a scalar block to the pass's root constants (the per-pass channel: JFA step, exposure rate, a
@@ -119,23 +121,17 @@ internal sealed unsafe partial class DirectX12RenderContext
 		_cmd.SetGraphicsRoot32BitConstants((uint)baked.RootConstantParam, 16, block, 0);
 	}
 
-	// Write the sampled inputs' SRVs into a fresh descriptor-ring range and bind it as the technique's SRV table.
-	private void BindInputs(DirectX12Technique baked, ReadOnlySpan<ResourceHandle> inputs)
+	// Write the SRVs of what a draw samples, graph resources and loaded textures alike, into a fresh descriptor-ring range
+	// and bind it as the technique's SRV table.
+	private void BindInputs(DirectX12Technique baked, SampledTextures inputs)
 	{
-		if (_transients is null)
-			throw new InvalidOperationException("DirectX12: sampled inputs require an active graph (SetGraph).");
 		if (baked.TableParam < 0)
 			throw new InvalidOperationException("DirectX12: technique declares no SRV table but sampled inputs were supplied.");
 
 		var (cpu, gpu) = _descriptors.Allocate((uint)inputs.Length);
 		for (var i = 0; i < inputs.Length; i++)
-		{
-			var id = inputs[i].Id;
-			if (!_transients.IsTransient(id))
-				throw new NotSupportedException("DirectX12: sampling the backbuffer or a buffer resource is not supported.");
-			WriteSrv(id, _descriptors.Offset(cpu, (uint)i));
-		}
-		_cmd.SetGraphicsRootDescriptorTable((uint)baked.TableParam, gpu);
+			WriteSampledSrv(inputs[i].BindingId, _descriptors.Offset(cpu, (uint)i));
+		BindTextures(baked, gpu);
 	}
 
 	// Create an SRV for a transient (or persistent) resource at <paramref name="dest"/>: a TextureCube over a cube

@@ -15,7 +15,7 @@ namespace BinaryVibrance.Kaldra.Backend.DirectX12;
 /// <para>
 /// <b>Why no wait is needed.</b> Uploads are drained at the top of a frame, so this list is executed on the graphics
 /// queue before that frame's own list, and command lists on one D3D12 queue complete in submission order. Each
-/// upload ends by transitioning its resource to <c>PixelShaderResource</c>, so the frame's draws see a finished
+/// upload ends by transitioning its resource to the shader-resource states, so the frame's draws see a finished
 /// texture in the right state without the CPU waiting for anything.
 /// </para>
 /// <para>

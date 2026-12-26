@@ -14,7 +14,7 @@ namespace BinaryVibrance.Kaldra.Backend.DirectX12;
 /// dynamic-rendering pipeline). The HLSL is compiled once per unique key and the PSO cached for the
 /// engine's lifetime.
 /// <para>
-/// Bakes from-scratch fullscreen passes, sampling passes (SRV table + static sampler), mesh passes (vertex
+/// Bakes from-scratch fullscreen passes, sampling passes (SRV table + sampler table), mesh passes (vertex
 /// input layout + depth test + an MVP root constant), additive/alpha blend, compute passes (a root-UAV
 /// storage buffer + a scalar root constant), and the per-instance particle billboard path.
 /// </para>
@@ -156,7 +156,8 @@ internal sealed unsafe class DirectX12TechniqueCache : IDisposable
 
 	// Changed whenever DirectX12Technique lays out its root signatures differently, so no blob from before is offered.
 	// 2: built at reflected registers, one descriptor range per binding.
-	private static ReadOnlySpan<byte> RootSignatureLayout => "root-signature-2"u8;
+	// 3: samplers from a table, by their places in DirectX12SamplerHeap, so a change to the places is a change here too.
+	private static ReadOnlySpan<byte> RootSignatureLayout => "root-signature-3"u8;
 
 	private static void AppendRegisters(IncrementalHash hash, System.Collections.Immutable.ImmutableArray<int> registers)
 	{

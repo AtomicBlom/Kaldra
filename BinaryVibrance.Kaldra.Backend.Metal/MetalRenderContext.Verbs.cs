@@ -10,18 +10,17 @@ namespace BinaryVibrance.Kaldra.Backend.Metal;
 
 internal sealed partial class MetalRenderContext
 {
-	public void FullScreen(string technique, params ReadOnlySpan<ResourceHandle> inputs) => FullScreen(technique, default, inputs);
+	public void FullScreen(string technique, params SampledTextures inputs) => FullScreen(technique, default, inputs);
 
-	public void FullScreen(string technique, ReadOnlySpan<float> push, params ReadOnlySpan<ResourceHandle> inputs)
+	public void FullScreen(string technique, ReadOnlySpan<float> push, params SampledTextures inputs)
 	{
 		var template = engine.Template(technique);
 		validation.FullScreen(technique, inputs);
 		SetPipeline(technique, template);
 
-		var transients = engine.Transients;
 		Span<nint> textures = stackalloc nint[inputs.Length];
 		for (var i = 0; i < inputs.Length; i++)
-			textures[i] = transients.SampledTexture(inputs[i].Id);
+			textures[i] = SampledTexture(inputs[i].BindingId);
 		BindSampled(template, textures);
 		BindReadStorage(template, technique);
 		// The floats fill the technique's push block; a technique whose per-draw block is a constant buffer too large for
@@ -37,7 +36,7 @@ internal sealed partial class MetalRenderContext
 		validation.Draw(call);
 		SetPipeline(call.Technique, template);
 
-		// Sampled inputs come from a material's textures or the pass's sampled graph resources, never both.
+		// What the draw samples is a material's textures or the ones it names itself, never both.
 		var count = template.SampleCount;
 		Span<nint> textures = stackalloc nint[count];
 		var material = ReadOnlySpan<byte>.Empty;
@@ -54,9 +53,8 @@ internal sealed partial class MetalRenderContext
 		}
 		else
 		{
-			var transients = engine.Transients;
 			for (var i = 0; i < count && i < call.Sampled.Length; i++)
-				textures[i] = transients.SampledTexture(call.Sampled[i].Id);
+				textures[i] = SampledTexture(call.Sampled[i].BindingId);
 			BindReadStorage(template, call.Technique);
 		}
 		BindSampled(template, textures);
@@ -155,7 +153,7 @@ internal sealed partial class MetalRenderContext
 		_encoder.DrawIndexed(count, Mtl.IndexType.UInt32, indices, first * sizeof(uint), instances, baseVertex, 0);
 	}
 
-	public void Dispatch(string technique, (uint X, uint Y, uint Z) groups, ReadOnlySpan<float> push, ReadOnlySpan<ResourceHandle> sampled, ReadOnlySpan<ResourceHandle> storage)
+	public void Dispatch(string technique, (uint X, uint Y, uint Z) groups, ReadOnlySpan<float> push, SampledTextures sampled, ReadOnlySpan<ResourceHandle> storage)
 	{
 		var template = BeginDispatch(technique);
 		validation.Dispatch(technique, sampled, storage);
@@ -164,7 +162,7 @@ internal sealed partial class MetalRenderContext
 
 		Span<nint> textures = stackalloc nint[sampled.Length];
 		for (var i = 0; i < sampled.Length; i++)
-			textures[i] = transients.SampledTexture(sampled[i].Id);
+			textures[i] = SampledTexture(sampled[i].BindingId);
 		BindSampled(template, textures);
 
 		// The dispatch's storage by each handle's kind: its images in order into the image slots, its buffers in order into

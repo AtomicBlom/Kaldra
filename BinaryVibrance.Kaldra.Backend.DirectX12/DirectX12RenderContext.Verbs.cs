@@ -23,7 +23,7 @@ internal sealed unsafe partial class DirectX12RenderContext
 		if (baked.CbvRootParam >= 0)
 			BindUniformSlots(baked, call);
 
-		// Material textures or sampled graph resources fill the SRV table — mutually exclusive texture source.
+		// A material's textures or the ones the draw names fill the SRV table — mutually exclusive texture source.
 		if (call.Material is { } material)
 		{
 			if (baked.InputBufferCount > 0)
@@ -125,7 +125,7 @@ internal sealed unsafe partial class DirectX12RenderContext
 		}
 	}
 
-	public void Dispatch(string technique, (uint X, uint Y, uint Z) groups, ReadOnlySpan<float> push, ReadOnlySpan<ResourceHandle> sampled, ReadOnlySpan<ResourceHandle> storage)
+	public void Dispatch(string technique, (uint X, uint Y, uint Z) groups, ReadOnlySpan<float> push, SampledTextures sampled, ReadOnlySpan<ResourceHandle> storage)
 	{
 		if (_transients is null)
 			throw new InvalidOperationException("DirectX12: compute requires an active graph (SetGraph).");
@@ -173,8 +173,8 @@ internal sealed unsafe partial class DirectX12RenderContext
 		{
 			var (cpu, gpu) = _descriptors.Allocate((uint)sampled.Length);
 			for (var i = 0; i < sampled.Length; i++)
-				WriteSrv(sampled[i].Id, _descriptors.Offset(cpu, (uint)i));
-			_cmd.SetComputeRootDescriptorTable((uint)baked.TableParam, gpu);
+				WriteSampledSrv(sampled[i].BindingId, _descriptors.Offset(cpu, (uint)i));
+			BindComputeTextures(baked, gpu);
 		}
 
 		// Storage (the graph put each resource in UNORDERED_ACCESS first), bound in declaration order to match the

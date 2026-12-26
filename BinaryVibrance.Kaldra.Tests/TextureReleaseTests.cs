@@ -21,8 +21,9 @@ namespace BinaryVibrance.Kaldra.Tests;
 /// a cached descriptor set or bind group — outlives it and binds the destroyed view to whatever inherits its handle.
 /// So this swaps the texture a draw list samples across frames, releasing each predecessor while frames are in flight
 /// and some textures before any frame has drawn them (their uploads still pending), and asserts the frame shows the
-/// newest texture, the validation layers stay quiet, and a stale handle is refused by name. The draw-list path is the
-/// one that matters: a material pins its textures, so it is the only way an app samples a texture it later releases.
+/// newest texture, the validation layers stay quiet, and a stale handle is refused by name. This is the draw list's half: a
+/// material pins its textures, and <see cref="UploadedTextureInPassTests"/> does the same to a texture that a draw or
+/// dispatch names itself.
 /// GPU-gated — SKIPPED when no backend is available. The WebGPU backend's half — its recycled view handles — is pinned
 /// on the CPU by <see cref="BindingCacheTests"/>.
 /// </summary>

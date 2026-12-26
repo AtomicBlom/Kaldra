@@ -122,7 +122,7 @@ internal static class DirectX12Shaders
 	/// (<see cref="SpirvDepthTextures"/>), which neither the DXIL here nor the reflection sidecar says.
 	/// <para>
 	/// A missing module throws rather than reading as "compares nothing". Each comparing slot would then get a plain
-	/// static sampler on this backend alone, and a technique that names no <c>SampleCompare</c> would pass the check that
+	/// sampler on this backend alone, and a technique that names no <c>SampleCompare</c> would pass the check that
 	/// is meant to catch it.
 	/// </para>
 	/// </summary>

@@ -151,7 +151,8 @@ internal sealed partial class WebGpuEngine : EngineBase
 			// binding model reports its size, and 0 when the technique declares none.
 			template.Bindings.PushByteSize,
 			descriptor.HasListPush ? template.Bindings.PushByteSize : 0,
-			template.Reflected.SampledTextures);
+			template.Reflected.SampledTextures,
+			[.. template.Bindings.SampledCompared]);
 	}
 
 	protected override void ResetPipelineCaches()

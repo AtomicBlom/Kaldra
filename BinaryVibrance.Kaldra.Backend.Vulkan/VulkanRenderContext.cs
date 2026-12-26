@@ -73,7 +73,7 @@ internal sealed unsafe partial class VulkanRenderContext : IRenderContext, IDisp
 	private readonly Sampler _nearestSampler;
 	private readonly Sampler _linearSampler;
 	// Repeat-addressing, mip-sampling samplers for material textures (tiled across geometry) — a linear and a
-	// nearest variant, selected by the technique's LinearFilter flag exactly as the DirectX12 static sampler is
+	// nearest variant, selected by the technique's LinearFilter flag exactly as the DirectX12 sampler is
 	// (Wrap + MinMagMip{Linear,Point}). The existing nearest/linear samplers above clamp (post passes never tile).
 	private readonly Sampler _repeatLinearSampler;
 	private readonly Sampler _repeatNearestSampler;
@@ -302,10 +302,10 @@ internal sealed unsafe partial class VulkanRenderContext : IRenderContext, IDisp
 		_scopeArea = area;
 	}
 
-	public void FullScreen(string technique, params ReadOnlySpan<ResourceHandle> inputs) =>
+	public void FullScreen(string technique, params SampledTextures inputs) =>
 		FullScreen(technique, default, inputs);
 
-	public void FullScreen(string technique, ReadOnlySpan<float> push, params ReadOnlySpan<ResourceHandle> inputs)
+	public void FullScreen(string technique, ReadOnlySpan<float> push, params SampledTextures inputs)
 	{
 		var baked = Bake(technique);
 		var template = _registry[technique];
@@ -355,7 +355,7 @@ internal sealed unsafe partial class VulkanRenderContext : IRenderContext, IDisp
 		var storageCount = PassStorage(storageBuffers, template.Bindings, technique);
 
 		if (inputs.Length > 0 || storageCount > 0 || uboCount > 0)
-			BindSampledInputs(baked, template.Bindings, inputs, template.LinearFilter, storageBuffers[..storageCount], ubos[..uboCount], template.SampleCompare);
+			BindSampledInputs(baked, template, inputs, storageBuffers[..storageCount], ubos[..uboCount]);
 
 		_vk.CmdDraw(_cmd, 3, 1, 0, 0); // 3 fabricated verts cover the target; no vertex buffer
 	}

@@ -183,7 +183,8 @@ internal sealed partial class MetalEngine : EngineBase
 			[.. shape.UniformBufferBytes],
 			template.Bindings.PushByteSize,
 			descriptor.HasListPush ? template.Bindings.PushByteSize : 0,
-			ShaderBindingMap.From(shape).SampledTextures);
+			ShaderBindingMap.From(shape).SampledTextures,
+			[.. template.Bindings.SampledCompared]);
 	}
 
 	// A logical shader's Metal source (required) or reflection sidecar (absent for a shader that binds nothing): the

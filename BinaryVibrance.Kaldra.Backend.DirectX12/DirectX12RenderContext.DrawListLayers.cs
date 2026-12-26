@@ -137,10 +137,10 @@ internal sealed unsafe partial class DirectX12RenderContext
 				if (walker.TextureChanged)
 				{
 					var (cpu, gpu) = _descriptors.Allocate(1);
-					WriteListTextureSrv(walker.TextureId, cpu);
+					WriteSampledSrv(walker.TextureId, cpu);
 					listTable = gpu;
 				}
-				_cmd.SetGraphicsRootDescriptorTable((uint)drawing.TableParam, listTable);
+				BindTextures(drawing, listTable);
 			}
 
 			var scissor = ToBox(walker.Scissor);
@@ -212,7 +212,7 @@ internal sealed unsafe partial class DirectX12RenderContext
 				},
 			};
 			_ctx.Device.CreateShaderResourceView(layer, &srv, cpu);
-			_cmd.SetGraphicsRootDescriptorTable((uint)baked.TableParam, gpu);
+			BindTextures(baked, gpu);
 		}
 
 		var scissor = new Box2D<int>(0, 0, (int)_scopeWidth, (int)_scopeHeight);

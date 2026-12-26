@@ -67,6 +67,9 @@ internal sealed unsafe partial class DirectX12RenderContext : IRenderContext, ID
 	private ComPtr<ID3D12RootSignature> _boundRootSignature;
 	private ComPtr<ID3D12RootSignature> _boundComputeRootSignature;
 	private ComPtr<ID3D12PipelineState> _boundPipeline;
+	// The descriptor heaps' bind count when each bind point's sampler table was last set, or 0 since its root signature was
+	private ulong _boundSamplers;
+	private ulong _boundComputeSamplers;
 	private D3DPrimitiveTopology _boundTopology = D3DPrimitiveTopology.D3DPrimitiveTopologyUndefined;
 
 	private DxgiFormat[] _colorFormats = [];
@@ -151,6 +154,7 @@ internal sealed unsafe partial class DirectX12RenderContext : IRenderContext, ID
 		{
 			_cmd.SetGraphicsRootSignature(baked.RootSignature);
 			_boundRootSignature = baked.RootSignature;
+			_boundSamplers = 0;
 		}
 		BindPipelineState(baked.Pipeline);
 	}
@@ -163,8 +167,32 @@ internal sealed unsafe partial class DirectX12RenderContext : IRenderContext, ID
 		{
 			_cmd.SetComputeRootSignature(baked.RootSignature);
 			_boundComputeRootSignature = baked.RootSignature;
+			_boundComputeSamplers = 0;
 		}
 		BindPipelineState(baked.Pipeline);
+	}
+
+	/// <summary>
+	/// Bind a draw's SRV table, and the samplers it is read through. Every technique's sampler table is the same one, so it
+	/// is set with a root signature's first textures and again only when the descriptor heaps have been bound since.
+	/// </summary>
+	private void BindTextures(DirectX12Technique baked, GpuDescriptorHandle textures)
+	{
+		_cmd.SetGraphicsRootDescriptorTable((uint)baked.TableParam, textures);
+		if (_boundSamplers == _descriptors.Binds)
+			return;
+		_cmd.SetGraphicsRootDescriptorTable((uint)baked.SamplerParam, _descriptors.SamplerTable);
+		_boundSamplers = _descriptors.Binds;
+	}
+
+	/// <summary>The compute counterpart of <see cref="BindTextures"/>.</summary>
+	private void BindComputeTextures(DirectX12Technique baked, GpuDescriptorHandle textures)
+	{
+		_cmd.SetComputeRootDescriptorTable((uint)baked.TableParam, textures);
+		if (_boundComputeSamplers == _descriptors.Binds)
+			return;
+		_cmd.SetComputeRootDescriptorTable((uint)baked.SamplerParam, _descriptors.SamplerTable);
+		_boundComputeSamplers = _descriptors.Binds;
 	}
 
 	/// <summary>Bind a pipeline state object unless it is already bound. Shared by the graphics and compute paths —
@@ -196,6 +224,8 @@ internal sealed unsafe partial class DirectX12RenderContext : IRenderContext, ID
 		_boundRootSignature = default;
 		_boundComputeRootSignature = default;
 		_boundPipeline = default;
+		_boundSamplers = 0;
+		_boundComputeSamplers = 0;
 		_boundTopology = D3DPrimitiveTopology.D3DPrimitiveTopologyUndefined;
 		_meshes.ResetBindings();
 	}
@@ -259,10 +289,10 @@ internal sealed unsafe partial class DirectX12RenderContext : IRenderContext, ID
 			_cmd.SetGraphicsRootShaderResourceView((uint)(baked.InputBufferBaseParam + s), _transients!.Resource(_slot, _activeStorageIds[s]).GetGPUVirtualAddress());
 	}
 
-	public void FullScreen(string technique, params ReadOnlySpan<ResourceHandle> inputs) =>
+	public void FullScreen(string technique, params SampledTextures inputs) =>
 		FullScreen(technique, default, inputs);
 
-	public void FullScreen(string technique, ReadOnlySpan<float> push, params ReadOnlySpan<ResourceHandle> inputs)
+	public void FullScreen(string technique, ReadOnlySpan<float> push, params SampledTextures inputs)
 	{
 		var baked = _techniques.GetOrBake(technique, _colorFormats.AsSpan(0, _colorCount), _depthFormat, _depthReadOnly, _samples);
 		_validate.FullScreen(technique, inputs);
