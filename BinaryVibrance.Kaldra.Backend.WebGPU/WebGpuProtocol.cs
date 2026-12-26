@@ -8,5 +8,5 @@ namespace BinaryVibrance.Kaldra.Backend.WebGPU;
 /// </summary>
 public static class WebGpuProtocol
 {
-	public const int Version = 3;
+	public const int Version = 4;
 }

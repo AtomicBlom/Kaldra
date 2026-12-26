@@ -1,5 +1,6 @@
 using System.Runtime.Versioning;
 
+using BinaryVibrance.Kaldra.Core.Diagnostics;
 using BinaryVibrance.Kaldra.Core.Graph;
 using BinaryVibrance.Kaldra.Graph;
 
@@ -21,15 +22,14 @@ internal sealed partial class WebGpuEngine
 	private int _captureBuffer = -1;
 	private int _captureBufferSize;
 	private CaptureState _captureState;
-	private string _capturePath = "";
+	private CaptureRequest? _capture; // what the copy under way is for
 	private int _captureWidth, _captureHeight, _captureBytesPerRow;
 
 	// Record the backbuffer→buffer copy into this frame's command stream if a capture was requested and none is in
 	// flight. Called after the passes are recorded, before the stream is finished.
 	private void RecordCaptureIfRequested()
 	{
-		var path = CapturePath;
-		if (_captureState != CaptureState.Idle || path is null)
+		if (_captureState != CaptureState.Idle || Capture is null)
 			return;
 
 		_captureWidth = _width;
@@ -46,9 +46,9 @@ internal sealed partial class WebGpuEngine
 		}
 
 		_writer.CopyTextureToBuffer(WebGpuHandleAllocator.BackbufferView, _width, _height, _captureBuffer, 0, _captureBytesPerRow);
-		_capturePath = path;
+		_capture = Capture;
 		_captureState = CaptureState.CopyRecorded;
-		CapturePath = null;
+		Capture = null;
 	}
 
 	// The copy recorded this frame never runs, so the capture is requested again for the next one.
@@ -57,11 +57,12 @@ internal sealed partial class WebGpuEngine
 		if (_captureState != CaptureState.CopyRecorded)
 			return;
 		_captureState = CaptureState.Idle;
-		CapturePath ??= _capturePath;
+		Capture ??= _capture;
+		_capture = null;
 	}
 
 	// Drive the async map after the frame is submitted: start it the frame the copy was recorded, then poll until it
-	// lands and deliver the PNG.
+	// lands and deliver the capture.
 	private void ServiceCapture()
 	{
 		switch (_captureState)
@@ -73,25 +74,39 @@ internal sealed partial class WebGpuEngine
 
 			case CaptureState.Mapping:
 				var padded = new byte[_captureBufferSize];
-				if (!WebGpuInterop.TryFetchReadback(CaptureSlot, padded))
+				var landed = WebGpuInterop.TryFetchReadback(CaptureSlot, padded);
+				if (!landed && !WebGpuInterop.ReadbackFailed(CaptureSlot))
 					return;
-				DeliverCapture(padded);
+				// Idle before it is delivered, so one that can't be written doesn't keep every later one waiting
+				var request = _capture!;
+				_capture = null;
 				_captureState = CaptureState.Idle;
+				if (landed)
+					DeliverCapture(request, padded);
+				else
+					KaldraLog.Error("[webgpu] The browser refused to read the captured frame back, so nothing was captured.");
 				break;
 		}
 	}
 
-	private void DeliverCapture(byte[] padded)
+	private void DeliverCapture(CaptureRequest request, byte[] padded)
 	{
 		// The canvas is always an 8-bit SDR format; an .exr path writes it decoded to linear, like the desktop capture.
 		var layout = _surface.BackbufferFormat == Format.Bgra8Srgb ? CaptureLayout.Bgra8 : CaptureLayout.Rgba8;
+		if (request.Path is not { } name)
+		{
+			DeliverCapture(request, layout, _captureWidth, _captureHeight, padded, _captureBytesPerRow);
+			return;
+		}
+
+		// A page has no files of its own to write to, so one is handed to the browser
 		using var file = new MemoryStream();
-		CaptureWriter.Write(file, CaptureWriter.IsExr(_capturePath), layout, _captureWidth, _captureHeight, padded, _captureBytesPerRow);
+		CaptureWriter.Write(file, CaptureWriter.IsExr(name), layout, _captureWidth, _captureHeight, padded, _captureBytesPerRow);
 		var bytes = file.ToArray();
 		if (_settings.CaptureViaPost)
-			WebGpuInterop.PostCapture(_capturePath, bytes);
+			WebGpuInterop.PostCapture(name, bytes);
 		else
-			WebGpuInterop.DownloadCapture(_capturePath, bytes);
+			WebGpuInterop.DownloadCapture(name, bytes);
 	}
 
 	private static int Align256(int value) => (value + 255) & ~255;
