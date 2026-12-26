@@ -242,6 +242,23 @@ public class MaterialContractTests
 	}
 
 	[Test]
+	public void A_redefinition_that_one_material_fails_is_still_held_against_the_others()
+	{
+		// Three materials that drew happily, then a hot reload that turns the Sampler2D into a Sampler2DArray. The first one
+		// it reports isn't the only one it is wrong for, and an app may well catch the report and draw on.
+		var store = new MaterialStore();
+		Register(store, "tiles", ("ground", "2D"));
+		Material[] materials = [store.Create("tiles", [Tex(1)], default), store.Create("tiles", [Tex(2)], default), store.Create([Tex(3)])];
+		foreach (var material in materials)
+			store.ValidateAgainst(material, "tiles");
+
+		Should.Throw<TechniqueMismatchException>(() => Register(store, "tiles", ("ground", "2DArray")));
+
+		foreach (var material in materials)
+			Should.Throw<TechniqueMismatchException>(() => store.ValidateAgainst(material, "tiles"), $"material {material.Id}").Message.ShouldContain("'ground' as Sampler2DArray");
+	}
+
+	[Test]
 	public void An_array_of_six_does_not_pass_for_a_cube()
 	{
 		var store = new MaterialStore();
