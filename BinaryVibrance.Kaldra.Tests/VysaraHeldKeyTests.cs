@@ -28,22 +28,22 @@ public class VysaraHeldKeyTests
 		public TextBox First { get; } = new() { Width = 100f, Text = "0123456789" };
 		public TextBox Second { get; } = new() { Width = 100f, Text = "0123456789" };
 		public Button Button { get; } = new() { Width = 80f, Height = 30f };
+		public StackPanel Row { get; } = new() { Orientation = Orientation.Horizontal };
 		public VysaraInputLayer Layer { get; }
 		public InputLayerStack Stack { get; } = new();
 		public List<(VirtualKey Key, bool Repeat, double At)> Presses { get; } = [];
 
 		public Page()
 		{
-			var row = new StackPanel { Orientation = Orientation.Horizontal };
-			row.Children.Add(First);
-			row.Children.Add(Second);
-			row.Children.Add(Button);
-			row.PreviewKeyDown += (_, e) =>
+			Row.Children.Add(First);
+			Row.Children.Add(Second);
+			Row.Children.Add(Button);
+			Row.PreviewKeyDown += (_, e) =>
 			{
 				var key = (KeyRoutedEventArgs)e;
 				Presses.Add((key.Key, key.KeyStatusRepeat, _now));
 			};
-			Host.CreateRoot(UILayer.Default).Root.Content = row;
+			Host.CreateRoot(UILayer.Default).Root.Content = Row;
 			Host.Tick(0.016, 0f, Surface);
 			Layer = new VysaraInputLayer(Host);
 			Stack.Push(Layer);
@@ -245,6 +245,127 @@ public class VysaraHeldKeyTests
 
 		page.Focus(page.First);   // back again, and it has been let go of
 		page.Frame(1.0);
+		page.First.Text.ShouldBe("012345678");
+	}
+
+	[Test]
+	[Arguments(true)]
+	[Arguments(false)]
+	public void A_press_on_another_text_box_on_the_frame_a_repeat_is_due_deletes_nothing_there(bool touch)
+	{
+		var page = new Page();
+		page.Frame(0.0, InputEvent.KeyDown(Key.Backspace));
+
+		var at = page.Second.TransformToVisual(null).TransformBounds(new Rect(0f, 0f, page.Second.LayoutRect.Width, page.Second.LayoutRect.Height));
+		float x = at.X + at.Width / 2f, y = at.Y + at.Height / 2f;
+		if (touch)
+			page.Frame(0.4, InputEvent.Touch(TouchPhase.Began, 1, x, y));
+		else
+			page.Frame(0.4, InputEvent.PointerMove(x, y), InputEvent.MouseButtonDown(MouseButton.Left));
+		page.Frame(1.0);
+
+		page.Host.Focus.FocusedElement.ShouldBe(page.Second);
+		page.First.Text.ShouldBe("012345678");
+		page.Second.Text.ShouldBe("0123456789");
+	}
+
+	[Test]
+	public void A_click_in_the_text_box_puts_a_due_repeat_off_a_frame_and_doesnt_end_it()
+	{
+		var page = new Page();
+		page.Frame(0.0, InputEvent.KeyDown(Key.Backspace));
+		var at = page.First.TransformToVisual(null).TransformBounds(new Rect(0f, 0f, page.First.LayoutRect.Width, page.First.LayoutRect.Height));
+
+		page.Frame(0.4, InputEvent.PointerMove(at.X + at.Width / 2f, at.Y + at.Height / 2f), InputEvent.MouseButtonDown(MouseButton.Left));
+		page.Presses.Count.ShouldBe(1);
+		page.Frame(0.0);
+		page.Presses.Count.ShouldBe(2);
+	}
+
+	[Test]
+	public void A_pad_direction_that_moves_focus_as_a_repeat_is_due_deletes_nothing_in_the_box_it_reaches()
+	{
+		var page = new Page();
+		page.Layer.PadNavigation = true;
+		page.Frame(0.0, InputEvent.GamepadConnected(0), InputEvent.KeyDown(Key.Backspace));
+
+		page.Frame(0.4, InputEvent.GamepadButtonDown(0, GamepadButton.DPadRight));
+
+		page.Host.Focus.FocusedElement.ShouldBe(page.Second);
+		page.Second.Text.ShouldBe("0123456789");
+	}
+
+	// A Mac's browser sends no key up for a key let go while Command is held
+	[Test]
+	[Arguments(true)]
+	[Arguments(false)]
+	public void A_key_held_with_Command_doesnt_repeat_as_its_release_may_never_come(bool commandFirst)
+	{
+		var page = new Page();
+		var (first, second) = commandFirst ? (Key.LeftSuper, Key.Backspace) : (Key.Backspace, Key.LeftSuper);
+		page.Frame(0.0, InputEvent.KeyDown(first));
+		page.Frame(0.0, InputEvent.KeyDown(second));
+		page.Frame(1.0);
+		page.Frame(0.0, InputEvent.KeyUp(Key.LeftSuper));
+		page.Frame(1.0);
+
+		page.First.Text.ShouldBe("012345678");
+	}
+
+	[Test]
+	public void Ctrl_with_a_held_Backspace_repeats_what_the_press_did()
+	{
+		var page = new Page();
+		page.Frame(0.0, InputEvent.KeyDown(Key.LeftControl), InputEvent.KeyDown(Key.Backspace));
+		page.First.Text.ShouldBe("012345678");
+		page.Frame(0.4);
+		page.First.Text.ShouldBe("01234567");
+	}
+
+	[Test]
+	public void A_text_box_disabled_or_removed_with_a_key_held_in_it_takes_no_more()
+	{
+		(string What, Action<Page> End)[] ends =
+		[
+			("disabled", page => page.First.IsEnabled = false),
+			("removed", page => page.Row.Children.Remove(page.First)),
+		];
+		foreach (var (what, end) in ends)
+		{
+			var page = new Page();
+			page.Frame(0.0, InputEvent.KeyDown(Key.Backspace));
+			end(page);
+			page.Frame(0.4);
+			page.Frame(1.0);
+			page.First.Text.ShouldBe("012345678", what);
+		}
+	}
+
+	// A layer above that takes the keyboard from now on, until told not to
+	private sealed class TakesKeys : IInputLayer
+	{
+		public bool Taking { get; set; } = true;
+
+		public void Process(ref InputContext ctx)
+		{
+			if (Taking)
+				ctx.Block(InputDevice.Keyboard);
+		}
+	}
+
+	[Test]
+	public void A_layer_above_taking_the_keyboard_ends_a_repeat()
+	{
+		var page = new Page();
+		page.Frame(0.0, InputEvent.KeyDown(Key.Backspace));
+
+		var above = new TakesKeys();
+		page.Stack.Push(above);
+		page.Frame(0.4);
+		page.Frame(1.0, InputEvent.KeyUp(Key.Backspace));
+		above.Taking = false;
+		page.Frame(1.0);
+
 		page.First.Text.ShouldBe("012345678");
 	}
 

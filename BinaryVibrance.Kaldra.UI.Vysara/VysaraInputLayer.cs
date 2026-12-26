@@ -34,8 +34,8 @@ namespace BinaryVibrance.Kaldra.UI.Vysara;
 /// <para>
 /// Backspace, Delete, Left and Right repeat while held in a text box, after 0.4 s every 1/30 s of frame time
 /// (<see cref="InputContext.DeltaSeconds"/>). A host sends a key down once, however long it is held, and a held letter's text
-/// again and again, so letters need nothing from here. No other key repeats, and none does while anything but a text box has
-/// focus.
+/// again and again, so letters need nothing from here. No other key repeats, and none does with Command (the
+/// Windows key) held or while anything but a text box has focus.
 /// </para>
 /// </remarks>
 public sealed class VysaraInputLayer : IInputLayer
@@ -103,6 +103,7 @@ public sealed class VysaraInputLayer : IInputLayer
 	public void Process(ref InputContext ctx)
 	{
 		var pointerOnUIThisFrame = _pressOnUI;
+		var pressed = false;
 		// Before the events, so a direction pressed this frame waits its whole time from here
 		if (_dpadHeld != Sui.VirtualKey.None || _stickHeld != Sui.VirtualKey.None)
 			_repeatIn -= ctx.DeltaSeconds;
@@ -130,6 +131,7 @@ public sealed class VysaraInputLayer : IInputLayer
 						if (_buttons == Sui.PointerButtons.None)
 							_pressOnUI = _host.HitsContent(_pointerPosition);
 						pointerOnUIThisFrame |= _pressOnUI;
+						pressed = true;
 						_buttons |= ToPointerButton(e.Button);
 						var kind = PressKind(e.Button);
 						if (kind != Sui.PointerUpdateKind.None)
@@ -154,16 +156,16 @@ public sealed class VysaraInputLayer : IInputLayer
 
 				case InputEventKind.Touch:
 					if (TouchToUI(in e))
+					{
+						pressed |= e.Phase == TouchPhase.Began;
 						ctx.Consume(in e);
+					}
 					break;
 
 				// The arrows move focus as the d-pad does while the UI has navigation (the same key, so the same rules)
 				case InputEventKind.KeyDown or InputEventKind.KeyUp when PadNavigation && ArrowAsDPad(e.Key) is { } arrow:
 					if (e.Kind == InputEventKind.KeyDown)
-					{
-						HoldInTextBox(Key.Unknown);
 						Hold(ref _dpadHeld, arrow);
-					}
 					else if (_dpadHeld == arrow)
 						Hold(ref _dpadHeld, Sui.VirtualKey.None);
 					break;
@@ -174,7 +176,8 @@ public sealed class VysaraInputLayer : IInputLayer
 						var vk = ToVirtualKey(e.Key);
 						if (vk != Sui.VirtualKey.None)
 							_host.QueueKey(new Sui.KeyInput(vk, Down: true, Repeat: false, _modifiers, 0));
-						if (ToModifier(e.Key) == Sui.ModifierKeys.None)   // a modifier changes what a held key does, and doesn't end it
+						// A modifier changes what a held key does, and does not end it, but for Command (HoldInTextBox)
+						if (ToModifier(e.Key) is Sui.ModifierKeys.None or Sui.ModifierKeys.Windows)
 							HoldInTextBox(e.Key);
 						break;
 					}
@@ -207,7 +210,7 @@ public sealed class VysaraInputLayer : IInputLayer
 		}
 		if (_host.WantsKeyboard)
 			ctx.Block(InputDevice.Keyboard);
-		RepeatInTextBox(ctx.Snapshot);
+		RepeatInTextBox(ctx.Snapshot, pressed);
 		if (PadNavigation)
 		{
 			RepeatHeld();
@@ -341,15 +344,15 @@ public sealed class VysaraInputLayer : IInputLayer
 	private static bool RepeatsInTextBox(Key key) => key is Key.Backspace or Key.Delete or Key.Left or Key.Right;
 
 	// The key pressed last is the one that repeats, as a keyboard's own repeat has it, and only in the text box it went down
-	// in. Unknown for whatever ends a repeat.
+	// in. Unknown for whatever ends a repeat. None repeats with Command: a Mac's browser never says such a key was let go.
 	private void HoldInTextBox(Key key)
 	{
 		_keyHeld = key;
-		_keyHeldIn = RepeatsInTextBox(key) ? _host.Focus.FocusedElement as TextBox : null;
+		_keyHeldIn = RepeatsInTextBox(key) && (_modifiers & Sui.ModifierKeys.Windows) == 0 ? _host.Focus.FocusedElement as TextBox : null;
 		_keyRepeatIn = RepeatFirstSeconds;
 	}
 
-	private void RepeatInTextBox(InputSnapshot keys)
+	private void RepeatInTextBox(InputSnapshot keys, bool pressed)
 	{
 		if (_keyHeldIn is null)
 			return;
@@ -358,7 +361,8 @@ public sealed class VysaraInputLayer : IInputLayer
 			_keyHeldIn = null;
 			return;
 		}
-		if (_keyRepeatIn > RepeatRounding)
+		// The host routes pointers before keys, so a press this frame may move focus first: wait to see where it is
+		if (pressed || _keyRepeatIn > RepeatRounding)
 			return;
 		_host.QueueKey(new Sui.KeyInput(ToVirtualKey(_keyHeld), Down: true, Repeat: true, _modifiers, 0));
 		_keyRepeatIn = KeyRepeatSeconds;
@@ -372,7 +376,11 @@ public sealed class VysaraInputLayer : IInputLayer
 	}
 
 	private void QueuePadKey(Sui.VirtualKey key, bool down, bool repeat)
-		=> _host.QueueKey(new Sui.KeyInput(key, down, repeat, _modifiers, 0));
+	{
+		if (down)
+			HoldInTextBox(Key.Unknown);   // a key pressed since, and one that may move focus before a repeat arrives
+		_host.QueueKey(new Sui.KeyInput(key, down, repeat, _modifiers, 0));
+	}
 
 	private void QueueText(uint codePoint)
 	{
