@@ -73,7 +73,7 @@ internal sealed unsafe partial class VulkanRenderContext : IRenderContext, IDisp
 	private readonly Sampler _nearestSampler;
 	private readonly Sampler _linearSampler;
 	// Repeat-addressing, mip-sampling samplers for material textures (tiled across geometry) — a linear and a
-	// nearest variant, selected by the technique's LinearFilter flag exactly as the DirectX12 static sampler is
+	// nearest variant, selected by the technique's LinearFilter flag exactly as the DirectX12 sampler is
 	// (Wrap + MinMagMip{Linear,Point}). The existing nearest/linear samplers above clamp (post passes never tile).
 	private readonly Sampler _repeatLinearSampler;
 	private readonly Sampler _repeatNearestSampler;

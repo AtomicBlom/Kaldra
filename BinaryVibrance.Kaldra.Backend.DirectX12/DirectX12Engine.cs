@@ -26,6 +26,7 @@ public sealed unsafe partial class DirectX12Engine : EngineBase
 	private readonly DirectX12Context _ctx;
 	private readonly IDirectX12PresentTarget _presentTarget;
 	private readonly DirectX12TechniqueCache _techniques;
+	private readonly DirectX12SamplerHeap _samplers;
 	private readonly DirectX12DescriptorHeap _ring;
 	private readonly DirectX12PipelineBlobCache _pipelineBlobs;
 	private readonly DirectX12UploadBatch _uploads;
@@ -135,11 +136,12 @@ public sealed unsafe partial class DirectX12Engine : EngineBase
 		// timeout returns at once and leaves it that way.
 		WaitForSingleObject(_fenceEvent, 0);
 
-		_pipelineBlobs = new DirectX12PipelineBlobCache(_ctx, settings.PersistentPipelineCache);
+		_pipelineBlobs = new DirectX12PipelineBlobCache(_ctx, settings.PersistentPipelineCache, settings.PipelineCachePath);
 		_techniques = new DirectX12TechniqueCache(_ctx, _pipelineBlobs);
 		// Starting sizes, not budgets — the heap grows when a scene wants more. The persistent region holds one table
 		// per (material, technique) and the transient region a frame's per-pass SRVs plus the resource viewer's debug SRVs.
-		_ring = new DirectX12DescriptorHeap(_ctx, persistentCapacity: 256, transientPerFrame: 256, BufferCount);
+		_samplers = new DirectX12SamplerHeap(_ctx);
+		_ring = new DirectX12DescriptorHeap(_ctx, _samplers, persistentCapacity: 256, transientPerFrame: 256, BufferCount);
 		_uploads = new DirectX12UploadBatch(_ctx);
 		_meshes = new DirectX12MeshStore(_ctx, _uploads);
 		_textures = new DirectX12TextureStore(_ctx, _uploads);
@@ -295,6 +297,7 @@ public sealed unsafe partial class DirectX12Engine : EngineBase
 		_meshes.Dispose();
 		_textures.Dispose();
 		_ring.Dispose();
+		_samplers.Dispose();
 		_techniques.Dispose();
 		_fence.Dispose();
 		_commandList.Dispose();

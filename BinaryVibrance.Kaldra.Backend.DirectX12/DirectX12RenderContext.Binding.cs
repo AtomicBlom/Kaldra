@@ -38,7 +38,7 @@ internal sealed unsafe partial class DirectX12RenderContext
 			_descriptors.CommitPersistent(index, (uint)baked.InputCount);
 			_materialTables[key] = index;
 		}
-		_cmd.SetGraphicsRootDescriptorTable((uint)baked.TableParam, _descriptors.PersistentGpu(index));
+		BindTextures(baked, _descriptors.PersistentGpu(index));
 	}
 
 	// Create an SRV over a loaded texture, exposing its full mip chain (unlike the transient WriteSrv, which is
@@ -131,7 +131,7 @@ internal sealed unsafe partial class DirectX12RenderContext
 		var (cpu, gpu) = _descriptors.Allocate((uint)inputs.Length);
 		for (var i = 0; i < inputs.Length; i++)
 			WriteSampledSrv(inputs[i].BindingId, _descriptors.Offset(cpu, (uint)i));
-		_cmd.SetGraphicsRootDescriptorTable((uint)baked.TableParam, gpu);
+		BindTextures(baked, gpu);
 	}
 
 	// Create an SRV for a transient (or persistent) resource at <paramref name="dest"/>: a TextureCube over a cube

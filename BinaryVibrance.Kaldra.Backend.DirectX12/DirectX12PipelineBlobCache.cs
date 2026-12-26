@@ -14,6 +14,11 @@ namespace BinaryVibrance.Kaldra.Backend.DirectX12;
 /// computes — a SHA-256 over the DXIL and every PSO-affecting field — plus the exact target formats, so a blob can
 /// only ever be offered back for the pipeline it came from.
 /// <para>
+/// <b>A blob must hold nothing of the run that made it.</b> A driver can keep a pipeline's static samplers as their places
+/// among those the process has made, which another run makes in another order; so a root signature here has none, and its
+/// samplers come from <see cref="DirectX12SamplerHeap"/>.
+/// </para>
+/// <para>
 /// <b>Never fatal.</b> A blob is a hint. A stale one — different driver, different adapter, a D3D12 runtime update —
 /// makes <c>CreateGraphicsPipelineState</c> fail, and the caller simply compiles instead; nothing is reported per
 /// blob because a driver update legitimately invalidates every one of them at once. A file that cannot be read or
@@ -29,7 +34,7 @@ internal sealed unsafe class DirectX12PipelineBlobCache
 	private readonly Dictionary<string, byte[]> _blobs = [];
 	private bool _dirty;
 
-	public DirectX12PipelineBlobCache(DirectX12Context ctx, bool persist)
+	public DirectX12PipelineBlobCache(DirectX12Context ctx, bool persist, string? path = null)
 	{
 		if (!persist)
 			return;
@@ -38,7 +43,7 @@ internal sealed unsafe class DirectX12PipelineBlobCache
 		// versions — nothing portable does — but a blob from an older driver is rejected by D3D12 on use, which is
 		// the check that actually matters.
 		var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(ctx.DeviceName)))[..16];
-		_path = PipelineCacheFile.PathFor("directx12", key);
+		_path = path ?? PipelineCacheFile.PathFor("directx12", key);
 		if (_path is not null)
 			Load(_path);
 	}

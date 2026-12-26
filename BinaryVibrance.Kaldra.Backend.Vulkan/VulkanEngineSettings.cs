@@ -30,4 +30,10 @@ public sealed class VulkanEngineSettings : EngineSettings
 
 	/// <summary>Prefer a discrete GPU when several suitable devices are present (the default); set false to take the first suitable device.</summary>
 	public bool PreferDiscreteGpu { get; set; } = true;
+
+	/// <summary>
+	/// The file <see cref="EngineSettings.PersistentPipelineCache"/> keeps compiled pipelines in, or null for this user's own,
+	/// which every app on the device shares. For a test, which has to know what is in it.
+	/// </summary>
+	internal string? PipelineCachePath { get; set; }
 }
