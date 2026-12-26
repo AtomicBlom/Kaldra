@@ -23,8 +23,8 @@ internal sealed class WebGpuTextureStore(WebGpuHandleAllocator handles) : IDispo
 		public int View;
 		public bool Released; // the id's slot after IEngine.ReleaseTexture: no handles, and Slot refuses it
 
-		// Its shape, which an update is held to (TextureUpdates.Check).
-		public int Width, Height, BytesPerTexel, MipLevels;
+		// What it was created as, which an update is held to
+		public TextureDescriptor Descriptor;
 	}
 
 	private const int PieceBytes = 4 << 20;
@@ -53,23 +53,20 @@ internal sealed class WebGpuTextureStore(WebGpuHandleAllocator handles) : IDispo
 	/// <summary>Upload a texture + its mip chain and return a handle a material can bundle.</summary>
 	public Texture Create(TextureData data)
 	{
-		if (data.IsCube)
-			throw new WebGpuException("Cube textures are not yet supported on the WebGPU backend.");
-
-		var texture = Make(data.Width, data.Height, data.Format, data.MipsPerFace);
-		for (var mip = 0; mip < data.MipsPerFace; mip++)
+		var texture = Make(data.Descriptor);
+		for (var i = 0; i < data.Levels.Count; i++)
 		{
-			var level = data.Levels[mip];
-			WriteRows(texture.Texture, mip, new TextureRegion(0, 0, level.Width, level.Height), level.Pixels);
+			var (level, region) = TextureUpdates.PlaceOf(data.Descriptor, i);
+			WriteImages(texture.Texture, level, region, data.Levels[i].Pixels);
 		}
 		return Keep(texture);
 	}
 
-	/// <summary>Make a texture of one level with nothing in it, and return its handle. WebGPU reads what was never written as
-	/// zero, so there is nothing to clear.</summary>
-	public Texture CreateBlank(int width, int height, TextureFormat format) => Keep(Make(width, height, format, mipLevels: 1));
+	/// <summary>Make a texture with nothing in it, and return its handle. WebGPU reads what was never written as zero, so there
+	/// is nothing to clear.</summary>
+	public Texture CreateBlank(in TextureDescriptor descriptor) => Keep(Make(descriptor));
 
-	private StoredTexture Make(int width, int height, TextureFormat format, int mipLevels)
+	private StoredTexture Make(in TextureDescriptor descriptor)
 	{
 		// Ids are never reused, and from DebugTextureBase up they name graph resources instead; refuse before allocating.
 		if (_textures.Count + 1 >= InspectableResource.DebugTextureBase)
@@ -80,33 +77,47 @@ internal sealed class WebGpuTextureStore(WebGpuHandleAllocator handles) : IDispo
 				"up name graph resources for the resource viewer.");
 		}
 
-		var formatId = WebGpuFormatMapping.ToWebGpu(format);
+		var dimension = descriptor.Shape switch
+		{
+			TextureShape.Flat => WebGpuBindingModel.ViewDimensionFlat,
+			TextureShape.Array => WebGpuBindingModel.ViewDimensionArray,
+			TextureShape.Cube => WebGpuBindingModel.ViewDimensionCube,
+			TextureShape.Volume => WebGpuBindingModel.ViewDimensionVolume,
+			_ => throw new WebGpuException($"No WebGPU view dimension for a {descriptor.Shape} texture."),
+		};
+		var isVolume = descriptor.Shape == TextureShape.Volume;
+		var formatId = WebGpuFormatMapping.ToWebGpu(descriptor.Format);
 		var texture = handles.Allocate(WebGpuHandleAllocator.Textures);
-		WebGpuInterop.CreateTexture(texture, width, height, mipLevels, formatId,
+		WebGpuInterop.CreateTexture(texture, isVolume, descriptor.Width, descriptor.Height, isVolume ? descriptor.Depth : descriptor.Layers, descriptor.MipLevels, formatId,
 			WebGpuStateMapping.TextureBinding | WebGpuStateMapping.TextureCopyDst, sampleCount: 1, "texture");
 		var view = handles.Allocate(WebGpuHandleAllocator.Views);
-		WebGpuInterop.CreateTextureView(view, texture, formatId, baseMip: 0, mipLevels, "texture");
+		WebGpuInterop.CreateTextureView(view, texture, formatId, dimension, baseMip: 0, descriptor.MipLevels, "texture");
 
 		return new StoredTexture
 		{
 			Texture = texture,
 			View = view,
-			Width = width,
-			Height = height,
-			BytesPerTexel = format.BytesPerTexel,
-			MipLevels = mipLevels,
+			Descriptor = descriptor,
 		};
 	}
 
 	private Texture Keep(in StoredTexture texture)
 	{
 		_textures.Add(texture);
-		return new Texture(_textures.Count, texture.Width, texture.Height);
+		return new Texture(_textures.Count, texture.Descriptor);
 	}
 
-	// Write tightly packed texels into part of a level, so many rows at a time: the page copies each piece out of the
-	// runtime's memory before the browser takes it, and a big image in one piece would be a second one that size.
-	private static void WriteRows(int texture, int mip, in TextureRegion region, ReadOnlySpan<byte> texels)
+	// Write tightly packed texels into part of a level, a layer or a slice at a time. WebGPU has one coordinate for either.
+	private static void WriteImages(int texture, int mip, in TextureRegion region, ReadOnlySpan<byte> texels)
+	{
+		var imageBytes = texels.Length / region.Depth;
+		for (var i = 0; i < region.Depth; i++)
+			WriteRows(texture, mip, region.Z + i, region, texels.Slice(i * imageBytes, imageBytes));
+	}
+
+	// Write one image so many rows at a time: the page copies each piece out of the runtime's memory before the browser
+	// takes it, and a big image in one piece would be a second one that size.
+	private static void WriteRows(int texture, int mip, int z, in TextureRegion region, ReadOnlySpan<byte> texels)
 	{
 		var rowBytes = texels.Length / region.Height;
 		var most = Math.Max(1, PieceBytes / rowBytes);
@@ -115,25 +126,23 @@ internal sealed class WebGpuTextureStore(WebGpuHandleAllocator handles) : IDispo
 		for (var row = 0; row < region.Height; row += most)
 		{
 			var rows = Math.Min(most, region.Height - row);
-			WebGpuInterop.WriteTexture(texture, mip, region.X, region.Y + row, region.Width, rows, rowBytes, bytes.Slice(row * rowBytes, rows * rowBytes));
+			WebGpuInterop.WriteTexture(texture, mip, region.X, region.Y + row, z, region.Width, rows, rowBytes, bytes.Slice(row * rowBytes, rows * rowBytes));
 		}
 	}
 
 	/// <summary>The sampled view handle of an uploaded texture.</summary>
 	public int View(int textureId) => _textures[Slot(textureId)].View;
 
+	/// <summary>What a live texture was created as.</summary>
+	public TextureDescriptor DescriptorOf(int textureId) => _textures[Slot(textureId)].Descriptor;
+
 	/// <summary>
-	/// Write <paramref name="texels"/> into part of a texture in place with <c>queue.writeTexture</c>, which the queue orders
+	/// Write <paramref name="texels"/> into part of one level of a texture in place with <c>queue.writeTexture</c>, which the queue orders
 	/// after every command buffer already submitted and before the next: frames in flight keep sampling what they had, and the
 	/// next frame samples the new texels. The texture and its view stay, so every bind group naming them does too.
 	/// </summary>
-	public void Write(int textureId, in TextureRegion region, ReadOnlySpan<byte> texels)
-	{
-		var texture = _textures[Slot(textureId)];
-		// Cubes are refused at creation here, so every texture has one layer.
-		TextureUpdates.Check(textureId, texture.Width, texture.Height, texture.BytesPerTexel, texture.MipLevels, 1, region, texels.Length);
-		WriteRows(texture.Texture, 0, region, texels);
-	}
+	public void Write(int textureId, int level, in TextureRegion region, ReadOnlySpan<byte> texels) =>
+		WriteImages(_textures[Slot(textureId)].Texture, level, region, texels);
 
 	/// <summary>
 	/// Release a texture: its id stops resolving and its handles are released at once, which destroys the texture.

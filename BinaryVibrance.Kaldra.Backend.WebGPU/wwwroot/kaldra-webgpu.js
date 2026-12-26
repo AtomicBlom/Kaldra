@@ -5,7 +5,7 @@
 // (see WebGpuCommandWriter.cs) replayed here into a single command encoder. So the WASM↔JS boundary is
 // crossed once per frame, not once per draw.
 
-const PROTOCOL_VERSION = 3;
+const PROTOCOL_VERSION = 4;
 const MAGIC = 0x4C574742; // 'LWGB'
 
 // ── Handle tables (order must match WebGpuHandleAllocator's table ids) ──
@@ -35,9 +35,9 @@ const BGL_UNIFORM = 0, BGL_SAMPLED_TEXTURE = 1, BGL_FILTERING_SAMPLER = 2, BGL_S
 	BGL_STORAGE_BUFFER_RW = 4, BGL_STORAGE_TEXTURE = 5, BGL_COMPARISON_SAMPLER = 6, BGL_DEPTH_TEXTURE = 7,
 	BGL_UNFILTERABLE_TEXTURE = 8, BGL_NON_FILTERING_SAMPLER = 9;
 
-// Texture view dimensions (mirror WebGpuBindingModel.ViewDimensionCube and WebGpuTransientResources): a sampled
-// texture entry's extra word, and a layer view's dimension.
-const VIEW_DIMENSIONS = ["2d", "cube"];
+// Texture view dimensions (mirror WebGpuBindingModel.ViewDimension…): a sampled texture entry's extra word, and a view's
+// dimension.
+const VIEW_DIMENSIONS = ["2d", "cube", "2d-array", "3d"];
 
 // Command opcodes (must match WebGpuCommandWriter).
 const OP_END = 0, OP_BEGIN_RENDER_PASS = 1, OP_END_PASS = 2, OP_SET_RENDER_PIPELINE = 3,
@@ -89,7 +89,11 @@ export async function initDevice(canvasSelector, protocolVersion) {
 
 	const wanted = [];
 	if (adapter.features.has("float32-filterable")) wanted.push("float32-filterable");
-	device = await adapter.requestDevice({ requiredFeatures: wanted });
+	// A device has only the limits it is asked for, whatever its adapter can do, so ask for all it has in textures.
+	const requiredLimits = {};
+	for (const limit of ["maxTextureDimension2D", "maxTextureDimension3D", "maxTextureArrayLayers"])
+		requiredLimits[limit] = adapter.limits[limit];
+	device = await adapter.requestDevice({ requiredFeatures: wanted, requiredLimits });
 	device.addEventListener("uncapturederror", e => errors.push(String(e.error?.message ?? e.error)));
 	queue = device.queue;
 
@@ -110,6 +114,9 @@ export async function initDevice(canvasSelector, protocolVersion) {
 		format: preferred,
 		minUniformBufferOffsetAlignment: device.limits.minUniformBufferOffsetAlignment,
 		float32Filterable: wanted.includes("float32-filterable"),
+		maxTextureDimension2D: device.limits.maxTextureDimension2D,
+		maxTextureDimension3D: device.limits.maxTextureDimension3D,
+		maxTextureArrayLayers: device.limits.maxTextureArrayLayers,
 	});
 }
 
@@ -182,9 +189,11 @@ export function createBuffer(handle, byteSize, usage, label) {
 	tables[T_BUFFERS][handle] = device.createBuffer({ size: align4(byteSize), usage, label });
 }
 
-export function createTexture(handle, width, height, mipCount, formatId, usage, sampleCount, label) {
+// `depthOrLayers` is a volume's depth, or how many layers a flat texture has (a cube's faces are six).
+export function createTexture(handle, isVolume, width, height, depthOrLayers, mipCount, formatId, usage, sampleCount, label) {
 	tables[T_TEXTURES][handle] = device.createTexture({
-		size: { width, height, depthOrArrayLayers: 1 },
+		dimension: isVolume ? "3d" : "2d",
+		size: { width, height, depthOrArrayLayers: depthOrLayers },
 		mipLevelCount: mipCount,
 		sampleCount,
 		format: FORMATS[formatId],
@@ -193,21 +202,13 @@ export function createTexture(handle, width, height, mipCount, formatId, usage, 
 	});
 }
 
-export function createTextureView(handle, textureHandle, formatId, baseMip, mipCount, label) {
+// A view of all of a texture, as the dimension its shader samples it as.
+export function createTextureView(handle, textureHandle, formatId, dimensionId, baseMip, mipCount, label) {
 	tables[T_VIEWS][handle] = tables[T_TEXTURES][textureHandle].createView({
 		format: FORMATS[formatId],
+		dimension: VIEW_DIMENSIONS[dimensionId],
 		baseMipLevel: baseMip,
 		mipLevelCount: mipCount,
-		label,
-	});
-}
-
-// A texture of several array layers (a cube target is six). Single-sample, single-mip.
-export function createLayeredTexture(handle, width, height, layers, formatId, usage, label) {
-	tables[T_TEXTURES][handle] = device.createTexture({
-		size: { width, height, depthOrArrayLayers: layers },
-		format: FORMATS[formatId],
-		usage,
 		label,
 	});
 }
@@ -343,10 +344,11 @@ export function createBindGroup(handle, layoutHandle, entries) {
 	tables[T_BIND_GROUPS][handle] = device.createBindGroup({ layout: tables[T_BIND_GROUP_LAYOUTS][layoutHandle], entries: list });
 }
 
-export function writeTexture(textureHandle, mip, x, y, width, height, bytesPerRow, bytes) {
+// Part of one image: `z` is its array layer, cube face or volume slice.
+export function writeTexture(textureHandle, mip, x, y, z, width, height, bytesPerRow, bytes) {
 	const u8 = bytes.slice();
 	queue.writeTexture(
-		{ texture: tables[T_TEXTURES][textureHandle], mipLevel: mip, origin: { x, y } },
+		{ texture: tables[T_TEXTURES][textureHandle], mipLevel: mip, origin: { x, y, z } },
 		u8,
 		{ offset: 0, bytesPerRow, rowsPerImage: height },
 		{ width, height, depthOrArrayLayers: 1 });

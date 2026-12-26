@@ -78,6 +78,9 @@ internal sealed partial class WebGpuEngine : EngineBase
 			MaxColorAttachments = 8,
 			MinUniformBufferOffsetAlignment = surface.MinUniformBufferOffsetAlignment,
 			Float32Filterable = surface.Float32Filterable,
+			MaxTextureSize = surface.MaxTextureSize,
+			MaxTextureLayers = surface.MaxTextureLayers,
+			MaxVolumeSize = surface.MaxVolumeSize,
 		};
 		WebGpuInterop.ConfigureCanvas(_width, _height);
 	}
@@ -147,7 +150,8 @@ internal sealed partial class WebGpuEngine : EngineBase
 			// WGSL has no push constants, so a KALDRA_PUSH_CONSTANT block lowers to an ordinary uniform buffer; the
 			// binding model reports its size, and 0 when the technique declares none.
 			template.Bindings.PushByteSize,
-			descriptor.HasListPush ? template.Bindings.PushByteSize : 0);
+			descriptor.HasListPush ? template.Bindings.PushByteSize : 0,
+			template.Reflected.SampledTextures);
 	}
 
 	protected override void ResetPipelineCaches()
@@ -256,7 +260,9 @@ internal sealed partial class WebGpuEngine : EngineBase
 
 	protected override Texture UploadTexture(TextureData data) => _textures.Create(data);
 
-	protected override Texture MakeBlankTexture(int width, int height, TextureFormat format) => _textures.CreateBlank(width, height, format);
+	protected override Texture MakeBlankTexture(in TextureDescriptor descriptor) => _textures.CreateBlank(descriptor);
+
+	protected override TextureDescriptor DescriptorOf(Texture texture) => _textures.DescriptorOf(texture.Id);
 
 	// The view's handle goes back to the allocator on release and is handed to the next view created, so the bind groups
 	// naming it go first — a draw list caches one per texture it samples.
@@ -267,7 +273,8 @@ internal sealed partial class WebGpuEngine : EngineBase
 	}
 
 	// queue.writeTexture, ordered after the frames already submitted; the view and its bind groups stay.
-	protected override void WriteTexels(Texture texture, in TextureRegion region, ReadOnlySpan<byte> texels) => _textures.Write(texture.Id, region, texels);
+	protected override void WriteTexels(Texture texture, int level, in TextureRegion region, ReadOnlySpan<byte> texels) =>
+		_textures.Write(texture.Id, level, region, texels);
 
 	public override void Dispose()
 	{

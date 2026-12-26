@@ -27,17 +27,17 @@ internal static partial class WebGpuInterop
 	[JSImport("createBuffer", Module)]
 	public static partial void CreateBuffer(int handle, int byteSize, int usage, string label);
 
+	/// <summary>A texture. <paramref name="depthOrLayers"/> is a volume's depth, or how many layers a flat texture has (a cube's
+	/// faces are six, and an ordinary texture has one).</summary>
 	[JSImport("createTexture", Module)]
-	public static partial void CreateTexture(int handle, int width, int height, int mipCount, int formatId, int usage, int sampleCount, string label);
+	public static partial void CreateTexture(int handle, bool isVolume, int width, int height, int depthOrLayers, int mipCount, int formatId, int usage, int sampleCount, string label);
 
+	/// <summary>A view of all a texture's layers, sampled as <paramref name="dimensionId"/> (<c>WebGpuBindingModel.ViewDimension…</c>).</summary>
 	[JSImport("createTextureView", Module)]
-	public static partial void CreateTextureView(int handle, int textureHandle, int formatId, int baseMip, int mipCount, string label);
+	public static partial void CreateTextureView(int handle, int textureHandle, int formatId, int dimensionId, int baseMip, int mipCount, string label);
 
-	/// <summary>A single-sample, single-mip texture of <paramref name="layers"/> array layers (six for a cube target).</summary>
-	[JSImport("createLayeredTexture", Module)]
-	public static partial void CreateLayeredTexture(int handle, int width, int height, int layers, int formatId, int usage, string label);
-
-	/// <summary>A view of <paramref name="layerCount"/> layers from <paramref name="baseLayer"/>: dimension 0 = "2d", 1 = "cube" (VIEW_DIMENSIONS in the shim).</summary>
+	/// <summary>A view of <paramref name="layerCount"/> layers from <paramref name="baseLayer"/>, sampled as <paramref name="dimensionId"/>
+	/// (<c>WebGpuBindingModel.ViewDimension…</c>).</summary>
 	[JSImport("createLayerView", Module)]
 	public static partial void CreateLayerView(int handle, int textureHandle, int formatId, int dimensionId, int baseLayer, int layerCount, string label);
 
@@ -72,8 +72,9 @@ internal static partial class WebGpuInterop
 	[JSImport("writeBuffer", Module)]
 	public static partial void WriteBuffer(int bufferHandle, int dstOffset, [JSMarshalAs<JSType.MemoryView>] Span<byte> bytes);
 
+	/// <summary>Write part of one image of a texture: <paramref name="z"/> is its array layer, cube face or volume slice.</summary>
 	[JSImport("writeTexture", Module)]
-	public static partial void WriteTexture(int textureHandle, int mip, int x, int y, int width, int height, int bytesPerRow, [JSMarshalAs<JSType.MemoryView>] Span<byte> bytes);
+	public static partial void WriteTexture(int textureHandle, int mip, int x, int y, int z, int width, int height, int bytesPerRow, [JSMarshalAs<JSType.MemoryView>] Span<byte> bytes);
 
 	// ── Per-frame ──
 

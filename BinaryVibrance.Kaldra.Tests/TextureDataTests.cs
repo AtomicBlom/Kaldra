@@ -168,13 +168,13 @@ public class TextureDataTests
 
 		var data = TextureData.FromCubeFaces(4, faces, TextureFormat.Rgba8Unorm);
 
-		data.IsCube.ShouldBeTrue();
-		data.LayerCount.ShouldBe(6);
-		data.MipsPerFace.ShouldBe(3);
+		data.Descriptor.ShouldBe(TextureDescriptor.Cube(4, TextureFormat.Rgba8Unorm, mips: true));
+		data.Descriptor.Layers.ShouldBe(6);
+		data.Descriptor.MipLevels.ShouldBe(3);
 		data.Levels.Count.ShouldBe(18);
-		// Face-major: Levels[face * MipsPerFace] is that face's base level, carrying its red value.
+		// Face-major: Levels[face * MipLevels] is that face's base level, carrying its red value.
 		for (var face = 0; face < 6; face++)
-			data.Levels[face * data.MipsPerFace].Pixels[0].ShouldBe((byte)(face * 40));
+			data.Levels[face * data.Descriptor.MipLevels].Pixels[0].ShouldBe((byte)(face * 40));
 	}
 
 	[Test]
@@ -182,9 +182,9 @@ public class TextureDataTests
 	{
 		var data = TextureData.FromCubeFaces(8, new byte[6 * 8 * 8 * 4], TextureFormat.Rgba8Unorm, generateMips: false);
 
-		data.IsCube.ShouldBeTrue();
+		data.Descriptor.ShouldBe(TextureDescriptor.Cube(8, TextureFormat.Rgba8Unorm));
 		data.Levels.Count.ShouldBe(6);
-		data.MipsPerFace.ShouldBe(1);
+		data.Descriptor.MipLevels.ShouldBe(1);
 	}
 
 	[Test]
