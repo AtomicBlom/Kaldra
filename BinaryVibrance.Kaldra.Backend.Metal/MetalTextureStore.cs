@@ -12,7 +12,7 @@ namespace BinaryVibrance.Kaldra.Backend.Metal;
 /// 1-based and never reused, so <c>default(Texture)</c> and a released texture's stale handle both fail rather than naming
 /// another texture.
 /// </summary>
-internal sealed class MetalTextureStore(MtlDevice device) : IDisposable
+internal sealed class MetalTextureStore(MtlDevice device, MetalUploadBatch uploads) : IDisposable
 {
 	// How much of a blank texture is cleared at a time.
 	private const int ClearedBytes = 1 << 20;
@@ -103,31 +103,17 @@ internal sealed class MetalTextureStore(MtlDevice device) : IDisposable
 	public void FrameSubmitted() => _seen = _textures.Count;
 
 	/// <summary>
-	/// Write part of the top level at once, if no frame submitted could sample the texture. Otherwise it has to wait its turn
-	/// on the GPU's timeline (<see cref="EncodeWrite"/>). Throws if the texture can't take the update either way.
+	/// Write part of the top level: at once if no frame submitted could sample the texture, and otherwise as a blit in the
+	/// upload batch, which the GPU runs after those frames and before the next.
 	/// </summary>
-	/// <returns>Whether it was written.</returns>
-	public bool TryWriteNow(int textureId, in TextureRegion region, ReadOnlySpan<byte> texels)
+	public void Write(int textureId, in TextureRegion region, ReadOnlySpan<byte> texels)
 	{
 		var texture = _textures[Slot(textureId)];
 		TextureUpdates.Check(textureId, texture.Width, texture.Height, texture.BytesPerTexel, texture.MipLevels, texture.Layers, region, texels.Length);
 		if (textureId <= _seen)
-			return false;
-		texture.Texture.Replace(0, 0, region, texels, region.Width * texture.BytesPerTexel);
-		return true;
-	}
-
-	/// <summary>Whether <paramref name="textureId"/> names a texture that has not been released.</summary>
-	public bool IsLive(int textureId) => textureId >= 1 && textureId <= _textures.Count && !_textures[textureId - 1].Released;
-
-	/// <summary>
-	/// Copy part of the top level from <paramref name="buffer"/> at <paramref name="offset"/> into the texture, on the GPU's
-	/// timeline: the blit is ordered after the frames already submitted that sample it, and before the passes after it.
-	/// </summary>
-	public void EncodeWrite(MtlBlitEncoder blit, int textureId, in TextureRegion region, nint buffer, int offset)
-	{
-		var texture = _textures[Slot(textureId)];
-		blit.CopyToTexture(buffer, offset, region.Width * texture.BytesPerTexel, region, texture.Texture.Handle, 0, 0);
+			uploads.Write(texture.Texture, region, texels);
+		else
+			texture.Texture.Replace(0, 0, region, texels, region.Width * texture.BytesPerTexel);
 	}
 
 	/// <summary>Release a texture. A command buffer in flight that samples it holds its own reference, so Metal frees it
