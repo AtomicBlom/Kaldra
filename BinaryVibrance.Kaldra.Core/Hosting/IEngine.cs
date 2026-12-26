@@ -203,8 +203,10 @@ public interface IEngine : IEngineClipSpace, IDisposable
 	/// have in an array created whole.
 	/// </para>
 	/// <para>
-	/// The texels are taken from the span before this returns, and what waits for the GPU is bounded, so any number of
-	/// regions can be written between two frames, one after another out of one buffer.
+	/// The texels are taken from the span before this returns, so any number of regions can be written between two frames,
+	/// one after another out of one buffer. The engine bounds the memory they wait for the GPU in: writing more than that
+	/// between two frames waits for the GPU to take what was written before. In a browser, what waits is the browser's to
+	/// bound.
 	/// </para>
 	/// </summary>
 	void UpdateTexture(Texture texture, TextureRegion region, ReadOnlySpan<byte> texels);

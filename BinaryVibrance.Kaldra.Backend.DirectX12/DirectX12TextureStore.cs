@@ -78,9 +78,28 @@ internal sealed unsafe class DirectX12TextureStore : IDisposable
 		return Keep(texture);
 	}
 
-	/// <summary>Make a texture with nothing in it, and return its handle. D3D12 zeroes a committed resource unless it is asked
-	/// not to, so there is nothing to clear.</summary>
-	public Texture CreateBlank(in TextureDescriptor descriptor) => Keep(MakeResource(descriptor, ResourceStates.PixelShaderResource));
+	/// <summary>Make a texture with nothing in it, and return its handle. D3D12 zeroes new committed memory "almost always",
+	/// which isn't a promise, so every level of it is cleared: only a render target or an unordered-access texture has a clear
+	/// of its own, so zeros are staged once and copied over all of it.</summary>
+	public Texture CreateBlank(in TextureDescriptor descriptor)
+	{
+		var texture = MakeResource(descriptor, ResourceStates.CopyDest);
+		// The largest level's rows are the longest, so what clears it clears the rest
+		var texelBytes = descriptor.Format.BytesPerTexel;
+		var most = Math.Min(descriptor.Height, StagingBlocks<DirectX12StagingBlock>.BlockBytes / PitchOf(descriptor.Width * texelBytes));
+		_uploads.Stage(most * PitchOf(descriptor.Width * texelBytes), out var nothing, out var offset).Clear();
+		// No more is staged until every copy out of it is recorded, so all of them are in the batch that holds it.
+		for (var level = 0; level < descriptor.MipLevels; level++)
+		{
+			var (width, height, depth) = descriptor.SizeAt(level);
+			// A volume has one layer and the rest one slice, so this is every image of the level
+			for (var z = 0; z < depth * descriptor.Layers; z++)
+				for (var row = 0; row < height; row += most)
+					CopyPiece(texture, level, new TextureRegion(0, row, width, Math.Min(most, height - row), z), nothing, offset, PitchOf(width * texelBytes));
+		}
+		Transition(_uploads.Recorder(), texture.Resource, ResourceStates.CopyDest, ResourceStates.PixelShaderResource);
+		return Keep(texture);
+	}
 
 	// A DEFAULT-heap committed texture with the full mip chain. An array's layers and a cube's faces are array slices, and
 	// only the SRV tells them apart; a volume is a resource of its own kind.
@@ -141,21 +160,16 @@ internal sealed unsafe class DirectX12TextureStore : IDisposable
 	// Copy tightly packed texels into part of one level of a texture that is open to copies, a layer or a slice at a time.
 	private void CopyImages(in StoredTexture texture, int level, in TextureRegion region, ReadOnlySpan<byte> texels)
 	{
-		var isVolume = texture.Descriptor.Shape == TextureShape.Volume;
 		var imageBytes = texels.Length / region.Depth;
 		for (var i = 0; i < region.Depth; i++)
-		{
-			var z = region.Z + i;
-			CopyRows(texture, SubresourceOf(texture.Descriptor, level, z), isVolume ? (uint)z : 0, region, texels.Slice(i * imageBytes, imageBytes));
-		}
+			CopyRows(texture, level, region with { Z = region.Z + i, Depth = 1 }, texels.Slice(i * imageBytes, imageBytes));
 	}
 
 	// Copy one image, as many rows at a time as are staged in one piece, each padded to the row pitch D3D12 copies by.
-	private void CopyRows(in StoredTexture texture, uint subresource, uint slice, in TextureRegion region, ReadOnlySpan<byte> texels)
+	private void CopyRows(in StoredTexture texture, int level, in TextureRegion region, ReadOnlySpan<byte> texels)
 	{
-		const int pitchAlignment = 256; // D3D12_TEXTURE_DATA_PITCH_ALIGNMENT
 		var rowBytes = texels.Length / region.Height;
-		var pitch = (rowBytes + pitchAlignment - 1) & ~(pitchAlignment - 1);
+		var pitch = PitchOf(rowBytes);
 		var most = StagingBlocks<DirectX12StagingBlock>.BlockBytes / pitch;
 		for (var row = 0; row < region.Height; row += most)
 		{
@@ -163,29 +177,38 @@ internal sealed unsafe class DirectX12TextureStore : IDisposable
 			var staged = _uploads.Stage(rows * pitch, out var buffer, out var offset);
 			for (var i = 0; i < rows; i++)
 				texels.Slice((row + i) * rowBytes, rowBytes).CopyTo(staged[(i * pitch)..]);
-
-			var to = new TextureCopyLocation
-			{
-				PResource = texture.Resource.Handle,
-				Type = TextureCopyType.SubresourceIndex,
-				Anonymous = new TextureCopyLocationUnion { SubresourceIndex = subresource },
-			};
-			var from = new TextureCopyLocation
-			{
-				PResource = buffer.Handle,
-				Type = TextureCopyType.PlacedFootprint,
-				Anonymous = new TextureCopyLocationUnion
-				{
-					PlacedFootprint = new PlacedSubresourceFootprint
-					{
-						Offset = offset,
-						Footprint = new SubresourceFootprint { Format = texture.Format, Width = (uint)region.Width, Height = (uint)rows, Depth = 1, RowPitch = (uint)pitch },
-					},
-				},
-			};
-			_uploads.Recorder().CopyTextureRegion(&to, (uint)region.X, (uint)(region.Y + row), slice, &from, (Box*)null);
+			CopyPiece(texture, level, region with { Y = region.Y + row, Height = rows }, buffer, offset, pitch);
 		}
 	}
+
+	// Record the copy of one staged piece into the part of one image it fills. A volume's slices are depths in one subresource.
+	private void CopyPiece(in StoredTexture texture, int level, in TextureRegion part, ComPtr<ID3D12Resource> staging, ulong offset, int pitch)
+	{
+		var to = new TextureCopyLocation
+		{
+			PResource = texture.Resource.Handle,
+			Type = TextureCopyType.SubresourceIndex,
+			Anonymous = new TextureCopyLocationUnion { SubresourceIndex = SubresourceOf(texture.Descriptor, level, part.Z) },
+		};
+		var from = new TextureCopyLocation
+		{
+			PResource = staging.Handle,
+			Type = TextureCopyType.PlacedFootprint,
+			Anonymous = new TextureCopyLocationUnion
+			{
+				PlacedFootprint = new PlacedSubresourceFootprint
+				{
+					Offset = offset,
+					Footprint = new SubresourceFootprint { Format = texture.Format, Width = (uint)part.Width, Height = (uint)part.Height, Depth = 1, RowPitch = (uint)pitch },
+				},
+			},
+		};
+		var slice = texture.Descriptor.Shape == TextureShape.Volume ? (uint)part.Z : 0;
+		_uploads.Recorder().CopyTextureRegion(&to, (uint)part.X, (uint)part.Y, slice, &from, (Box*)null);
+	}
+
+	// A row of that many bytes, padded to what D3D12 copies by (D3D12_TEXTURE_DATA_PITCH_ALIGNMENT).
+	private static int PitchOf(int rowBytes) => (rowBytes + 255) & ~255;
 
 	/// <summary>The texture resource a material binding creates an SRV over.</summary>
 	public ComPtr<ID3D12Resource> Resource(int textureId) => _textures[Slot(textureId)].Resource;

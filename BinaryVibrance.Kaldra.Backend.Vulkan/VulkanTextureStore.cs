@@ -3,7 +3,6 @@ using BinaryVibrance.Kaldra.Core.Materials;
 using BinaryVibrance.Kaldra.Graph;
 using Silk.NET.Vulkan;
 using VMASharp;
-using Buffer = Silk.NET.Vulkan.Buffer;
 using VkFormat = Silk.NET.Vulkan.Format;
 
 namespace BinaryVibrance.Kaldra.Backend.Vulkan;

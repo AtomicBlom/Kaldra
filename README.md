@@ -304,7 +304,7 @@ foreach (var sprite in sprites)
 	engine.UpdateTexture(sheet, new TextureRegion(sprite.X, sprite.Y, sprite.Width, sprite.Height), sprite.Decode());
 ```
 
-A region is written the same way at any time, and leaves the rest of the texture as it is. Only a texture without mips takes part of an image: the smaller levels are made from all of it. The texels are taken from the span before the call returns, so one buffer can serve every picture, and however much is written between two frames, only so much of it waits in memory for the GPU at once.
+A region is written the same way at any time, and leaves the rest of the texture as it is. Only a texture without mips takes part of an image: the smaller levels are made from all of it. The texels are taken from the span before the call returns, so one buffer can serve every picture, and however much is written between two frames, the engine keeps only so much of it waiting for the GPU at once. (In a browser, how much waits is up to the browser.)
 
 Two rules keep this honest:
 - **Create, update and release between frames, never inside a pass.** A pass callback runs while the frame's commands are recorded; an upload made there only reaches the GPU ahead of the *next* frame, and a release could free what this frame already draws with. All three throw when called from a pass on the render thread (the `*Async` creators stay callable from other threads at any time). A producer that discovers what it needs while drawing resolves it in a step of its own before `engine.Render` — see `UIPainter.Prepare` below.

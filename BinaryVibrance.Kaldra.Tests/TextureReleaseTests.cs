@@ -295,23 +295,33 @@ public class TextureReleaseTests
 		foreach (var backend in AvailableBackends())
 		{
 			var errors = CaptureErrors(out var restore);
-			byte[] inRegions, whole;
+			byte[] inRegions, inUse, whole;
 			try
 			{
 				using (var scene = new Scene(backend))
 				{
 					var sheet = scene.Engine.CreateTexture(width, bands * bandRows, TextureFormat.Rgba8Unorm);
 					var band = new byte[width * bandRows * 4];
-					var all = new byte[bands * band.Length];
-					for (var i = 0; i < bands; i++)
+					void WriteBands(int firstColour)
 					{
-						MemoryMarshal.Cast<byte, uint>(band).Fill(MemoryMarshal.Read<uint>(BandColour(i)));
-						scene.Engine.UpdateTexture(sheet, new TextureRegion(0, i * bandRows, width, bandRows), band);
-						band.CopyTo(all, i * band.Length);
+						for (var i = 0; i < bands; i++)
+						{
+							MemoryMarshal.Cast<byte, uint>(band).Fill(MemoryMarshal.Read<uint>(BandColour(firstColour + i)));
+							scene.Engine.UpdateTexture(sheet, new TextureRegion(0, i * bandRows, width, bandRows), band);
+						}
 					}
+
+					WriteBands(0);
 					scene.Drawn = sheet;
 					inRegions = scene.Capture();
 
+					// Again in other colours, with frames in flight that sample it
+					WriteBands(3);
+					inUse = scene.Capture();
+
+					var all = new byte[bands * band.Length];
+					for (var i = 0; i < bands; i++)
+						MemoryMarshal.Cast<byte, uint>(all.AsSpan(i * band.Length, band.Length)).Fill(MemoryMarshal.Read<uint>(BandColour(i)));
 					scene.Drawn = scene.Engine.CreateTexture(TextureData.FromRgba8(width, bands * bandRows, all, TextureFormat.Rgba8Unorm, generateMips: false));
 					whole = scene.Capture();
 				}
@@ -326,10 +336,97 @@ public class TextureReleaseTests
 				foreach (var x in (ReadOnlySpan<int>)[0, Scene.Side / 2, Scene.Side - 1])
 				{
 					Scene.TexelAt(inRegions, x, y).ShouldBe(BandColour(y / 2), $"{backend.Name}: the sheet written in regions, at ({x}, {y})");
+					Scene.TexelAt(inUse, x, y).ShouldBe(BandColour(3 + (y / 2)), $"{backend.Name}: the sheet written again while it is drawn, at ({x}, {y})");
 					Scene.TexelAt(whole, x, y).ShouldBe(BandColour(y / 2), $"{backend.Name}: the sheet uploaded whole, at ({x}, {y})");
 				}
 			}
 			errors.ShouldBeEmpty($"{backend.Name}: uploading more than the staging holds should leave the validation layer silent.");
+		}
+	}
+
+	[Test]
+	public void A_blank_texture_is_transparent_whatever_its_memory_held_before()
+	{
+		// Memory a released texture gave back may be handed to the next one with its old texels still in it.
+		const int size = 1024, count = 8;
+		var opaque = Texels(Green, size * size);
+		foreach (var backend in AvailableBackends())
+		{
+			var errors = CaptureErrors(out var restore);
+			var frames = new List<byte[]>();
+			try
+			{
+				using (var scene = new Scene(backend))
+				{
+					scene.Behind = scene.Upload(Red);
+					for (var round = 0; round < 3; round++)
+					{
+						var filled = Enumerable.Range(0, count)
+							.Select(_ => scene.Engine.CreateTexture(TextureData.FromRgba8(size, size, opaque, TextureFormat.Rgba8Unorm, generateMips: false)))
+							.ToArray();
+						scene.Drawn = filled[0];
+						scene.Render(frames: 2);
+						foreach (var texture in filled)
+							scene.Engine.ReleaseTexture(texture);
+						scene.Engine.WaitIdle(); // nothing reads them now, so their memory is free to be used again
+
+						var blank = Enumerable.Range(0, count).Select(_ => scene.Engine.CreateTexture(size, size, TextureFormat.Rgba8Unorm)).ToArray();
+						foreach (var texture in blank)
+						{
+							scene.Drawn = texture;
+							frames.Add(scene.Capture());
+						}
+						foreach (var texture in blank)
+							scene.Engine.ReleaseTexture(texture);
+					}
+				}
+			}
+			finally
+			{
+				restore();
+			}
+
+			for (var i = 0; i < frames.Count; i++)
+			{
+				for (var y = 0; y < Scene.Side; y++)
+				{
+					for (var x = 0; x < Scene.Side; x++)
+						Scene.TexelAt(frames[i], x, y).ShouldBe(Red, $"{backend.Name}: blank texture {i} at ({x}, {y}) should let what is behind it show.");
+				}
+			}
+			errors.ShouldBeEmpty($"{backend.Name}: making blank textures should leave the validation layer silent.");
+		}
+	}
+
+	[Test]
+	public void Regions_written_every_frame_allocate_nothing()
+	{
+		const int WarmupFrames = 20, MeasuredFrames = 30;
+		var sprite = Texels(Green, 31 * 17);
+		// More than a block of staging, so it goes in pieces
+		var band = new byte[2048 * 700 * 4];
+		band.Length.ShouldBeGreaterThan(StagingBlocks<int>.BlockBytes);
+
+		foreach (var backend in AvailableBackends())
+		{
+			using var scene = new Scene(backend);
+			var texture = scene.Engine.CreateTexture(2048, 1024, TextureFormat.Rgba8Unorm);
+			scene.Drawn = texture;
+			void Frame()
+			{
+				for (var i = 0; i < 40; i++)
+					scene.Engine.UpdateTexture(texture, new TextureRegion(i * 31, i, 31, 17), sprite);
+				scene.Engine.UpdateTexture(texture, new TextureRegion(0, 300, 2048, 700), band);
+				scene.Render(frames: 1);
+			}
+
+			for (var i = 0; i < WarmupFrames; i++)
+				Frame();
+			Allocations.ShouldAllocateNothing(() =>
+			{
+				for (var i = 0; i < MeasuredFrames; i++)
+					Frame();
+			}, $"{backend.Name}: writing regions of a texture every frame.");
 		}
 	}
 

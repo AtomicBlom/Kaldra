@@ -12,7 +12,7 @@ namespace BinaryVibrance.Kaldra.Backend.Metal;
 /// 1-based and never reused, so <c>default(Texture)</c> and a released texture's stale handle both fail rather than naming
 /// another texture.
 /// </summary>
-internal sealed class MetalTextureStore(MtlDevice device) : IDisposable
+internal sealed class MetalTextureStore(MtlDevice device, MetalUploadBatch uploads) : IDisposable
 {
 	// How much of a blank texture is cleared at a time.
 	private const int ClearedBytes = 1 << 20;
@@ -137,34 +137,24 @@ internal sealed class MetalTextureStore(MtlDevice device) : IDisposable
 	public void FrameSubmitted() => _seen = _textures.Count;
 
 	/// <summary>
-	/// Write part of a level at once, if no frame submitted could sample the texture. Otherwise it has to wait its turn on the
-	/// GPU's timeline (<see cref="EncodeWrite"/>).
+	/// Write part of a level: at once if no frame submitted could sample the texture, and otherwise as blits in the upload
+	/// batch, which the GPU runs after those frames and before the next.
 	/// </summary>
-	/// <returns>Whether it was written.</returns>
-	public bool TryWriteNow(int textureId, int level, in TextureRegion region, ReadOnlySpan<byte> texels)
+	public void Write(int textureId, int level, in TextureRegion region, ReadOnlySpan<byte> texels)
 	{
 		var texture = _textures[Slot(textureId)];
 		if (textureId <= _seen)
-			return false;
-		Replace(texture, level, region, texels);
-		return true;
-	}
-
-	/// <summary>Whether <paramref name="textureId"/> names a texture that has not been released.</summary>
-	public bool IsLive(int textureId) => textureId >= 1 && textureId <= _textures.Count && !_textures[textureId - 1].Released;
-
-	/// <summary>
-	/// Copy part of a level from <paramref name="buffer"/> at <paramref name="offset"/> into the texture, on the GPU's
-	/// timeline: the blit is ordered after the frames already submitted that sample it, and before the passes after it.
-	/// </summary>
-	public void EncodeWrite(MtlBlitEncoder blit, int textureId, int level, in TextureRegion region, nint buffer, int offset)
-	{
-		var texture = _textures[Slot(textureId)];
-		var rowBytes = region.Width * texture.Descriptor.Format.BytesPerTexel;
-		for (var i = 0; i < region.Depth; i++)
 		{
-			var (slice, z) = PlaceOf(texture.Descriptor, region.Z + i);
-			blit.CopyToTexture(buffer, offset + i * rowBytes * region.Height, rowBytes, region, texture.Texture.Handle, slice, z, level);
+			var imageBytes = texels.Length / region.Depth;
+			for (var i = 0; i < region.Depth; i++)
+			{
+				var (slice, z) = PlaceOf(texture.Descriptor, region.Z + i);
+				uploads.Write(texture.Texture, level, slice, z, region, texels.Slice(i * imageBytes, imageBytes));
+			}
+		}
+		else
+		{
+			Replace(texture, level, region, texels);
 		}
 	}
 
