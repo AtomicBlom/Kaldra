@@ -201,4 +201,62 @@ public class MaterialContractTests
 		Should.Throw<TechniqueMismatchException>(() => store.ValidateAgainst(untyped, "shadowed"))
 			.Message.ShouldContain(".Samples");
 	}
+
+	// A technique whose shader declares these samplers, in slot order
+	private static void Register(MaterialStore store, string technique, params (string Name, string Dimension)[] samplers) =>
+		store.RegisterTechnique(technique, new MaterialLayout(samplers.Length, 0),
+			[.. samplers.Select((s, i) => new ShaderBinding(s.Name, i, ShaderBindingKind.SampledTexture, Dimension: s.Dimension))]);
+
+	private static Texture Array(int id) => new(id, TextureDescriptor.Array(16, 16, 6, TextureFormat.Rgba8Srgb));
+
+	[Test]
+	public void A_texture_of_another_shape_than_its_sampler_is_refused_naming_both()
+	{
+		var store = new MaterialStore();
+		Register(store, "tiles", ("ground", "2DArray"), ("light", "2D"));
+
+		Should.NotThrow(() => store.Create("tiles", [Array(1), Tex(2)], default));
+		var refused = Should.Throw<TechniqueMismatchException>(() => store.Create("tiles", [Array(1), Array(5)], default));
+		refused.Technique.ShouldBe("tiles");
+		refused.Message.ShouldContain("'light' as Sampler2D");
+		refused.Message.ShouldContain("texture 5, the material's texture 1, is an array of 6 layer(s)");
+		refused.Message.ShouldContain("Declare it Sampler2DArray");
+		// Each one in the other's place
+		Should.Throw<TechniqueMismatchException>(() => store.Create("tiles", [Tex(2), Array(1)], default)).Message.ShouldContain("'ground' as Sampler2DArray");
+	}
+
+	[Test]
+	public void A_shape_is_checked_whichever_of_the_two_comes_second()
+	{
+		// The technique after the material, as a hot reload that turns a Sampler2D into a Sampler2DArray is
+		var store = new MaterialStore();
+		Register(store, "tiles", ("ground", "2D"));
+		store.Create("tiles", [Tex(1)], default);
+		Should.Throw<TechniqueMismatchException>(() => Register(store, "tiles", ("ground", "2DArray"))).Message.ShouldContain("'ground' as Sampler2DArray");
+
+		// And a material made for no technique, at its first draw with one
+		var other = new MaterialStore();
+		Register(other, "tiles", ("ground", "2DArray"));
+		Should.Throw<TechniqueMismatchException>(() => other.ValidateAgainst(other.Create([Tex(1)]), "tiles"));
+		Should.NotThrow(() => other.ValidateAgainst(other.Create([Array(1)]), "tiles"));
+	}
+
+	[Test]
+	public void An_array_of_six_does_not_pass_for_a_cube()
+	{
+		var store = new MaterialStore();
+		Register(store, "sky", ("sky", "Cube"));
+
+		Should.Throw<TechniqueMismatchException>(() => store.Create("sky", [Array(1)], default));
+		Should.NotThrow(() => store.Create("sky", [new Texture(1, TextureDescriptor.Cube(16, TextureFormat.Rgba8Srgb))], default));
+	}
+
+	[Test]
+	public void Textures_past_the_technique_s_samplers_are_any_shape()
+	{
+		var store = new MaterialStore();
+		Register(store, "depthonly", ("cutout", "2D"));
+
+		Should.NotThrow(() => store.Create("depthonly", [Tex(1), Array(2)], default));
+	}
 }

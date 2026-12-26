@@ -406,4 +406,61 @@ public class RecordValidationTests
 		Should.Throw<TechniqueMismatchException>(() =>
 			validator.PushFits("bare", RecordValidator.UnknownUniformSlotBytes + sizeof(float), routesToUniform: true, 0, 0));
 	}
+
+	private static TechniqueRegistry Sampling(string technique, string dimension) =>
+		RegistryWith(technique, new TechniqueDescriptor(technique), new TechniqueShape(new MaterialLayout(1, 0), [], ScalarPushBytes: 0, ListPushBytes: 0,
+			Samplers: [new ShaderBinding("picture", 0, ShaderBindingKind.SampledTexture, Dimension: dimension)]));
+
+	[Test]
+	public void A_target_sampled_as_another_shape_throws_with_validation_off_too()
+	{
+		var (pass, declared, _) = SamplingPass();
+		foreach (var enabled in (ReadOnlySpan<bool>)[true, false])
+		{
+			foreach (var dimension in (ReadOnlySpan<string>)["2DArray", "3D", "Cube"])
+			{
+				var validator = ValidatorOn(pass, Sampling("t", dimension), enabled);
+				PassBindingException[] refused =
+				[
+					Should.Throw<PassBindingException>(() => validator.FullScreen("t", [declared])),
+					Should.Throw<PassBindingException>(() => validator.Dispatch("t", [declared], [])),
+					Should.Throw<PassBindingException>(() => validator.Draw(new DrawCall { Technique = "t", VertexCount = 3, Sampled = [declared] })),
+				];
+				foreach (var one in refused)
+				{
+					one.Resource.ShouldBe("declared");
+					one.Message.ShouldContain($"'picture' as Sampler{dimension}");
+					one.Message.ShouldContain("a flat target");
+				}
+			}
+
+			var flat = ValidatorOn(pass, Sampling("t", "2D"), enabled);
+			Should.NotThrow(() => flat.FullScreen("t", [declared]));
+			Should.NotThrow(() => flat.Dispatch("t", [declared], []));
+			Should.NotThrow(() => flat.Draw(new DrawCall { Technique = "t", VertexCount = 3, Sampled = [declared] }));
+		}
+	}
+
+	[Test]
+	public void A_draw_list_takes_flat_textures_only()
+	{
+		var (pass, _, _) = SamplingPass();
+		var validator = ValidatorOn(pass, Sampling("ui", "2D"), enabled: false);
+		Texture[] others =
+		[
+			new(2, TextureDescriptor.Array(8, 8, 4, TextureFormat.Rgba8Srgb)), new(3, TextureDescriptor.Cube(8, TextureFormat.Rgba8Srgb)),
+			new(4, TextureDescriptor.Volume(8, 8, 4, TextureFormat.Rgba8Srgb)),
+		];
+
+		Should.NotThrow(() => validator.DrawList("ui", DrawListIdentity.Transient, [new Texture(1, 8, 8)]));
+		foreach (var other in others)
+		{
+			Should.Throw<InvalidDrawCallException>(() => validator.DrawList("ui", DrawListIdentity.Transient, [new Texture(1, 8, 8), other]))
+				.Message.ShouldContain($"texture {other.Id}, which is {SampledShapes.Describe(other)}");
+		}
+
+		// And a list technique whose own sampler is an array has nothing to be given
+		var arrays = ValidatorOn(pass, Sampling("ui", "2DArray"), enabled: false);
+		Should.Throw<TechniqueMismatchException>(() => arrays.DrawList("ui", DrawListIdentity.Transient, [new Texture(1, 8, 8)])).Message.ShouldContain("'picture' as Sampler2DArray");
+	}
 }
