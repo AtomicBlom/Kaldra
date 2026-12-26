@@ -112,7 +112,7 @@ Uploaded cubes were refused here for want of the same thing. A cube is six layer
 
 ## What is left out
 
-- **Arrays and volumes as render targets, or written by compute.** Those need an axis on `ResourceHandle` and `Domain` and, for arrays, barriers per layer: [subresource-state.md](subresource-state.md) and `Planning.md` §5.1 ②. `TextureShape` is meant to be the word that work uses too.
+- **Arrays and volumes as render targets, or written by compute.** Those need an axis on `ResourceHandle` and `Domain` and, for arrays, barriers per layer: [subresource-state.md](subresource-state.md) and `Planning.md` §5.1 ②. `TextureShape` is meant to be the word that work uses too. [Issue 200](https://github.com/AtomicBlom/Kaldra/issues/200).
 - **An uploaded texture beside a graph's targets in one draw.** A draw takes its textures from a material or from the graph, never both, whatever their shape. So a pass over the finished frame can't grade it by an uploaded table; a material can grade its own colour. Volumes make that worth changing, but it is a change to how every draw binds, not to textures.
 - **Cube arrays, 1D textures and compressed formats.**
 - **Arrays in the UI's draw lists**, as above.
