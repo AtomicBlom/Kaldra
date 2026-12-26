@@ -88,7 +88,12 @@ public abstract class EngineBase : IEngine
 	/// <summary>Total GPU time for the most recent completed frame, in milliseconds (0 when timing is disabled).</summary>
 	public double LastFrameGpuMilliseconds { get; private set; }
 
-	/// <summary>What the next presented frame is to be captured to, or null. A backend's frame loop reads and clears it.</summary>
+	/// <summary>
+	/// What the next presented frame is to be captured to, or null. A backend asks for it with <see cref="TakeCapture"/>,
+	/// and it stays until <see cref="DeliverCapture"/> or <see cref="DropCapture"/>, so an abandoned frame leaves it to the
+	/// next. A backend that gets the pixels only frames later takes it out with the copy, so the app can ask for another
+	/// meanwhile, and puts it back if that frame is abandoned.
+	/// </summary>
 	protected CaptureRequest? Capture { get; set; }
 
 	private readonly Action<string, TechniqueDescriptor> _defineTechniqueDelegate;
@@ -121,11 +126,7 @@ public abstract class EngineBase : IEngine
 	public void RequestCapture(string path) => Capture = new CaptureRequest(path);
 
 	/// <inheritdoc/>
-	public void RequestCapture(Action<CapturedFrame> taken)
-	{
-		ArgumentNullException.ThrowIfNull(taken);
-		Capture = new CaptureRequest(taken);
-	}
+	public void RequestCapture(Action<CapturedFrame> taken) => Capture = new CaptureRequest(taken);
 
 	/// <summary>
 	/// The capture this frame should take, or null — dropping the request, with a warning naming the format, when the
@@ -153,13 +154,27 @@ public abstract class EngineBase : IEngine
 			KaldraLog.Warning($"capture skipped: present format {presentFormat} is HDR, which an 8-bit PNG would clip; capture it to a .exr path instead.");
 		else
 			return request;
-		Capture = null;
+		DropCapture(request);
 		return null;
+	}
+
+	/// <summary>
+	/// Take <paramref name="request"/> back, as it was delivered or can't be. One the app has made since stays, for the next
+	/// frame.
+	/// </summary>
+	protected void DropCapture(CaptureRequest request)
+	{
+		if (ReferenceEquals(Capture, request))
+			Capture = null;
 	}
 
 	/// <summary>
 	/// Give a frame a backend has copied out to what asked for it: its file is written now, and the app is called once the
 	/// frame is over, when it can call the engine as freely as between any two frames.
+	/// <para>
+	/// A backend calls this last, with the frame presented and its own state moved on to the next: a file that can't be
+	/// written throws from here, and nothing that follows may fail and keep the app from its frame.
+	/// </para>
 	/// </summary>
 	/// <param name="request">What asked, from <see cref="TakeCapture"/>.</param>
 	/// <param name="layout">How the pixels lie in <paramref name="pixels"/>.</param>
@@ -169,6 +184,7 @@ public abstract class EngineBase : IEngine
 	/// <param name="rowPitch">The bytes from one row's start to the next's (at least a row's pixels).</param>
 	protected void DeliverCapture(CaptureRequest request, CaptureLayout layout, int width, int height, ReadOnlySpan<byte> pixels, int rowPitch)
 	{
+		DropCapture(request); // first, so a file that can't be written fails this frame and not every one after it
 		if (request.Path is { } path)
 			CaptureWriter.Write(path, layout, width, height, pixels, rowPitch);
 		else

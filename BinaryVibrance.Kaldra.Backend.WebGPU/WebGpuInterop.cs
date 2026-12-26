@@ -92,6 +92,11 @@ internal static partial class WebGpuInterop
 	[JSImport("tryFetchReadback", Module)]
 	public static partial bool TryFetchReadback(int slot, [JSMarshalAs<JSType.MemoryView>] Span<byte> destination);
 
+	/// <summary>Whether the slot's mapAsync was refused (its reason is among <see cref="TakeErrors"/>'s), so
+	/// <see cref="TryFetchReadback"/> never returns true for it.</summary>
+	[JSImport("readbackFailed", Module)]
+	public static partial bool ReadbackFailed(int slot);
+
 	/// <summary>Trigger a browser download of a captured frame's PNG bytes under <paramref name="fileName"/>.</summary>
 	[JSImport("downloadCapture", Module)]
 	public static partial void DownloadCapture(string fileName, [JSMarshalAs<JSType.MemoryView>] Span<byte> png);

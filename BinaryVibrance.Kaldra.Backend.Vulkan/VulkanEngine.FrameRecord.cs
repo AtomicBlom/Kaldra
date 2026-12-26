@@ -68,20 +68,30 @@ internal sealed unsafe partial class VulkanEngine
 
 		RecordCommandBuffer(capture is null ? 0 : captureSize, deltaSeconds);
 
-		if (capture is not null)
+		if (capture is null)
 		{
-			_vk.WaitForFences(_ctx.Device, 1, in _inFlight[_currentFrame], true, ulong.MaxValue);
-			try
-			{
-				WriteCapture(_captureAllocation!, captureSize, _presentTarget.Extent.Width, _presentTarget.Extent.Height, captureLayout!.Value, capture);
-			}
-			finally
-			{
-				FreeCaptureStaging();
-			}
-			Capture = null;
+			PresentFrame();
+			return;
 		}
 
+		_vk.WaitForFences(_ctx.Device, 1, in _inFlight[_currentFrame], true, ulong.MaxValue);
+		var captured = _presentTarget.Extent; // presenting may rebuild the target at another size
+		try
+		{
+			// Presented first: a capture that fails to write then costs its file, and not the swapchain image as well.
+			PresentFrame();
+			WriteCapture(_captureAllocation!, captureSize, captured.Width, captured.Height, captureLayout!.Value, capture);
+		}
+		finally
+		{
+			FreeCaptureStaging();
+		}
+	}
+
+	// Hand the submitted frame to the presentation engine, rebuild the present target if it no longer fits, and move on to
+	// the next slot.
+	private void PresentFrame()
+	{
 		if (_offscreen)
 		{
 			if (_framebufferResized)

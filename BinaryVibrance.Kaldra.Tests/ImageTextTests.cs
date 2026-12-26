@@ -7,11 +7,9 @@ using BinaryVibrance.Kaldra.Graph;
 namespace BinaryVibrance.Kaldra.Tests;
 
 /// <summary>
-/// The text kept in a picture's file (<see cref="ImageText"/>), in a PNG and in an OpenEXR file: any language comes
-/// back as it
-/// was written, the picture is the same with it or without, and a keyword the format has no room for is refused rather
-/// than
-/// written wrong.
+/// The text kept in a picture's file (<see cref="ImageText"/>), in a PNG and in an OpenEXR file: any language comes back as
+/// it was written, the picture is the same with it or without, and a keyword the format has no room for is refused rather
+/// than written wrong.
 /// </summary>
 public class ImageTextTests
 {
@@ -32,6 +30,21 @@ public class ImageTextTests
 
 		read.Select(t => t.Text).ShouldBe(texts);
 		read.Select(t => t.Chunk).ShouldBe(["tEXt", "tEXt", "iTXt", "tEXt"]);
+	}
+
+	[Test]
+	[Arguments("\u007F")]
+	[Arguments("\u0085")]
+	[Arguments("\r")]
+	[Arguments("\t")]
+	public void A_control_character_takes_the_chunk_that_defines_it(string control)
+	{
+		var text = new ImageText("Comment", $"one{control}two");
+
+		var read = PngReader.Texts(Write([text])).ShouldHaveSingleItem();
+
+		read.Text.ShouldBe(text);
+		read.Chunk.ShouldBe("iTXt");
 	}
 
 	[Test]
@@ -73,6 +86,33 @@ public class ImageTextTests
 	}
 
 	[Test]
+	public void A_keyword_refused_leaves_the_file_there_was()
+	{
+		var path = Path.Combine(Path.GetTempPath(), $"kaldra-text-{Guid.NewGuid():N}");
+		try
+		{
+			File.WriteAllText(path, "an earlier picture");
+			Should.Throw<ArgumentException>(() => PngWriter.WriteRgba(path, 2, 1, TwoPixels, new ImageText("", "text")));
+			Should.Throw<ArgumentException>(() => ExrWriter.WriteRgba(path, 1, 1, new Half[4], 80f, new ImageText("", "text")));
+			File.ReadAllText(path).ShouldBe("an earlier picture");
+		}
+		finally
+		{
+			File.Delete(path);
+		}
+	}
+
+	[Test]
+	public void A_frame_of_another_format_is_refused_rather_than_misread()
+	{
+		using var file = new MemoryStream();
+		var frame = new CapturedFrame(1, 1, Format.Rgba32F, new byte[16]);
+		Should.Throw<ArgumentException>(() => CaptureWriter.Write(file, exr: false, frame));
+		Should.Throw<ArgumentException>(() => CaptureWriter.Write(file, exr: true, frame));
+		file.Length.ShouldBe(0);
+	}
+
+	[Test]
 	public void An_exr_keeps_its_text_as_attributes_and_its_highlights()
 	{
 		var pixels = MemoryMarshal.AsBytes<Half>([(Half)4f, (Half)0.5f, (Half)0f, (Half)1f]).ToArray();
@@ -104,6 +144,10 @@ public class ImageTextTests
 	[Test]
 	[Arguments("")]
 	[Arguments("whiteLuminance")]
+	[Arguments("type")]
+	[Arguments("version")]
+	[Arguments("tiles")]
+	[Arguments("chunkCount")]
 	[Arguments("a name of more than 31 characters")]
 	public void A_keyword_an_exr_cannot_hold_is_refused_before_anything_is_written(string keyword)
 	{

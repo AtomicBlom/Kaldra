@@ -53,10 +53,18 @@ public static class CaptureWriter
 	/// <param name="exr">Whether to write OpenEXR rather than PNG, which an HDR frame is refused.</param>
 	/// <param name="frame">The frame.</param>
 	/// <param name="texts">The text to keep; the formats differ in the keywords they take and name (<see cref="ImageText"/>).</param>
-	/// <exception cref="ArgumentException">A text is one the format can't hold.</exception>
+	/// <exception cref="ArgumentException">
+	/// A text is one the format can't hold, or the frame is in neither of the formats <see cref="CapturedFrame.Format"/> names.
+	/// </exception>
+	/// <exception cref="InvalidOperationException">The frame is an HDR one, and <paramref name="exr"/> is false.</exception>
 	public static void Write(Stream stream, bool exr, CapturedFrame frame, params ReadOnlySpan<ImageText> texts)
 	{
-		var layout = frame.Format == Format.Rgba16F ? CaptureLayout.Rgba16Float : CaptureLayout.Rgba8;
+		var layout = frame.Format switch
+		{
+			Format.Rgba8Srgb => CaptureLayout.Rgba8,
+			Format.Rgba16F => CaptureLayout.Rgba16Float,
+			_ => throw new ArgumentException($"A captured frame is {nameof(Format.Rgba8Srgb)} or {nameof(Format.Rgba16F)}, and this one is {frame.Format}.", nameof(frame)),
+		};
 		Write(stream, exr, layout, frame.Width, frame.Height, frame.Pixels.Span, frame.Width * BytesPerPixel(layout), texts);
 	}
 

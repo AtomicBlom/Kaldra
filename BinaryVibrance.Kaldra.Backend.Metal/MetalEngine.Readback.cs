@@ -126,7 +126,7 @@ internal sealed partial class MetalEngine
 		{
 			ReleaseCaptureBuffer();
 			_capture = null;
-			Capture = null;
+			DropCapture(request);
 		}
 	}
 

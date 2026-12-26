@@ -15,10 +15,18 @@ public sealed class CaptureRequest
 	public Action<CapturedFrame>? Taken { get; }
 
 	/// <summary>A capture to the file at <paramref name="path"/>, whose extension picks its format.</summary>
-	public CaptureRequest(string path) => Path = path;
+	public CaptureRequest(string path)
+	{
+		ArgumentNullException.ThrowIfNull(path);
+		Path = path;
+	}
 
 	/// <summary>A capture whose pixels go to <paramref name="taken"/>.</summary>
-	public CaptureRequest(Action<CapturedFrame> taken) => Taken = taken;
+	public CaptureRequest(Action<CapturedFrame> taken)
+	{
+		ArgumentNullException.ThrowIfNull(taken);
+		Taken = taken;
+	}
 
 	/// <summary>Whether a frame laid out as <paramref name="layout"/> can be given to what asked for it.</summary>
 	public bool Accepts(CaptureLayout layout) => Path is null || CaptureWriter.CanWrite(layout, Path);

@@ -21,6 +21,7 @@ public static class PngWriter
 	/// <exception cref="ArgumentException">A text's keyword or text is one a PNG can't hold.</exception>
 	public static void WriteRgba(string path, int width, int height, ReadOnlySpan<byte> rgba, params ReadOnlySpan<ImageText> texts)
 	{
+		Validate(texts); // before the file is made, which empties one already there
 		using var stream = File.Create(path);
 		WriteRgba(stream, width, height, rgba, texts);
 	}
@@ -30,8 +31,7 @@ public static class PngWriter
 	/// <exception cref="ArgumentException">A text's keyword or text is one a PNG can't hold.</exception>
 	public static void WriteRgba(Stream stream, int width, int height, ReadOnlySpan<byte> rgba, params ReadOnlySpan<ImageText> texts)
 	{
-		foreach (ref readonly var text in texts)
-			Validate(in text);
+		Validate(texts);
 
 		stream.Write(Signature);
 
@@ -67,6 +67,12 @@ public static class PngWriter
 		WriteChunk(stream, "IEND"u8, []);
 	}
 
+	private static void Validate(ReadOnlySpan<ImageText> texts)
+	{
+		foreach (ref readonly var text in texts)
+			Validate(in text);
+	}
+
 	private static void Validate(in ImageText text)
 	{
 		var keyword = text.Keyword;
@@ -84,11 +90,14 @@ public static class PngWriter
 			throw new ArgumentException($"The PNG text '{keyword}' holds a null character, which would end it there.", nameof(text));
 	}
 
-	// Latin-1 text goes in a tEXt chunk, which more tools read, and any other in an iTXt, which is UTF-8.
+	// Printable Latin-1 text goes in a tEXt chunk, which more tools read, and any other in an iTXt, which is UTF-8. A tEXt
+	// gives no meaning to a control character but the line feed.
 	private static void WriteText(Stream stream, in ImageText text)
 	{
 		var keyword = Encoding.Latin1.GetBytes(text.Keyword);
-		var isLatin1 = !text.Text.AsSpan().ContainsAnyExceptInRange('\0', '\u00FF');
+		var isLatin1 = true;
+		foreach (var c in text.Text)
+			isLatin1 &= c is '\n' or (>= ' ' and <= '~') or (>= '\u00A0' and <= '\u00FF');
 		// An iTXt has more between the keyword and the text: not compressed (two bytes), then no language and no
 		// translated keyword, each an empty string with its null
 		ReadOnlySpan<byte> separator = isLatin1 ? [0] : [0, 0, 0, 0, 0];
