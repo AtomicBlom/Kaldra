@@ -15,7 +15,10 @@
 
 ```csharp
 // Load a texture (all mips built on CPU)
-TextureData tex = ImageLoader.Load("albedo.png");
+TextureData tex = ImageLoader.Load("albedo.png", TextureFormat.Rgba8Srgb);
+
+// Images of one size as an array texture, a file to a layer
+TextureData tiles = ImageLoader.LoadLayers(["grass.png", "sand.png", "water.png"], TextureFormat.Rgba8Srgb);
 
 // Load a glTF scene
 GltfModel model = GltfLoader.Load("character.glb");
