@@ -95,7 +95,9 @@ Everything lands in **set 0**, and `VulkanTechnique.CreateSetLayout` builds one 
 
 ## 4. DirectX 12: a root signature at reflected registers
 
-The root signature is, in order: an optional 32-bit root-constants block, then one root CBV per reflected constant buffer, then an optional SRV descriptor table with a static sampler per sampled input, then any storage-buffer root SRVs (a compute technique's read-write storage goes in a UAV table, or a root UAV for a raw buffer). Each is built at the register the DXIL sidecar gives its parameter (`DirectX12Registers`), one descriptor range per texture, so the registers need not be contiguous.
+The root signature is, in order: an optional 32-bit root-constants block, then one root CBV per reflected constant buffer, then an optional SRV descriptor table and a sampler table, each with a range per sampled input, then any storage-buffer root SRVs (a compute technique's read-write storage goes in a UAV table, or a root UAV for a raw buffer). Each is built at the register the DXIL sidecar gives its parameter (`DirectX12Registers`), one descriptor range per texture, so the registers need not be contiguous.
+
+The sampler table is the same for every technique: it starts at one small heap of every sampler a technique can ask for (`DirectX12SamplerHeap`), and each range names its sampler's place there. There are no static samplers. NVIDIA's driver keeps those in a compiled pipeline as their places among the static samplers the process has made, so a pipeline from the persistent cache would read through another technique's.
 
 The root-constants block is the shader's `KALDRA_PUSH_CONSTANT` block, which D3D lays out as an ordinary constant buffer in declaration order: the backend finds it as the one constant buffer the SPIR-V sidecar doesn't list as a descriptor. A technique with root constants and no push block puts them after the shader's last constant buffer, where they overlap nothing.
 

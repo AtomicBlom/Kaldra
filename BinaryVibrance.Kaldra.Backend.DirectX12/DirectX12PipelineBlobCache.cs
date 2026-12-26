@@ -14,6 +14,11 @@ namespace BinaryVibrance.Kaldra.Backend.DirectX12;
 /// computes — a SHA-256 over the DXIL and every PSO-affecting field — plus the exact target formats, so a blob can
 /// only ever be offered back for the pipeline it came from.
 /// <para>
+/// <b>A blob must hold nothing of the run that made it.</b> A driver can keep a pipeline's static samplers as their places
+/// among those the process has made, which another run makes in another order; so a root signature here has none, and its
+/// samplers come from <see cref="DirectX12SamplerHeap"/>.
+/// </para>
+/// <para>
 /// <b>Never fatal.</b> A blob is a hint. A stale one — different driver, different adapter, a D3D12 runtime update —
 /// makes <c>CreateGraphicsPipelineState</c> fail, and the caller simply compiles instead; nothing is reported per
 /// blob because a driver update legitimately invalidates every one of them at once. A file that cannot be read or
