@@ -18,6 +18,8 @@ struct VsOut
 	nointerpolation float2 look : TEXCOORD2;
 };
 
+// Inlined, because a vertex input struct passed to a function comes out as invalid WGSL
+[ForceInline]
 VsOut placeQuad(float2 corner, Quad quad)
 {
 	VsOut output;

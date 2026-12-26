@@ -39,6 +39,8 @@ There are three ways, and each works for every shape.
 
 **Whole**, from `TextureData`. An array is made of images (`TextureData.FromLayers(images)`), because images are what people have: each is an ordinary flat `TextureData`, from a file or from code, and the array takes their levels as they are. A sheet is cut into cells by `TextureData.FromSheet(sheet, cellWidth, cellHeight, …)`. A volume is `FromVolume`, a cube is `FromCubeFaces`.
 
+From files, `ImageLoader.LoadLayers(paths, format)` decodes one to a layer. It takes the paths and not a folder, because the order is what numbers the layers, and a folder's order (`tile10` before `tile2`, or whatever the disk returns) would renumber an app's tiles when a file was added. A sheet needs nothing of its own there: it is `FromSheet` of an image loaded as any other.
+
 **Blank**, from a descriptor alone, every channel 0. This is the way to fill something big: an array of 2,000 tiles never has to exist whole in the app's memory.
 
 **In part**, with `UpdateTexture`. A `TextureRegion` is a box: a rectangle, plus the first layer (or face, or slice) as `Z` and how many as `Depth`. It has defaults of 0 and 1, so a rectangle of a flat texture is written as it was. The texels are packed rows, then images, first to last. `UpdateTexture(texture, layer, texels)` is short for one whole layer, the commonest case.
@@ -111,6 +113,7 @@ Uploaded cubes were refused here for want of the same thing. A cube is six layer
 ## What is left out
 
 - **Arrays and volumes as render targets, or written by compute.** Those need an axis on `ResourceHandle` and `Domain` and, for arrays, barriers per layer: [subresource-state.md](subresource-state.md) and `Planning.md` §5.1 ②. `TextureShape` is meant to be the word that work uses too.
+- **An uploaded texture beside a graph's targets in one draw.** A draw takes its textures from a material or from the graph, never both, whatever their shape. So a pass over the finished frame can't grade it by an uploaded table; a material can grade its own colour. Volumes make that worth changing, but it is a change to how every draw binds, not to textures.
 - **Cube arrays, 1D textures and compressed formats.**
 - **Arrays in the UI's draw lists**, as above.
 - **Reading a texture's size in a shader.** `GetDimensions` on a combined `Sampler2DArray` compiles to wrong code for WebGPU and Metal in the Slang version in use. Pass the count in a constant instead.
