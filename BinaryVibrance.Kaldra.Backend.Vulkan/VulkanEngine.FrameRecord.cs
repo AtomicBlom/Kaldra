@@ -59,27 +59,27 @@ internal sealed unsafe partial class VulkanEngine
 		}
 
 		var captureLayout = CaptureLayoutOf();
-		var capturePath = TakeCapturePath(captureLayout, _presentTarget.ImageFormat);
+		var capture = TakeCapture(captureLayout, _presentTarget.ImageFormat);
 		var captureSize = (ulong)_presentTarget.Extent.Width * _presentTarget.Extent.Height * (ulong)CaptureWriter.BytesPerPixel(captureLayout ?? CaptureLayout.Rgba8);
 
 		// This frame slot's prior work is done (fence waited), so its descriptor sets are idle: recycle them.
 		_descriptors.BeginFrame(_currentFrame);
 		_transients!.SetBackbuffer(_currentFrame, _presentTarget.Images[_imageIndex], _presentTarget.ImageViews[_imageIndex], _presentTarget.Extent);
 
-		RecordCommandBuffer(capturePath is null ? 0 : captureSize, deltaSeconds);
+		RecordCommandBuffer(capture is null ? 0 : captureSize, deltaSeconds);
 
-		if (capturePath is not null)
+		if (capture is not null)
 		{
 			_vk.WaitForFences(_ctx.Device, 1, in _inFlight[_currentFrame], true, ulong.MaxValue);
 			try
 			{
-				WriteCapture(_captureAllocation!, captureSize, _presentTarget.Extent.Width, _presentTarget.Extent.Height, captureLayout!.Value, capturePath);
+				WriteCapture(_captureAllocation!, captureSize, _presentTarget.Extent.Width, _presentTarget.Extent.Height, captureLayout!.Value, capture);
 			}
 			finally
 			{
 				FreeCaptureStaging();
 			}
-			CapturePath = null;
+			Capture = null;
 		}
 
 		if (_offscreen)
@@ -200,7 +200,7 @@ internal sealed unsafe partial class VulkanEngine
 		foreach (var (id, state) in _frameStartState)
 			_persistentState.Add(id, state);
 
-		// CapturePath still holds the request, so the next frame takes the capture.
+		// Capture still holds the request, so the next frame takes it.
 		FreeCaptureStaging();
 	}
 

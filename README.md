@@ -23,7 +23,7 @@ You declare *what* each render pass reads and writes; Kaldra derives ordering, b
 
 **Lighting & shadows** — deferred G-buffer + multi-light lighting; forward alpha-blend transparency; single shadow map **and** cascaded shadow maps (per-pixel cascade selection); omnidirectional (point-light) shadows through cube depth targets — `Domain.DepthCube`, rendered a face per pass and sampled whole by direction (`SamplerCube` or `SamplerCubeShadow`), with `CubeFaceProjection` building the six face matrices and the depth a shader compares against; SSAO + blur; tangent-space normal mapping.
 
-**Post & HDR** — bloom pyramid (Karis-averaged downsample, tent upsample); auto-exposure (cross-frame `Persistent` + compute) + tonemap; HDR (scRGB) display output, captured with `IEngine.RequestCapture("frame.exr")` to a half-float OpenEXR file that keeps its highlights (a `.png` path writes 8-bit SDR); JFA world-space outlines + GPU→CPU cursor picking.
+**Post & HDR** — bloom pyramid (Karis-averaged downsample, tent upsample); auto-exposure (cross-frame `Persistent` + compute) + tonemap; HDR (scRGB) display output, captured with `IEngine.RequestCapture("frame.exr")` to a half-float OpenEXR file that keeps its highlights (a `.png` path writes 8-bit SDR, and a callback instead of a path hands the app the pixels, to show or to write out itself, to either format, with text kept in the file); JFA world-space outlines + GPU→CPU cursor picking.
 
 **Temporal** — `g.History` gives a pass last frame's image to sample while it writes this frame's, from raster or compute, with nothing copied: what temporal accumulation and temporal antialiasing build on.
 

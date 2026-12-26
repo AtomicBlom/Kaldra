@@ -3,7 +3,7 @@ namespace BinaryVibrance.Kaldra.Core.Hosting;
 /// <summary>
 /// An offscreen render target request: pass to <see cref="IRenderBackend.Create"/> in place of a window surface
 /// to bring an engine up with no window/surface, rendering into a readable owned image instead of a swapchain
-/// (for CI screenshot regression, off-screen tooling, and software-rasterizer runs). <see cref="IEngine.RequestCapture"/>
+/// (for CI screenshot regression, off-screen tooling, and software-rasterizer runs). <see cref="IEngine.RequestCapture(string)"/>
 /// extracts its pixels exactly as it does for a windowed frame.
 /// </summary>
 public sealed class OffscreenSurface

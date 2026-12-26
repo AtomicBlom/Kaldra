@@ -437,6 +437,7 @@ engine.WaitIdle();
 
 `Backends.Available` lists what the SDK registered; pick one by `Name` to capture on a particular backend. Then
 `Engine.RequestCapture(path)` in `BeforeRender` writes that frame as a PNG; a hand-written PNG encoder can go.
+To have the pixels instead, pass `RequestCapture` a method that takes a `CapturedFrame`.
 
 GL code could render several views inside one frame and read each back at once. Here a capture is one whole frame.
 When a moment calls for several views, queue them, and let the game stand still (skip `FixedUpdate` and `Update`

@@ -94,14 +94,14 @@ internal sealed unsafe partial class VulkanEngine
 		_ => null,
 	};
 
-	private void WriteCapture(Allocation allocation, ulong size, uint width, uint height, CaptureLayout layout, string path)
+	private void WriteCapture(Allocation allocation, ulong size, uint width, uint height, CaptureLayout layout, CaptureRequest request)
 	{
 		var mapped = (void*)allocation.Map();
 		try
 		{
 			// The copy is tightly packed: one row of pixels after another.
 			var pixels = new ReadOnlySpan<byte>(mapped, (int)size);
-			CaptureWriter.Write(path, layout, (int)width, (int)height, pixels, (int)width * CaptureWriter.BytesPerPixel(layout));
+			DeliverCapture(request, layout, (int)width, (int)height, pixels, (int)width * CaptureWriter.BytesPerPixel(layout));
 		}
 		finally
 		{

@@ -1,5 +1,7 @@
 using System.Buffers.Binary;
 using System.IO.Compression;
+using System.Text;
+using BinaryVibrance.Kaldra.Graph;
 
 namespace BinaryVibrance.Kaldra.Tests;
 
@@ -14,18 +16,11 @@ internal static class PngReader
 
 	public static (int Width, int Height, byte[] Rgba) Read(string path)
 	{
-		var bytes = File.ReadAllBytes(path);
-		if (bytes.Length < 8 || !bytes.AsSpan(0, 8).SequenceEqual(Signature))
-			throw new InvalidDataException($"{path} is not a PNG.");
-
 		int width = 0, height = 0, colorType = 0, bitDepth = 0;
 		using var idat = new MemoryStream();
-		var offset = 8;
-		while (offset + 8 <= bytes.Length)
+		foreach (var (type, chunk) in Chunks(File.ReadAllBytes(path)))
 		{
-			var length = BinaryPrimitives.ReadInt32BigEndian(bytes.AsSpan(offset, 4));
-			var type = System.Text.Encoding.ASCII.GetString(bytes, offset + 4, 4);
-			var data = bytes.AsSpan(offset + 8, length);
+			var data = chunk.Span;
 			switch (type)
 			{
 				case "IHDR":
@@ -38,9 +33,6 @@ internal static class PngReader
 					idat.Write(data);
 					break;
 			}
-			offset += 12 + length; // length + type + data + crc
-			if (type == "IEND")
-				break;
 		}
 
 		if (bitDepth != 8 || colorType is not (6 or 2))
@@ -91,6 +83,64 @@ internal static class PngReader
 			rgba[i * 4 + 3] = 255;
 		}
 		return (width, height, rgba);
+	}
+
+	/// <summary>The texts kept in a PNG, in the order they are in it, and the chunk each came from.</summary>
+	public static IReadOnlyList<(string Chunk, ImageText Text)> Texts(byte[] png)
+	{
+		var texts = new List<(string, ImageText)>();
+		foreach (var (type, chunk) in Chunks(png))
+		{
+			var data = chunk.Span;
+			if (type is not ("tEXt" or "iTXt"))
+				continue;
+			var end = data.IndexOf((byte)0);
+			var keyword = Encoding.Latin1.GetString(data[..end]);
+			data = data[(end + 1)..];
+			if (type == "tEXt")
+			{
+				texts.Add((type, new ImageText(keyword, Encoding.Latin1.GetString(data))));
+				continue;
+			}
+			if (data[0] != 0)
+				throw new NotSupportedException("Only an uncompressed iTXt is supported.");
+			data = data[2..]; // the compression flag and method
+			data = data[(data.IndexOf((byte)0) + 1)..]; // the language
+			data = data[(data.IndexOf((byte)0) + 1)..]; // the translated keyword
+			texts.Add((type, new ImageText(keyword, Encoding.UTF8.GetString(data))));
+		}
+		return texts;
+	}
+
+	private static IEnumerable<(string Type, ReadOnlyMemory<byte> Data)> Chunks(byte[] png)
+	{
+		if (png.Length < 8 || !png.AsSpan(0, 8).SequenceEqual(Signature))
+			throw new InvalidDataException("Not a PNG.");
+		var offset = 8;
+		while (offset + 8 <= png.Length)
+		{
+			var length = BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(offset, 4));
+			var type = Encoding.ASCII.GetString(png, offset + 4, 4);
+			if (BinaryPrimitives.ReadUInt32BigEndian(png.AsSpan(offset + 8 + length, 4)) != Crc(png.AsSpan(offset + 4, 4 + length)))
+				throw new InvalidDataException($"The PNG's {type} chunk has the wrong CRC.");
+			yield return (type, png.AsMemory(offset + 8, length));
+			if (type == "IEND")
+				yield break;
+			offset += 12 + length; // length + type + data + crc
+		}
+		throw new InvalidDataException("The PNG has no end.");
+	}
+
+	private static uint Crc(ReadOnlySpan<byte> bytes)
+	{
+		var crc = ~0u;
+		foreach (var b in bytes)
+		{
+			crc ^= b;
+			for (var bit = 0; bit < 8; bit++)
+				crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1)));
+		}
+		return ~crc;
 	}
 
 	private static int Paeth(int a, int b, int c)
