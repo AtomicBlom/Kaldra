@@ -4,13 +4,19 @@ namespace BinaryVibrance.Kaldra.Tests;
 
 /// <summary>
 /// Turns on the Vulkan validation layer's synchronisation checks for every engine the tests create; the layer leaves them
-/// off by default. The GPU tests assert that the layer stays silent, so with these on, a barrier that is missing or that
-/// waits for too little fails them, though the picture may still come out right on the machine that drew it.
+/// off by default. What the layer reports fails the test it happens in, whether the test listens for errors or not
+/// (<see cref="UnheardErrors"/>), so with these on, a barrier that is missing or that waits for too little fails it, though
+/// the picture may still come out right on the machine that drew it.
+/// <para>
+/// The layer's silence has limits. It doesn't follow memory that two resources share, so it can't vouch for the barrier
+/// between two transient targets given the same memory. It takes a shader's atomic for a read alone, so it doesn't report a
+/// later read that fails to wait for one. And it sees only what a test draws.
+/// </para>
 /// </summary>
 internal static partial class VulkanSynchronizationChecks
 {
 	/// <summary>
-	/// The layer's settings, as the environment variables it reads them from. The second counts what a shader reads
+	/// The layer's settings, as the environment variables it reads them from. The second counts what a shader reads and writes
 	/// through its descriptors, found by reading its SPIR-V: without it, writing a texture that a frame in flight still
 	/// samples goes unnoticed.
 	/// </summary>

@@ -15,6 +15,8 @@ internal static class TestBackends
 	[ModuleInitializer]
 	internal static void Register()
 	{
+		UnheardErrors.Listen();
+
 		VulkanSynchronizationChecks.TurnOn();
 		RuntimeHelpers.RunModuleConstructor(typeof(VulkanBackend).Module.ModuleHandle);
 		RuntimeHelpers.RunModuleConstructor(typeof(DirectX12Backend).Module.ModuleHandle);
