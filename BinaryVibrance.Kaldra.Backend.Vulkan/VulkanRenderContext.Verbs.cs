@@ -136,7 +136,7 @@ internal sealed unsafe partial class VulkanRenderContext
 		if (total > 0)
 		{
 			// Sampled inputs use the technique's declared filter (matching the Draw/FullScreen path and DirectX12's
-			// static sampler) — not a hardcoded nearest, which silently diverged from DirectX12 for a LinearFilter pass —
+			// sampler) — not a hardcoded nearest, which silently diverged from DirectX12 for a LinearFilter pass —
 			// and a slot the shader reads by comparison takes the technique's comparison sampler, as a draw's does.
 			var sampler = template.LinearFilter ? _linearSampler : _nearestSampler;
 			// Each descriptor's slot and its type come from the same reflected binding, so they cannot disagree.

@@ -184,7 +184,7 @@ internal sealed unsafe partial class VulkanEngine : EngineBase, IReattachableSur
 			Vk.Version13, _vk, _ctx.Instance, _ctx.PhysicalDevice, _ctx.Device));
 		CreateCommandPool();
 
-		_pipelineCache = new VulkanPipelineCache(_ctx, settings.PersistentPipelineCache);
+		_pipelineCache = new VulkanPipelineCache(_ctx, settings.PersistentPipelineCache, settings.PipelineCachePath);
 		_techniques = new VulkanTechniqueCache(_ctx, _pipelineCache.Handle);
 		_uploads = new VulkanUploadBatch(_ctx, _allocator, _commandPool);
 		_meshes = new VulkanMeshStore(_ctx, _allocator, _uploads);
