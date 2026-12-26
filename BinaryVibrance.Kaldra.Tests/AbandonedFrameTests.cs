@@ -139,6 +139,12 @@ public class AbandonedFrameTests
 		scene.Render(engine, 6);
 		scene.ShouldHoldEveryRenderedFrame(engine, written, "in a window");
 
+		// More captures that can't be written than it has images, either: their frames are presented all the same
+		for (var i = 0; i < 8; i++)
+			scene.ShouldFailToCapture(engine);
+		scene.Render(engine, 6);
+		scene.ShouldHoldEveryRenderedFrame(engine, written, "in a window, after captures that failed");
+
 		// The window resized while the abandoned frame's image is still held
 		scene.ShouldThrow(engine, scene.Passes[^1]);
 		engine.Resize(window.FramebufferSize.X, window.FramebufferSize.Y);
@@ -279,6 +285,14 @@ public class AbandonedFrameTests
 				engine.Render(new FrameInputs { Time = 0, DeltaSeconds = 1.0 / 60.0 });
 				_rendered++;
 			}
+		}
+
+		// The frame is rendered and presented; only its file can't be made
+		public void ShouldFailToCapture(IEngine engine)
+		{
+			engine.RequestCapture(Path.Combine(Path.GetTempPath(), $"kaldra-missing-{Guid.NewGuid():N}", "frame.png"));
+			Should.Throw<DirectoryNotFoundException>(() => engine.Render(new FrameInputs { Time = 0, DeltaSeconds = 1.0 / 60.0 }));
+			_rendered++;
 		}
 
 		public void ShouldThrow(IEngine engine, string pass)

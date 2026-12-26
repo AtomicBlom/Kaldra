@@ -127,12 +127,14 @@ public sealed class MaterialStore
 		if (!changed)
 			return;
 
+		// Forgotten by every material before any is checked, since the first that no longer fits throws: the rest are then
+		// held to the new contract at their next draw instead of drawing on by the old one.
+		foreach (var entry in _materials)
+			entry.Validated.Remove(technique);
 		for (var id = 0; id < _materials.Count; id++)
 		{
-			var entry = _materials[id];
-			entry.Validated.Remove(technique);
-			if (entry.Technique == technique)
-				Validate(new Material(id), technique, contract, entry);
+			if (_materials[id].Technique == technique)
+				Validate(new Material(id), technique, contract, _materials[id]);
 		}
 	}
 

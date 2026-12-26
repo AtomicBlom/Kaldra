@@ -40,7 +40,7 @@ public sealed unsafe partial class DirectX12Engine
 		_context.BeginFrame(_commandList, inputs, _presentTarget.HdrActive, index, _presentTarget.Width, _presentTarget.Height);
 
 		// Everything the derived plan needs recording, in the order EngineBase fixes for every backend.
-		var capturing = TakeCapturePath(CaptureLayoutOf(), _presentTarget.Format) is not null;
+		_capture = TakeCapture(CaptureLayoutOf(), _presentTarget.Format);
 		_frameStartBackbufferState = _backbufferState[index];
 		_transients!.KeepStates(index);
 		RecordAndSubmitFrame();
@@ -51,11 +51,10 @@ public sealed unsafe partial class DirectX12Engine
 		_frameFenceValues[index] = _fenceValue;
 		_debugErrors += _ctx.DrainDebugMessages();
 
-		if (capturing)
+		if (_capture is not null)
 		{
 			WaitForFrame(index);
-			WriteCapture(CapturePath!, _captureRowPitch);
-			CapturePath = null;
+			WriteCapture(_capture, _captureRowPitch);
 		}
 	}
 
@@ -77,7 +76,7 @@ public sealed unsafe partial class DirectX12Engine
 
 	// The slot stays current and its fence value unmoved, since nothing was presented or signalled, so the next frame
 	// records over this one. Constants and Storage copies stand, since the CPU wrote them straight into this slot's mapped
-	// buffers, and CapturePath still holds a requested capture for the next frame to take.
+	// buffers, and Capture still holds a requested one for the next frame to take.
 	protected override void AbandonFrame()
 	{
 		// The slot's allocator cannot be reset under an open list. The result is not checked: Close reports here any error
@@ -99,6 +98,9 @@ public sealed unsafe partial class DirectX12Engine
 	// The slot this frame is recording into. Read by the hooks rather than threaded through them: the shared record
 	// spine deals in neutral terms, and the presentation index cannot advance mid-record (Present runs after Close).
 	private uint RecordingIndex => _presentTarget.CurrentIndex;
+
+	// What this frame is captured to, or null: settled as the frame starts, so a capture a pass asks for is the next frame's.
+	private CaptureRequest? _capture;
 
 	// Row pitch of the capture copy, kept for the WriteCapture that runs after the frame's fence signals.
 	private uint _captureRowPitch;
@@ -154,7 +156,7 @@ public sealed unsafe partial class DirectX12Engine
 	protected override void FinishFrame()
 	{
 		var index = RecordingIndex;
-		if (CapturePath is not null)
+		if (_capture is not null)
 		{
 			var backbuffer = _presentTarget.BackBuffer(index);
 			if (_backbufferState[index] != ResourceStates.CopySource)

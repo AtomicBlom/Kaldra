@@ -93,11 +93,11 @@ internal sealed partial class MetalEngine
 		}
 	}
 
-	// A requested capture copies the backbuffer into a shared buffer at the frame's tail, after the readbacks; the file is
-	// written once the frame has been submitted and has completed (WriteCapture).
+	// A requested capture copies the backbuffer into a shared buffer at the frame's tail, after the readbacks; it is
+	// delivered once the frame has been submitted and has completed (WriteCapture).
 	private void RecordCapture()
 	{
-		if (_capturePath is null)
+		if (_capture is null)
 			return;
 		var bytesPerRow = _width * CaptureWriter.BytesPerPixel(CaptureLayout);
 		_captureBuffer = _device.NewBuffer(bytesPerRow * _height, Mtl.ResourceOptions.StorageModeShared);
@@ -107,26 +107,26 @@ internal sealed partial class MetalEngine
 		blit.End();
 	}
 
-	// The frame just committed copied its backbuffer out for a capture: wait for it, then write the file. A capture is a
+	// The frame just committed copied its backbuffer out for a capture: wait for it, then deliver it. A capture is a
 	// one-off, so the wait for this one frame is worth it, as it is on the other backends.
-	private unsafe void WriteCapture(string path)
+	private unsafe void WriteCapture(CaptureRequest request)
 	{
 		try
 		{
 			_commandBuffer.WaitUntilCompleted();
 			if (_commandBuffer.Status == Mtl.CommandBufferStatus.Error)
 			{
-				KaldraLog.Error($"[metal] The captured frame failed on the GPU, so no capture was written: {_commandBuffer.ErrorDescription}");
+				KaldraLog.Error($"[metal] The captured frame failed on the GPU, so nothing was captured: {_commandBuffer.ErrorDescription}");
 				return;
 			}
 			var bytesPerRow = _width * CaptureWriter.BytesPerPixel(CaptureLayout);
-			CaptureWriter.Write(path, CaptureLayout, _width, _height, new ReadOnlySpan<byte>(_captureBuffer.Contents, bytesPerRow * _height), bytesPerRow);
+			DeliverCapture(request, CaptureLayout, _width, _height, new ReadOnlySpan<byte>(_captureBuffer.Contents, bytesPerRow * _height), bytesPerRow);
 		}
 		finally
 		{
 			ReleaseCaptureBuffer();
-			_capturePath = null;
-			CapturePath = null;
+			_capture = null;
+			DropCapture(request);
 		}
 	}
 
