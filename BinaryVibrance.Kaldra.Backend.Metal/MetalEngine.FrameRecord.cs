@@ -63,6 +63,7 @@ internal sealed partial class MetalEngine
 		if (_drawable != 0)
 			_commandBuffer.Present(_drawable);
 		_inFlight[_slot] = new MtlCommandBuffer(ObjC.Retain(_commandBuffer.Handle));
+		_textures.FrameSubmitted();
 		_commandBuffer.Commit();
 		_timestamps?.Submitted();
 	}

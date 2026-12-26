@@ -208,7 +208,7 @@ public class UIImageTests
 	/// <summary>
 	/// A bitmap rewritten every frame allocates nothing. Vysara's invalidate and composite allocate nothing, the engine's
 	/// frame allocates nothing, and <see cref="UIPainter.Prepare"/> writes the new texels into the bitmap's one texture
-	/// through <see cref="IEngine.UpdateTexture"/>, whose staging buffer the backend made at the first update.
+	/// through <see cref="IEngine.UpdateTexture(Texture, ReadOnlySpan{byte})"/>, which stages them in memory the backend reuses.
 	/// </summary>
 	[Test]
 	public void A_WriteableBitmap_rewritten_every_frame_allocates_nothing()

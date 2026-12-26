@@ -189,6 +189,7 @@ public class FixedTimestepTests
 
 		public Task<Mesh> CreateSkinnedMeshAsync(SkinnedVertex[] vertices, uint[] indices) => throw new NotSupportedException();
 		public Texture CreateTexture(TextureData data) => throw new NotSupportedException();
+		public Texture CreateTexture(int width, int height, TextureFormat format) => throw new NotSupportedException();
 		public Task<Texture> CreateTextureAsync(TextureData data) => throw new NotSupportedException();
 		public Material CreateMaterial(params ReadOnlySpan<Texture> textures) => throw new NotSupportedException();
 		public Task<Material> CreateMaterialAsync(params Texture[] textures) => throw new NotSupportedException();
@@ -202,6 +203,7 @@ public class FixedTimestepTests
 		public void ReleaseTexture(Texture texture) => throw new NotSupportedException();
 
 		public void UpdateTexture(Texture texture, ReadOnlySpan<byte> texels) => throw new NotSupportedException();
+		public void UpdateTexture(Texture texture, TextureRegion region, ReadOnlySpan<byte> texels) => throw new NotSupportedException();
 
 		public int AllocateDrawListStream() => throw new NotSupportedException();
 

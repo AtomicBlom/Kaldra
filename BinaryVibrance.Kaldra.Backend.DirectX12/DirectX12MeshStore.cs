@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using BinaryVibrance.Kaldra.Core.Animation;
 using BinaryVibrance.Kaldra.Core.Geometry;
 using BinaryVibrance.Kaldra.Core.Hosting;
+using BinaryVibrance.Kaldra.Graph;
 using Silk.NET.Core.Native;
 using Silk.NET.Direct3D12;
 using DxgiFormat = Silk.NET.DXGI.Format;
@@ -283,34 +284,27 @@ internal sealed unsafe class DirectX12MeshStore : IDisposable
 	/// </summary>
 	public void ResetBindings() => _bound = NothingBound;
 
-	// A DEFAULT-heap buffer holding the data. The data goes into an UPLOAD-heap staging buffer now, and the copy across
-	// is recorded into the upload batch, which retires the staging buffer once it has run. No barriers: a buffer is
-	// always in COMMON between command lists, the copy promotes it to COPY_DEST, it decays back to COMMON when the
-	// batch completes, and the frame's draws promote it to whichever read state they use.
+	// A DEFAULT-heap buffer holding the data. The data is staged in the UPLOAD heap now, and the copies across are
+	// recorded into the upload batch, which takes the staging back once they have run. No barriers: a buffer is always in
+	// COMMON between command lists, a copy promotes it to COPY_DEST, it decays back to COMMON when the batch completes,
+	// and the frame's draws promote it to whichever read state they use.
 	private ComPtr<ID3D12Resource> CreateDeviceBuffer(ReadOnlySpan<byte> data)
 	{
-		var size = (ulong)data.Length;
-		var buffer = CreateBuffer(HeapType.Default, size, ResourceStates.Common);
-		if (size == 0)
-			return buffer;
-
-		var staging = CreateBuffer(HeapType.Upload, size, ResourceStates.GenericRead);
-		void* mapped;
-		var noRead = new Silk.NET.Direct3D12.Range { Begin = 0, End = 0 };
-		SilkMarshal.ThrowHResult(staging.Map(0, &noRead, &mapped));
-		data.CopyTo(new Span<byte>(mapped, data.Length));
-		staging.Unmap(0, (Silk.NET.Direct3D12.Range*)null);
-
-		_uploads.Recorder().CopyBufferRegion(buffer, 0, staging, 0, size);
-		_uploads.Retire(staging);
+		var buffer = CreateBuffer((ulong)data.Length);
+		for (var from = 0; from < data.Length; from += StagingBlocks<DirectX12StagingBlock>.BlockBytes)
+		{
+			var piece = data.Slice(from, Math.Min(StagingBlocks<DirectX12StagingBlock>.BlockBytes, data.Length - from));
+			piece.CopyTo(_uploads.Stage(piece.Length, out var staging, out var offset));
+			_uploads.Recorder().CopyBufferRegion(buffer, (ulong)from, staging, offset, (ulong)piece.Length);
+		}
 		return buffer;
 	}
 
-	private ComPtr<ID3D12Resource> CreateBuffer(HeapType heap, ulong size, ResourceStates initial)
+	private ComPtr<ID3D12Resource> CreateBuffer(ulong size)
 	{
 		var heapProps = new HeapProperties
 		{
-			Type = heap,
+			Type = HeapType.Default,
 			CPUPageProperty = CpuPageProperty.Unknown,
 			MemoryPoolPreference = MemoryPool.Unknown,
 			CreationNodeMask = 1,
@@ -332,7 +326,7 @@ internal sealed unsafe class DirectX12MeshStore : IDisposable
 
 		ComPtr<ID3D12Resource> buffer = default;
 		SilkMarshal.ThrowHResult(_ctx.Device.CreateCommittedResource(
-			&heapProps, HeapFlags.None, &desc, initial, (ClearValue*)null, out buffer));
+			&heapProps, HeapFlags.None, &desc, ResourceStates.Common, (ClearValue*)null, out buffer));
 		return buffer;
 	}
 

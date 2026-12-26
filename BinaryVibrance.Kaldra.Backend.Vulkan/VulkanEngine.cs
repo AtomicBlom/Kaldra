@@ -183,7 +183,7 @@ internal sealed unsafe partial class VulkanEngine : EngineBase, IReattachableSur
 
 		_pipelineCache = new VulkanPipelineCache(_ctx, settings.PersistentPipelineCache);
 		_techniques = new VulkanTechniqueCache(_ctx, _pipelineCache.Handle);
-		_uploads = new VulkanUploadBatch(_ctx, _commandPool);
+		_uploads = new VulkanUploadBatch(_ctx, _allocator, _commandPool);
 		_meshes = new VulkanMeshStore(_ctx, _allocator, _uploads);
 		_textures = new VulkanTextureStore(_ctx, _allocator, _uploads);
 		_descriptors = new VulkanDescriptorAllocator(_ctx, MaxFramesInFlight);
@@ -312,6 +312,8 @@ internal sealed unsafe partial class VulkanEngine : EngineBase, IReattachableSur
 
 	protected override Texture UploadTexture(TextureData data) => _textures.Create(data);
 
+	protected override Texture MakeBlankTexture(int width, int height, TextureFormat format) => _textures.CreateBlank(width, height, format);
+
 	// The same schedule as a mesh: the next frame is the last that can read the texture, because the upload batch
 	// filling a just-created one is submitted ahead of it. Cached sets naming its view go now, while the handle is
 	// still the view's own.
@@ -323,7 +325,7 @@ internal sealed unsafe partial class VulkanEngine : EngineBase, IReattachableSur
 	}
 
 	// Recorded into the upload batch, which is submitted ahead of the next frame, as a new texture's upload is.
-	protected override void WriteTexels(Texture texture, ReadOnlySpan<byte> texels) => _textures.Write(texture.Id, texels);
+	protected override void WriteTexels(Texture texture, in TextureRegion region, ReadOnlySpan<byte> texels) => _textures.Write(texture.Id, region, texels);
 
 	// Free what was released once the frames that could read it are done: meshes, textures, and the cached sets their
 	// release evicted.

@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using BinaryVibrance.Kaldra.Core.Animation;
 using BinaryVibrance.Kaldra.Core.Geometry;
 using BinaryVibrance.Kaldra.Core.Hosting;
+using BinaryVibrance.Kaldra.Graph;
 using Silk.NET.Vulkan;
 using VMASharp;
 using Buffer = Silk.NET.Vulkan.Buffer;
@@ -257,50 +258,34 @@ internal sealed unsafe class VulkanMeshStore : IDisposable
 	/// </summary>
 	public void ResetBindings() => _bound = NothingBound;
 
-	// Stage in host-visible memory, copy into a device-local buffer, free the staging buffer.
+	// Copy into a new device-local buffer, through the shared upload batch.
 	private Buffer Upload(ReadOnlySpan<byte> data, BufferUsageFlags usage, out Allocation allocation)
 	{
-		var size = (ulong)data.Length;
-
-		BufferCreateInfo stagingInfo = new()
-		{
-			SType = StructureType.BufferCreateInfo,
-			Size = size,
-			Usage = BufferUsageFlags.TransferSrcBit,
-			SharingMode = SharingMode.Exclusive,
-		};
-		var staging = _allocator.CreateBuffer(in stagingInfo, new AllocationCreateInfo { Usage = MemoryUsage.CPU_Only }, out var stagingAllocation);
-		var mapped = stagingAllocation.Map();
-		data.CopyTo(new Span<byte>((void*)mapped, (int)size));
-		stagingAllocation.Unmap();
-
 		BufferCreateInfo deviceInfo = new()
 		{
 			SType = StructureType.BufferCreateInfo,
-			Size = size,
+			Size = (ulong)data.Length,
 			Usage = usage | BufferUsageFlags.TransferDstBit,
 			SharingMode = SharingMode.Exclusive,
 		};
 		var device = _allocator.CreateBuffer(in deviceInfo, new AllocationCreateInfo { Usage = MemoryUsage.GPU_Only }, out allocation);
 
-		CopyBuffer(staging, device, size);
-
-		_uploads.Retire(staging, stagingAllocation);
+		for (var from = 0; from < data.Length; from += StagingBlocks<VulkanStagingBlock>.BlockBytes)
+		{
+			var piece = data.Slice(from, Math.Min(StagingBlocks<VulkanStagingBlock>.BlockBytes, data.Length - from));
+			var (staging, offset) = _uploads.Stage(piece);
+			BufferCopy region = new() { SrcOffset = offset, DstOffset = (ulong)from, Size = (ulong)piece.Length };
+			_vk.CmdCopyBuffer(_uploads.Recorder(), staging, device, 1, in region);
+		}
+		MakeReadable(device);
 		return device;
 	}
 
-	// Record the staging→device copy into the shared upload batch. A mesh used to cost two full GPU drains — one for
-	// its vertices and one for its indices — where now both land in the batch the frame submits, alongside every
-	// other resource created in the same drain.
-	private void CopyBuffer(Buffer source, Buffer destination, ulong size)
+	// Geometry is read at vertex-input, not in a shader, so its visibility barrier names that stage. Without it
+	// the copies would be ordered against later submissions only by the batch's own submission order, which
+	// guarantees execution start rather than write visibility.
+	private void MakeReadable(Buffer buffer)
 	{
-		var cmd = _uploads.Recorder();
-		BufferCopy region = new() { Size = size };
-		_vk.CmdCopyBuffer(cmd, source, destination, 1, in region);
-
-		// Geometry is read at vertex-input, not in a shader, so its visibility barrier names that stage. Without it
-		// the copy would be ordered against later submissions only by the batch's own submission order, which
-		// guarantees execution start rather than write visibility.
 		BufferMemoryBarrier2 barrier = new()
 		{
 			SType = StructureType.BufferMemoryBarrier2,
@@ -310,7 +295,7 @@ internal sealed unsafe class VulkanMeshStore : IDisposable
 			DstAccessMask = AccessFlags2.VertexAttributeReadBit | AccessFlags2.IndexReadBit | AccessFlags2.ShaderStorageReadBit,
 			SrcQueueFamilyIndex = Vk.QueueFamilyIgnored,
 			DstQueueFamilyIndex = Vk.QueueFamilyIgnored,
-			Buffer = destination,
+			Buffer = buffer,
 			Offset = 0,
 			Size = Vk.WholeSize,
 		};
@@ -320,7 +305,7 @@ internal sealed unsafe class VulkanMeshStore : IDisposable
 			BufferMemoryBarrierCount = 1,
 			PBufferMemoryBarriers = &barrier,
 		};
-		_vk.CmdPipelineBarrier2(cmd, in dependency);
+		_vk.CmdPipelineBarrier2(_uploads.Recorder(), in dependency);
 	}
 
 	public void Dispose()

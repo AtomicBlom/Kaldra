@@ -60,14 +60,6 @@ internal static class MetalFormatMapping
 		_ => throw new MetalException($"No Metal pixel format for texture format {format}."),
 	};
 
-	/// <summary>Bytes per texel of a source-image encoding, which sizes each mip's rows.</summary>
-	public static int BytesPerTexel(TextureFormat format) => format switch
-	{
-		TextureFormat.Rgba8Srgb or TextureFormat.Rgba8Unorm => 4,
-		TextureFormat.Rgba16F => 8,
-		_ => throw new MetalException($"No texel size for texture format {format}."),
-	};
-
 	/// <summary>Bytes per texel of a graph format, for copying one out to the CPU.</summary>
 	public static int BytesPerTexel(Format format) => format switch
 	{

@@ -38,7 +38,7 @@ public interface IEngine : IEngineClipSpace, IDisposable
 	/// <summary>
 	/// Upload geometry once and get a stable <see cref="Mesh"/> handle that passes draw via <c>ctx.Draw</c>.
 	/// Call between frames — after creation, or before any <see cref="Render"/> — never from a pass callback, where it
-	/// throws (see <see cref="CreateTexture"/>). The handle lives until <see cref="ReleaseMesh"/> or the engine's end
+	/// throws (see <see cref="CreateTexture(TextureData)"/>). The handle lives until <see cref="ReleaseMesh"/> or the engine's end
 	/// (it survives graph swaps). Uses the canonical <see cref="VertexLayout.MeshStandard"/> layout.
 	/// </summary>
 	Mesh CreateMesh(ReadOnlySpan<Vertex> vertices, ReadOnlySpan<uint> indices);
@@ -116,21 +116,29 @@ public interface IEngine : IEngineClipSpace, IDisposable
 	Texture CreateTexture(TextureData data);
 
 	/// <summary>
+	/// Make a texture of one mip level with nothing in it, every channel 0, to fill in with
+	/// <see cref="UpdateTexture(Texture, TextureRegion, ReadOnlySpan{byte})"/>: for an image put together from many, such as a
+	/// sprite sheet, which then never has to exist whole in the app's memory. In every other way it is a texture from
+	/// <see cref="CreateTexture(TextureData)"/>, and like that is made between frames.
+	/// </summary>
+	Texture CreateTexture(int width, int height, TextureFormat format);
+
+	/// <summary>
 	/// Queue a texture upload and return a <see cref="Task{Texture}"/> that completes once <see cref="ServicePendingUploads"/>
 	/// drains it — safe to call from any thread (e.g. a background decode, or a demo's <c>PreloadAsync</c> racing
-	/// another demo's), unlike <see cref="CreateTexture"/>, which is not safe to call concurrently with any other
+	/// another demo's), unlike <see cref="CreateTexture(TextureData)"/>, which is not safe to call concurrently with any other
 	/// GPU-creating call. The actual GPU upload still only ever runs on whichever single thread calls
 	/// <see cref="ServicePendingUploads"/>; this only decouples requesting an upload from performing it. Use for
-	/// bytes fetched/decoded off the calling thread; keep using <see cref="CreateTexture"/> directly for
+	/// bytes fetched/decoded off the calling thread; keep using <see cref="CreateTexture(TextureData)"/> directly for
 	/// already-in-memory data (e.g. a procedurally generated texture) created from code that's already on the one
 	/// thread driving <see cref="ServicePendingUploads"/> (e.g. a demo's synchronous <c>Build</c>). Like
-	/// <see cref="CreateTexture"/>, it throws when called from a pass callback on the render thread; another thread
+	/// <see cref="CreateTexture(TextureData)"/>, it throws when called from a pass callback on the render thread; another thread
 	/// may queue an upload while a frame records.
 	/// </summary>
 	Task<Texture> CreateTextureAsync(TextureData data);
 
 	/// <summary>
-	/// Free a texture's GPU image — the counterpart of <see cref="CreateTexture"/> for a texture that does not live as
+	/// Free a texture's GPU image — the counterpart of <see cref="CreateTexture(TextureData)"/> for a texture that does not live as
 	/// long as the engine (an image replaced when its source changes, a level's art). The handle is dead from this call:
 	/// a draw list that samples it, a material built from it afterwards, or releasing it again throws rather than
 	/// sampling whatever happens to occupy the memory. The image is destroyed once every frame that may still read it
@@ -145,10 +153,11 @@ public interface IEngine : IEngineClipSpace, IDisposable
 	void ReleaseTexture(Texture texture);
 
 	/// <summary>
-	/// Write new texels into <paramref name="texture"/> in place: the counterpart of <see cref="CreateTexture"/> for an image
+	/// Write new texels into <paramref name="texture"/> in place: the counterpart of <see cref="CreateTexture(TextureData)"/> for an image
 	/// whose content changes while its handle, size and format stay (a UI bitmap redrawn every frame, a video frame, a
 	/// trace). The handle, every material holding it and every cached binding naming it stay as they are, so nothing is
-	/// rebuilt, and after the first update of a texture none allocates: the backend keeps one staging buffer for it.
+	/// rebuilt, and a texture updated every frame comes to allocate nothing: the backend reuses the memory its uploads are
+	/// staged in.
 	/// <para>
 	/// <paramref name="texels"/> is the whole image, rows tightly packed, in the format the texture was created with
 	/// (<see cref="TextureData.Format"/>), so exactly width × height × bytes per texel. Only a texture of one mip level and
@@ -158,11 +167,26 @@ public interface IEngine : IEngineClipSpace, IDisposable
 	/// <para>
 	/// The texels reach the GPU ahead of the next frame, and the frames already submitted keep sampling what they had: the
 	/// copy is ordered after them on the GPU, so nothing waits on the CPU. Call it between frames on the render thread,
-	/// as <see cref="CreateTexture"/>: from a pass callback it throws, since the frame being recorded would already sample
+	/// as <see cref="CreateTexture(TextureData)"/>: from a pass callback it throws, since the frame being recorded would already sample
 	/// the texture.
 	/// </para>
 	/// </summary>
 	void UpdateTexture(Texture texture, ReadOnlySpan<byte> texels);
+
+	/// <summary>
+	/// Write new texels into part of <paramref name="texture"/> in place, and leave the rest of it as it is: otherwise as
+	/// <see cref="UpdateTexture(Texture, ReadOnlySpan{byte})"/>, with the same textures refused. Of regions that overlap, the one
+	/// written last shows.
+	/// <para>
+	/// <paramref name="texels"/> is the region alone, rows tightly packed, so exactly its width × height × bytes per texel.
+	/// The region has to lie inside the texture, or it throws.
+	/// </para>
+	/// <para>
+	/// The texels are taken from the span before this returns, and what waits for the GPU is bounded, so any number of
+	/// regions can be written between two frames, one after another out of one buffer.
+	/// </para>
+	/// </summary>
+	void UpdateTexture(Texture texture, TextureRegion region, ReadOnlySpan<byte> texels);
 
 	/// <summary>
 	/// Run every GPU creation call queued by a <c>*Async</c> method (<see cref="CreateMeshAsync"/>,

@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.InteropServices;
 
 using BinaryVibrance.Kaldra.Backend.DirectX12;
 using BinaryVibrance.Kaldra.Backend.Vulkan;
@@ -8,6 +9,7 @@ using BinaryVibrance.Kaldra.Core.Graph;
 using BinaryVibrance.Kaldra.Core.Hosting;
 using BinaryVibrance.Kaldra.Core.Materials;
 using BinaryVibrance.Kaldra.Core.Primitives;
+using BinaryVibrance.Kaldra.Graph;
 using BinaryVibrance.Kaldra.UI.Vysara;
 
 namespace BinaryVibrance.Kaldra.Tests;
@@ -203,6 +205,141 @@ public class TextureReleaseTests
 	}
 
 	[Test]
+	public void A_region_written_lands_in_its_place_and_leaves_the_rest()
+	{
+		foreach (var backend in AvailableBackends())
+		{
+			var errors = CaptureErrors(out var restore);
+			byte[] frame;
+			try
+			{
+				using (var scene = new Scene(backend))
+				{
+					// One texel to a pixel, so each shows by itself. Blank, over red, so what was never written shows the red.
+					var texture = scene.Engine.CreateTexture(Scene.Side, Scene.Side, TextureFormat.Rgba8Unorm);
+					scene.Behind = scene.Upload(Red);
+					scene.Drawn = texture;
+
+					// Odd sizes and corners, so that a row pitch that isn't the region's own, or x taken for y, shows.
+					scene.Engine.UpdateTexture(texture, new TextureRegion(5, 11, 13, 7), Texels(Green, 13 * 7));
+					scene.Engine.UpdateTexture(texture, new TextureRegion(Scene.Side - 1, Scene.Side - 1, 1, 1), Blue);
+					// Over part of the first: the one written last shows
+					scene.Engine.UpdateTexture(texture, new TextureRegion(9, 13, 3, 20), Texels(Blue, 3 * 20));
+					scene.Render(frames: 2);
+
+					// And with frames in flight that sample it.
+					scene.Engine.UpdateTexture(texture, new TextureRegion(30, 0, 2, 40), Texels(Green, 2 * 40));
+					frame = scene.Capture();
+				}
+			}
+			finally
+			{
+				restore();
+			}
+
+			for (var y = 0; y < Scene.Side; y++)
+			{
+				for (var x = 0; x < Scene.Side; x++)
+				{
+					var expected = (x, y) switch
+					{
+						( >= 30 and < 32, < 40) => Green,
+						( >= 9 and < 12, >= 13 and < 33) => Blue,
+						(Scene.Side - 1, Scene.Side - 1) => Blue,
+						( >= 5 and < 18, >= 11 and < 18) => Green,
+						_ => Red,
+					};
+					Scene.TexelAt(frame, x, y).ShouldBe(expected, $"{backend.Name}: texel ({x}, {y})");
+				}
+			}
+			errors.ShouldBeEmpty($"{backend.Name}: writing regions should leave the validation layer silent.");
+		}
+	}
+
+	[Test]
+	public void A_region_outside_the_texture_or_of_another_size_is_refused()
+	{
+		foreach (var backend in AvailableBackends())
+		{
+			using var scene = new Scene(backend);
+			var texture = scene.Upload(Red); // 4×4
+			TextureRegion[] outside =
+			[
+				new(-1, 0, 1, 1), new(0, -1, 1, 1), new(4, 0, 1, 1), new(1, 0, 4, 1), new(0, 1, 1, 4), new(0, 0, 0, 1), new(0, 0, 1, 0),
+				new(1, 0, int.MaxValue, 1), new(int.MaxValue, 0, int.MaxValue, 1),
+			];
+			foreach (var region in outside)
+			{
+				Should.Throw<ArgumentOutOfRangeException>(() => scene.Engine.UpdateTexture(texture, region, Green), $"{backend.Name}: {region}")
+					.Message.ShouldContain("4×4", customMessage: $"{backend.Name}: refusing {region} should give the texture's size.");
+			}
+			Should.Throw<ArgumentException>(() => scene.Engine.UpdateTexture(texture, new TextureRegion(1, 1, 2, 2), Green))
+				.Message.ShouldContain("16 bytes", customMessage: $"{backend.Name}: a short region should give the size it needs.");
+			Should.Throw<ArgumentOutOfRangeException>(() => scene.Engine.CreateTexture(0, 4, TextureFormat.Rgba8Unorm));
+
+			// Refused means untouched.
+			scene.Drawn = texture;
+			scene.CaptureCentre().ShouldBe(Red, $"{backend.Name}: a texture whose updates were refused should still draw what it had.");
+		}
+	}
+
+	[Test]
+	public void A_sheet_bigger_than_all_the_staging_arrives_whole()
+	{
+		// Bands of a sheet, written one after another out of one buffer: more than may wait for the GPU at once, so the
+		// batch goes in several submissions, and a band whose texels weren't taken when it was written shows a later one.
+		const int bands = Scene.Side / 2, bandRows = 192, width = 4096;
+		(bands * bandRows * width * 4L).ShouldBeGreaterThan((long)StagingBlocks<int>.BlockBytes * StagingBlocks<int>.MostBlocks);
+
+		foreach (var backend in AvailableBackends())
+		{
+			var errors = CaptureErrors(out var restore);
+			byte[] inRegions, whole;
+			try
+			{
+				using (var scene = new Scene(backend))
+				{
+					var sheet = scene.Engine.CreateTexture(width, bands * bandRows, TextureFormat.Rgba8Unorm);
+					var band = new byte[width * bandRows * 4];
+					var all = new byte[bands * band.Length];
+					for (var i = 0; i < bands; i++)
+					{
+						MemoryMarshal.Cast<byte, uint>(band).Fill(MemoryMarshal.Read<uint>(BandColour(i)));
+						scene.Engine.UpdateTexture(sheet, new TextureRegion(0, i * bandRows, width, bandRows), band);
+						band.CopyTo(all, i * band.Length);
+					}
+					scene.Drawn = sheet;
+					inRegions = scene.Capture();
+
+					scene.Drawn = scene.Engine.CreateTexture(TextureData.FromRgba8(width, bands * bandRows, all, TextureFormat.Rgba8Unorm, generateMips: false));
+					whole = scene.Capture();
+				}
+			}
+			finally
+			{
+				restore();
+			}
+
+			for (var y = 0; y < Scene.Side; y++)
+			{
+				foreach (var x in (ReadOnlySpan<int>)[0, Scene.Side / 2, Scene.Side - 1])
+				{
+					Scene.TexelAt(inRegions, x, y).ShouldBe(BandColour(y / 2), $"{backend.Name}: the sheet written in regions, at ({x}, {y})");
+					Scene.TexelAt(whole, x, y).ShouldBe(BandColour(y / 2), $"{backend.Name}: the sheet uploaded whole, at ({x}, {y})");
+				}
+			}
+			errors.ShouldBeEmpty($"{backend.Name}: uploading more than the staging holds should leave the validation layer silent.");
+		}
+	}
+
+	// A colour of its own for each band next to another, every channel full or empty so nothing on the way rounds it.
+	private static byte[] BandColour(int band)
+	{
+		var bits = (band % 7) + 1;
+		return [(byte)((bits & 1) * 255), (byte)((bits >> 1 & 1) * 255), (byte)((bits >> 2 & 1) * 255), 255];
+	}
+
+	[Test]
 	public void Creating_or_releasing_inside_a_pass_throws()
 	{
 		foreach (var backend in AvailableBackends())
@@ -224,9 +361,11 @@ public class TextureReleaseTests
 			scene.DuringPass = () =>
 			{
 				refusals.Add(("CreateTexture", Catch(() => engine.CreateTexture(data))));
+				refusals.Add(("CreateTexture", Catch(() => engine.CreateTexture(4, 4, TextureFormat.Rgba8Unorm))));
 				refusals.Add(("CreateTextureAsync", Catch(() => engine.CreateTextureAsync(data))));
 				refusals.Add(("ReleaseTexture", Catch(() => engine.ReleaseTexture(spareTexture))));
 				refusals.Add(("UpdateTexture", Catch(() => engine.UpdateTexture(drawn, Texels(Red)))));
+				refusals.Add(("UpdateTexture", Catch(() => engine.UpdateTexture(drawn, new TextureRegion(1, 1, 1, 1), Red))));
 				refusals.Add(("CreateMesh", Catch(() => engine.CreateMesh([default, default, default], [0, 1, 2]))));
 				refusals.Add(("ReleaseMesh", Catch(() => engine.ReleaseMesh(spareMesh))));
 				var background = new Thread(() => queuedOffThread = engine.CreateTextureAsync(data));
@@ -292,7 +431,7 @@ public class TextureReleaseTests
 		TextureData.FromRgba8(4, 4, [.. Enumerable.Repeat(rgba, 16).SelectMany(texel => texel)], TextureFormat.Rgba8Unorm, generateMips: false);
 
 	// The 4×4 texels of Solid's image, for IEngine.UpdateTexture.
-	private static byte[] Texels(byte[] rgba) => [.. Enumerable.Repeat(rgba, 16).SelectMany(texel => texel)];
+	private static byte[] Texels(byte[] rgba, int count = 16) => [.. Enumerable.Repeat(rgba, count).SelectMany(texel => texel)];
 
 	// An offscreen engine whose one pass draws a quad sampling whichever texture Drawn names this frame, through the
 	// draw-list verb the UI painter uses — the pass reads it live, the way a painter holds the image it currently shows.
@@ -300,8 +439,14 @@ public class TextureReleaseTests
 	{
 		private const int Inset = 8;
 
+		/// <summary>The quad's width and height in pixels.</summary>
+		public const int Side = W - (2 * Inset);
+
 		public IEngine Engine { get; }
 		public Texture Drawn { get; set; }
+
+		/// <summary>Drawn over the same quad first, to show through what is transparent of <see cref="Drawn"/>.</summary>
+		public Texture? Behind { get; set; }
 
 		/// <summary>Run inside the pass callback this frame, for probing what the engine allows while recording.</summary>
 		public Action? DuringPass { get; set; }
@@ -345,16 +490,24 @@ public class TextureReleaseTests
 		}
 
 		// The centre texel of a capture of the next frame.
-		public byte[] CaptureCentre()
+		public byte[] CaptureCentre() => TexelAt(Capture(), Side / 2, Side / 2);
+
+		/// <summary>What a frame that <see cref="Capture"/> took shows, that far into the quad.</summary>
+		public static byte[] TexelAt(byte[] frame, int x, int y)
+		{
+			var i = (((Inset + y) * W) + Inset + x) * 4;
+			return frame[i..(i + 4)];
+		}
+
+		// The next frame's pixels.
+		public byte[] Capture()
 		{
 			var path = Path.Combine(Path.GetTempPath(), $"kaldra-texture-release-{Guid.NewGuid():N}.png");
 			try
 			{
 				Engine.RequestCapture(path);
 				Render(frames: 3);
-				var (width, _, rgba) = PngReader.Read(path);
-				var i = (((H / 2) * width) + (W / 2)) * 4;
-				return rgba[i..(i + 4)];
+				return PngReader.Read(path).Rgba;
 			}
 			finally
 			{
@@ -368,7 +521,14 @@ public class TextureReleaseTests
 		private void Record(IRenderContext ctx)
 		{
 			DuringPass?.Invoke();
-			_bound[0] = Drawn;
+			if (Behind is { } behind)
+				DrawQuad(ctx, behind);
+			DrawQuad(ctx, Drawn);
+		}
+
+		private void DrawQuad(IRenderContext ctx, Texture texture)
+		{
+			_bound[0] = texture;
 			// surface pixels → clip, paper white 1, SDR.
 			Span<float> push = [2f / W, 2f / H, -1f, -1f, 1f, 0f];
 			ctx.DrawList("ui", DrawListIdentity.Transient, _bound, _quad, _indices, _command, push);
