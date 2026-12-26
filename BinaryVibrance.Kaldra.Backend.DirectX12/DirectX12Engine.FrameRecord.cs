@@ -40,7 +40,7 @@ public sealed unsafe partial class DirectX12Engine
 		_context.BeginFrame(_commandList, inputs, _presentTarget.HdrActive, index, _presentTarget.Width, _presentTarget.Height);
 
 		// Everything the derived plan needs recording, in the order EngineBase fixes for every backend.
-		var capture = TakeCapture(CaptureLayoutOf(), _presentTarget.Format);
+		_capture = TakeCapture(CaptureLayoutOf(), _presentTarget.Format);
 		_frameStartBackbufferState = _backbufferState[index];
 		_transients!.KeepStates(index);
 		RecordAndSubmitFrame();
@@ -51,10 +51,10 @@ public sealed unsafe partial class DirectX12Engine
 		_frameFenceValues[index] = _fenceValue;
 		_debugErrors += _ctx.DrainDebugMessages();
 
-		if (capture is not null)
+		if (_capture is not null)
 		{
 			WaitForFrame(index);
-			WriteCapture(capture, _captureRowPitch);
+			WriteCapture(_capture, _captureRowPitch);
 		}
 	}
 
@@ -98,6 +98,9 @@ public sealed unsafe partial class DirectX12Engine
 	// The slot this frame is recording into. Read by the hooks rather than threaded through them: the shared record
 	// spine deals in neutral terms, and the presentation index cannot advance mid-record (Present runs after Close).
 	private uint RecordingIndex => _presentTarget.CurrentIndex;
+
+	// What this frame is captured to, or null: settled as the frame starts, so a capture a pass asks for is the next frame's.
+	private CaptureRequest? _capture;
 
 	// Row pitch of the capture copy, kept for the WriteCapture that runs after the frame's fence signals.
 	private uint _captureRowPitch;
@@ -153,7 +156,7 @@ public sealed unsafe partial class DirectX12Engine
 	protected override void FinishFrame()
 	{
 		var index = RecordingIndex;
-		if (Capture is not null)
+		if (_capture is not null)
 		{
 			var backbuffer = _presentTarget.BackBuffer(index);
 			if (_backbufferState[index] != ResourceStates.CopySource)
