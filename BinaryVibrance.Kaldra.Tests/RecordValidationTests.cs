@@ -485,6 +485,7 @@ public class RecordValidationTests
 		Refuses<TechniqueMismatchException>([frame, Table], "3 sampler(s)", "given 2", "'depthMap'");
 		Refuses<TechniqueMismatchException>([frame, Table, depth, Flat], "3 sampler(s)", "given 4", "more than it reads");
 		Refuses<InvalidDrawCallException>([frame, default, depth], "'table'", "unassigned");
+		Refuses<InvalidDrawCallException>([(ColorHandle)null!, Table, depth], "'frame'", "null target");
 		Refuses<InvalidDrawCallException>([frame, new Texture(9, TextureDescriptor.Volume(4, 4, 4, TextureFormat.Rgba8Unorm)), depth], "texture 9", "'table'", "another engine");
 
 		live.Remove(Table);

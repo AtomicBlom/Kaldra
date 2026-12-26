@@ -151,8 +151,8 @@ public interface IEngine : IEngineClipSpace, IDisposable
 	/// <summary>
 	/// Free a texture's GPU image — the counterpart of <see cref="CreateTexture(TextureData)"/> for a texture that does not live as
 	/// long as the engine (an image replaced when its source changes, a level's art). The handle is dead from this call:
-	/// a draw list that samples it, a material built from it afterwards, or releasing it again throws rather than
-	/// sampling whatever happens to occupy the memory. The image is destroyed once every frame that may still read it
+	/// a draw, dispatch or draw list that samples it, a material built from it afterwards, or releasing it again throws
+	/// rather than sampling whatever happens to occupy the memory. The image is destroyed once every frame that may still read it
 	/// has finished on the GPU, so a texture can be released the frame after its last draw without waiting for the GPU
 	/// first. Ids are not reused, so a stale handle always fails loudly.
 	/// <para>

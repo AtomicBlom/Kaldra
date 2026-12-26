@@ -257,8 +257,9 @@ public sealed class RecordValidator(bool enabled, TechniqueRegistry techniques, 
 		if (!textures.Contains(texture))
 		{
 			throw new InvalidDrawCallException(PassName, technique, texture.Id == 0
-				? $"technique '{technique}' is given nothing for {SamplerName(samplers, slot)}: the texture named there is an " +
-					"unassigned handle (default). Upload one with IEngine.CreateTexture first."
+				? $"technique '{technique}' is given nothing for {SamplerName(samplers, slot)}: what is named there is an " +
+					"unassigned handle, a null target or a default Texture. Keep the target the graph's build made, or upload a " +
+					"texture with IEngine.CreateTexture, before the pass runs."
 				: $"technique '{technique}' is given texture {texture.Id} for {SamplerName(samplers, slot)}, which this engine does " +
 					"not have: either IEngine.ReleaseTexture released it, or another engine made it.");
 		}
