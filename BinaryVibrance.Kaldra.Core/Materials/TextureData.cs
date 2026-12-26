@@ -4,45 +4,41 @@ using BinaryVibrance.Kaldra.Core.Hosting;
 namespace BinaryVibrance.Kaldra.Core.Materials;
 
 /// <summary>
-/// A neutral, GPU-API-free description of a texture and its mip chain — the engine-boundary type
-/// <see cref="IEngine.CreateTexture(TextureData)"/> consumes. Produced by an asset loader (<c>BinaryVibrance.Kaldra.Assets</c>) or built
-/// directly from raw pixels via <see cref="FromRgba8"/>; the backend's texture store turns it into a sampled
-/// image. Mips are generated here on the CPU (a deterministic integer box filter) so both backends upload
-/// byte-identical level data — the cleanest path to cross-backend pixel parity and the reason no GPU
-/// blit/mip-gen plumbing is needed.
+/// A neutral, GPU-API-free texture: what it is (<see cref="Descriptor"/>) and the texels of all its mip levels — the
+/// engine-boundary type <see cref="IEngine.CreateTexture(TextureData)"/> consumes. Produced by an asset loader
+/// (<c>BinaryVibrance.Kaldra.Assets</c>) or built directly from raw pixels; the backend's texture store turns it into a
+/// sampled image. Mips are generated here on the CPU (<see cref="MipFilter"/>) so every backend uploads byte-identical
+/// level data — the cleanest path to cross-backend pixel parity and the reason no GPU blit/mip-gen plumbing is needed.
+/// <para>
+/// All of it is in the app's memory at once. For something big, make the texture blank
+/// (<see cref="IEngine.CreateTexture(in TextureDescriptor)"/>) and write it a layer at a time instead.
+/// </para>
 /// </summary>
 public sealed class TextureData
 {
+	/// <summary>What the texture is: its shape, size, format and how many mip levels each layer has.</summary>
+	public TextureDescriptor Descriptor { get; }
+
 	/// <summary>The pixel encoding (drives the sampled image format the backend picks).</summary>
-	public TextureFormat Format { get; }
+	public TextureFormat Format => Descriptor.Format;
 
 	/// <summary>Level-0 width in texels.</summary>
-	public int Width { get; }
+	public int Width => Descriptor.Width;
 
 	/// <summary>Level-0 height in texels.</summary>
-	public int Height { get; }
+	public int Height => Descriptor.Height;
 
-	/// <summary>The mip chain, finest first: <c>Levels[0]</c> is the base image, the last entry is 1×1
-	/// (or the single base level when mips weren't generated).</summary>
+	/// <summary>
+	/// Every level of every layer: the first layer's mip chain, largest first, then the next layer's, so
+	/// <c>Levels[layer * Descriptor.MipLevels + mip]</c>. A flat texture or a volume has one layer, and a cube has six, its
+	/// faces.
+	/// </summary>
 	public IReadOnlyList<MipLevel> Levels { get; }
 
-	/// <summary>True when this is a cube map (six faces) rather than a flat 2D image.</summary>
-	public bool IsCube { get; }
-
-	/// <summary>Array layers: 6 for a cube map, 1 for a 2D image.</summary>
-	public int LayerCount => IsCube ? 6 : 1;
-
-	/// <summary>Mip levels <em>per face / layer</em>. For a cube, <see cref="Levels"/> is laid out face-major —
-	/// <c>Levels[face * MipsPerFace + mip]</c> — matching the subresource index order both backends expect.</summary>
-	public int MipsPerFace => Levels.Count / LayerCount;
-
-	private TextureData(TextureFormat format, int width, int height, IReadOnlyList<MipLevel> levels, bool isCube = false)
+	private TextureData(in TextureDescriptor descriptor, IReadOnlyList<MipLevel> levels)
 	{
-		Format = format;
-		Width = width;
-		Height = height;
+		Descriptor = descriptor;
 		Levels = levels;
-		IsCube = isCube;
 	}
 
 	/// <summary>
@@ -54,170 +50,165 @@ public sealed class TextureData
 	/// <param name="rgba">Row-major RGBA8 texels; length must equal <c>width*height*4</c>.</param>
 	/// <param name="format">The pixel encoding.</param>
 	/// <param name="generateMips">When true (default), produce levels down to 1×1; otherwise a single level.</param>
-	public static TextureData FromRgba8(int width, int height, ReadOnlySpan<byte> rgba, TextureFormat format, bool generateMips = true)
-	{
-		ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
-		ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
-		if (rgba.Length != width * height * 4)
-			throw new ArgumentException($"Expected {width * height * 4} RGBA8 bytes for a {width}×{height} image, got {rgba.Length}.", nameof(rgba));
-
-		var levels = new List<MipLevel> { new(width, height, rgba.ToArray()) };
-
-		if (generateMips)
-		{
-			var current = levels[0];
-			while (current.Width > 1 || current.Height > 1)
-			{
-				current = Downsample(current, format);
-				levels.Add(current);
-			}
-		}
-
-		return new TextureData(format, width, height, levels);
-	}
+	public static TextureData FromRgba8(int width, int height, ReadOnlySpan<byte> rgba, TextureFormat format, bool generateMips = true) =>
+		FromTexels(TextureDescriptor.Flat(width, height, format, generateMips), rgba, nameof(rgba));
 
 	/// <summary>
 	/// Build an HDR <see cref="TextureData"/> from tightly packed RGBA16F (half-float) texels — the source format
 	/// for an image-based-lighting environment / equirectangular map. A single mip level only: HDR sources don't
-	/// ship a mip chain (the IBL prefilter generates the roughness mips on the GPU), so no float box filter is
-	/// needed here. The half data is stored verbatim as bytes (8 per texel); the backend's texture store maps
+	/// ship a mip chain (the IBL prefilter generates the roughness mips on the GPU). The half data is stored verbatim as
+	/// bytes (8 per texel); the backend's texture store maps
 	/// <see cref="TextureFormat.Rgba16F"/> to its native half-float format and uploads the level unchanged.
 	/// </summary>
 	/// <param name="width">Image width in texels (positive).</param>
 	/// <param name="height">Image height in texels (positive).</param>
 	/// <param name="rgba">Row-major RGBA16F texels (4 halves per texel); length must equal <c>width*height*4</c>.</param>
-	public static TextureData FromRgba16F(int width, int height, ReadOnlySpan<Half> rgba)
-	{
-		ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
-		ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
-		if (rgba.Length != width * height * 4)
-			throw new ArgumentException($"Expected {width * height * 4} RGBA16F components for a {width}×{height} image, got {rgba.Length}.", nameof(rgba));
-
-		var bytes = MemoryMarshal.AsBytes(rgba).ToArray();
-		return new TextureData(TextureFormat.Rgba16F, width, height, [new MipLevel(width, height, bytes)]);
-	}
+	public static TextureData FromRgba16F(int width, int height, ReadOnlySpan<Half> rgba) =>
+		FromTexels(TextureDescriptor.Flat(width, height, TextureFormat.Rgba16F), MemoryMarshal.AsBytes(rgba), nameof(rgba));
 
 	/// <summary>
 	/// Build a cube-map <see cref="TextureData"/> from six square faces, optionally generating each face's mip
 	/// chain. <paramref name="faces"/> holds the six faces concatenated in the standard cube order
-	/// (+X, −X, +Y, −Y, +Z, −Z), each <paramref name="size"/>×<paramref name="size"/> tightly packed RGBA8. The
-	/// levels are stored face-major — <c>Levels[face * MipsPerFace + mip]</c> — which is exactly the subresource
-	/// order both backends index, so the texture store uploads them without reshuffling. Each face is mipped
-	/// independently with the same deterministic (gamma-correct) box filter as <see cref="FromRgba8"/>.
+	/// (+X, −X, +Y, −Y, +Z, −Z), each <paramref name="size"/>×<paramref name="size"/> tightly packed RGBA8. Each face is
+	/// mipped independently with the same deterministic (gamma-correct) box filter as <see cref="FromRgba8"/>.
 	/// </summary>
 	/// <param name="size">Face edge length in texels (positive); a cube face is square.</param>
 	/// <param name="faces">Six concatenated faces, each <c>size*size*4</c> RGBA8 bytes; length must equal <c>6*size*size*4</c>.</param>
 	/// <param name="format">The pixel encoding (shared by all faces).</param>
 	/// <param name="generateMips">When true (default), mip each face down to 1×1; otherwise one level per face.</param>
-	public static TextureData FromCubeFaces(int size, ReadOnlySpan<byte> faces, TextureFormat format, bool generateMips = true)
+	public static TextureData FromCubeFaces(int size, ReadOnlySpan<byte> faces, TextureFormat format, bool generateMips = true) =>
+		FromTexels(TextureDescriptor.Cube(size, format, generateMips), faces, nameof(faces));
+
+	/// <summary>
+	/// Build an array from images of one size, each its own layer, in order: <c>layers[3]</c> is what a shader reads at layer
+	/// 3. Each image keeps the mip levels it came with, so make them with the same <c>generateMips</c>; their texels are
+	/// shared with the array rather than copied.
+	/// </summary>
+	/// <param name="layers">The images: flat, and alike in size, format and mips. An image that differs is refused by its index.</param>
+	public static TextureData FromLayers(IReadOnlyList<TextureData> layers)
 	{
-		ArgumentOutOfRangeException.ThrowIfNegativeOrZero(size);
-		var faceBytes = size * size * 4;
-		if (faces.Length != 6 * faceBytes)
-			throw new ArgumentException($"Expected {6 * faceBytes} RGBA8 bytes for six {size}×{size} cube faces, got {faces.Length}.", nameof(faces));
+		ArgumentNullException.ThrowIfNull(layers);
+		if (layers.Count == 0)
+			throw new ArgumentException("An array has at least one layer.", nameof(layers));
 
-		var levels = new List<MipLevel>();
-		for (var face = 0; face < 6; face++)
+		var first = layers[0].Descriptor;
+		var levels = new List<MipLevel>(layers.Count * first.MipLevels);
+		for (var i = 0; i < layers.Count; i++)
 		{
-			var current = new MipLevel(size, size, faces.Slice(face * faceBytes, faceBytes).ToArray());
-			levels.Add(current);
-			if (!generateMips)
-				continue;
-			while (current.Width > 1 || current.Height > 1)
+			var layer = layers[i].Descriptor;
+			if (layer.Shape != TextureShape.Flat)
+				throw new ArgumentException($"Layer {i} is {layer}; an array's layers are flat images.", nameof(layers));
+			if (layer != first)
 			{
-				current = Downsample(current, format);
-				levels.Add(current);
+				throw new ArgumentException(
+					$"Layer {i} is {Describe(layer)} and layer 0 is {Describe(first)}. Every layer of an array has the same size, " +
+					"format and mips; pictures of many sizes go on a sheet, or into one array for each size.", nameof(layers));
 			}
+			levels.AddRange(layers[i].Levels);
 		}
+		return new TextureData(TextureDescriptor.Array(first.Width, first.Height, layers.Count, first.Format, mips: first.MipLevels > 1), levels);
 
-		return new TextureData(format, size, size, levels, isCube: true);
+		static string Describe(in TextureDescriptor image) => $"{image.Width}×{image.Height} {image.Format} with {image.MipLevels} mip level(s)";
 	}
 
 	/// <summary>
-	/// Halve a level with a 2×2 box filter. An sRGB-encoded colour texture (<see cref="TextureFormat.Rgba8Srgb"/>)
-	/// must be averaged in <em>linear</em> light — decode each colour channel to linear, average, re-encode — or
-	/// the mips darken (the classic gamma-incorrect-mipmap artefact); alpha is always linear, as are all channels
-	/// of an <see cref="TextureFormat.Rgba8Unorm"/> texture. The averaging is integer arithmetic over precomputed
-	/// transfer tables, so both backends still upload byte-identical level data. Odd/edge taps clamp to the last
-	/// source texel.
+	/// Cut a sheet of equal cells into an array, a cell to a layer: left to right, then down, so the cell at column 2 of row 1
+	/// on a sheet ten across is layer 12. On a sheet a tile's neighbours are a texel away, so filtering and mips bleed them
+	/// in and a tile can't repeat; as layers they never touch.
 	/// </summary>
-	private static MipLevel Downsample(MipLevel src, TextureFormat format)
+	/// <param name="sheet">The sheet, a flat image. Only its largest level is read, so load it without mips.</param>
+	/// <param name="cellWidth">Width of a cell in texels.</param>
+	/// <param name="cellHeight">Height of a cell in texels.</param>
+	/// <param name="margin">Texels around the whole sheet, on every side, that belong to no cell.</param>
+	/// <param name="spacing">Texels between one cell and the next.</param>
+	/// <param name="count">How many cells to take, for a sheet whose last row isn't full; all of them if null.</param>
+	/// <param name="generateMips">When true (default), give each layer its own mips, down to 1×1.</param>
+	/// <exception cref="ArgumentException">The cells don't fit the sheet exactly, which is what a wrong cell size, margin or
+	/// spacing looks like.</exception>
+	public static TextureData FromSheet(TextureData sheet, int cellWidth, int cellHeight, int margin = 0, int spacing = 0, int? count = null, bool generateMips = true)
 	{
-		var sw = src.Width;
-		var sh = src.Height;
-		var dw = Math.Max(1, sw >> 1);
-		var dh = Math.Max(1, sh >> 1);
-		var dst = new byte[dw * dh * 4];
-		var s = src.Pixels;
-		var srgb = format == TextureFormat.Rgba8Srgb;
+		ArgumentNullException.ThrowIfNull(sheet);
+		ArgumentOutOfRangeException.ThrowIfNegativeOrZero(cellWidth);
+		ArgumentOutOfRangeException.ThrowIfNegativeOrZero(cellHeight);
+		ArgumentOutOfRangeException.ThrowIfNegative(margin);
+		ArgumentOutOfRangeException.ThrowIfNegative(spacing);
+		if (sheet.Descriptor.Shape != TextureShape.Flat)
+			throw new ArgumentException($"A sheet is one flat image; this is {sheet.Descriptor}.", nameof(sheet));
 
-		for (var dy = 0; dy < dh; dy++)
+		var columns = CellsAlong(sheet.Width, cellWidth, "wide");
+		var rows = CellsAlong(sheet.Height, cellHeight, "high");
+		var taken = count ?? columns * rows;
+		if (taken <= 0 || taken > columns * rows)
+			throw new ArgumentOutOfRangeException(nameof(count), count, $"The sheet has {columns * rows} cells, {columns} across and {rows} down.");
+
+		var descriptor = TextureDescriptor.Array(cellWidth, cellHeight, taken, sheet.Format, generateMips);
+		var levels = new List<MipLevel>(taken * descriptor.MipLevels);
+		var texel = sheet.Format.BytesPerTexel;
+		var pixels = sheet.Levels[0].Pixels;
+		for (var i = 0; i < taken; i++)
 		{
-			var sy0 = dy * 2;
-			var sy1 = Math.Min(sy0 + 1, sh - 1);
-			for (var dx = 0; dx < dw; dx++)
+			var left = margin + i % columns * (cellWidth + spacing);
+			var top = margin + i / columns * (cellHeight + spacing);
+			var cell = new byte[cellWidth * cellHeight * texel];
+			for (var y = 0; y < cellHeight; y++)
+				pixels.AsSpan(((top + y) * sheet.Width + left) * texel, cellWidth * texel).CopyTo(cell.AsSpan(y * cellWidth * texel));
+			AddChain(levels, descriptor, cell);
+		}
+		return new TextureData(descriptor, levels);
+
+		int CellsAlong(int side, int cell, string way)
+		{
+			// n cells take n * cell + (n - 1) * spacing
+			var inside = (long)side - 2L * margin + spacing;
+			var step = (long)cell + spacing;
+			if (inside < step || inside % step != 0)
 			{
-				var sx0 = dx * 2;
-				var sx1 = Math.Min(sx0 + 1, sw - 1);
-
-				var i00 = (sy0 * sw + sx0) * 4;
-				var i01 = (sy0 * sw + sx1) * 4;
-				var i10 = (sy1 * sw + sx0) * 4;
-				var i11 = (sy1 * sw + sx1) * 4;
-				var d = (dy * dw + dx) * 4;
-
-				for (var c = 0; c < 4; c++)
-				{
-					// The three colour channels of an sRGB texture average in linear light; alpha (c == 3) is
-					// always linear, as is every channel of a UNORM texture.
-					if (srgb && c < 3)
-					{
-						var lin = SrgbToLinear[s[i00 + c]] + SrgbToLinear[s[i01 + c]]
-							+ SrgbToLinear[s[i10 + c]] + SrgbToLinear[s[i11 + c]];
-						dst[d + c] = LinearToSrgb[(lin + 2) >> 2];
-					}
-					else
-					{
-						dst[d + c] = (byte)((s[i00 + c] + s[i01 + c] + s[i10 + c] + s[i11 + c] + 2) >> 2);
-					}
-				}
+				throw new ArgumentException(
+					$"Cells {cell} {way}, with a margin of {margin} and {spacing} between them, don't fit a sheet {side} {way} exactly. " +
+					"Check the cell size, margin and spacing against the picture, or crop what is left over.", nameof(sheet));
 			}
+			return (int)(inside / step);
 		}
-
-		return new MipLevel(dw, dh, dst);
 	}
 
-	// sRGB transfer-function tables for gamma-correct mip averaging, built once. SrgbToLinear maps an 8-bit sRGB
-	// code to a 16-bit linear value; LinearToSrgb is its exact nearest-inverse (encode a linear value to the
-	// closest sRGB code), so a value that is decoded and re-encoded unchanged round-trips exactly — a solid
-	// colour is preserved through every mip. Integer-valued so the per-mip averaging stays exact.
-	private static readonly ushort[] SrgbToLinear = BuildSrgbToLinear();
-	private static readonly byte[] LinearToSrgb = BuildLinearToSrgb(SrgbToLinear);
+	/// <summary>
+	/// Build a volume from tightly packed texels: a slice at a time from the front, each slice row by row, so the texel at
+	/// (x, y, z) is number <c>(z * height + y) * width + x</c>.
+	/// </summary>
+	/// <param name="width">Width in texels (positive).</param>
+	/// <param name="height">Height in texels (positive).</param>
+	/// <param name="depth">Depth in texels (positive).</param>
+	/// <param name="texels">The texels in <paramref name="format"/>'s own encoding; for <see cref="TextureFormat.Rgba16F"/>,
+	/// <c>MemoryMarshal.AsBytes</c> of four halves each.</param>
+	/// <param name="format">The pixel encoding.</param>
+	/// <param name="generateMips">Whether to make smaller levels, each half as wide, high and deep. Off unless asked for: a
+	/// table that is looked up (colour grading) must not have them. See <see cref="TextureDescriptor.Volume"/>.</param>
+	public static TextureData FromVolume(int width, int height, int depth, ReadOnlySpan<byte> texels, TextureFormat format, bool generateMips = false) =>
+		FromTexels(TextureDescriptor.Volume(width, height, depth, format, generateMips), texels, nameof(texels));
 
-	private static ushort[] BuildSrgbToLinear()
+	// The largest level of every layer, one after the other, copied, with whatever levels the descriptor has below them
+	private static TextureData FromTexels(in TextureDescriptor descriptor, ReadOnlySpan<byte> texels, string parameter)
 	{
-		var table = new ushort[256];
-		for (var i = 0; i < 256; i++)
-		{
-			var s = i / 255.0;
-			var linear = s <= 0.04045 ? s / 12.92 : Math.Pow((s + 0.055) / 1.055, 2.4);
-			table[i] = (ushort)Math.Clamp((int)Math.Round(linear * 65535.0), 0, 65535);
-		}
-		return table;
+		var image = (long)descriptor.Width * descriptor.Height * descriptor.Depth * descriptor.Format.BytesPerTexel;
+		if (texels.Length != image * descriptor.Layers)
+			throw new ArgumentException($"Expected {image * descriptor.Layers} bytes of {descriptor.Format} for {descriptor}, got {texels.Length}.", parameter);
+
+		var levels = new List<MipLevel>(descriptor.Layers * descriptor.MipLevels);
+		for (var layer = 0; layer < descriptor.Layers; layer++)
+			AddChain(levels, descriptor, texels.Slice(layer * (int)image, (int)image).ToArray());
+		return new TextureData(descriptor, levels);
 	}
 
-	private static byte[] BuildLinearToSrgb(ushort[] srgbToLinear)
+	// One layer's levels: the largest as given, and each of the rest made from the one above it
+	private static void AddChain(List<MipLevel> levels, in TextureDescriptor descriptor, byte[] largest)
 	{
-		// Nearest-inverse of the forward table. srgbToLinear is strictly increasing, so a single advancing
-		// pointer finds, for each 16-bit linear value, the sRGB code whose linear value is closest.
-		var table = new byte[65536];
-		var code = 0;
-		for (var linear = 0; linear < 65536; linear++)
+		levels.Add(new MipLevel(descriptor.Width, descriptor.Height, largest, descriptor.Depth));
+		for (var mip = 1; mip < descriptor.MipLevels; mip++)
 		{
-			while (code < 255 && Math.Abs(srgbToLinear[code + 1] - linear) < Math.Abs(srgbToLinear[code] - linear))
-				code++;
-			table[linear] = (byte)code;
+			var (width, height, depth) = descriptor.SizeAt(mip);
+			var pixels = new byte[width * height * depth * descriptor.Format.BytesPerTexel];
+			MipFilter.Halve(descriptor.Format, descriptor.SizeAt(mip - 1), levels[^1].Pixels, pixels);
+			levels.Add(new MipLevel(width, height, pixels, depth));
 		}
-		return table;
 	}
 }

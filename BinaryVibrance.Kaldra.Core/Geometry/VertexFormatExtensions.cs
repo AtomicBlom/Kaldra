@@ -13,6 +13,7 @@ public static class VertexFormatExtensions
 		VertexFormat.UInt4 => 4 * sizeof(uint),
 		VertexFormat.Half4 => 4 * sizeof(ushort),
 		VertexFormat.UNorm4 => 4 * sizeof(byte),
+		VertexFormat.UInt => sizeof(uint),
 		_ => throw new ArgumentOutOfRangeException(nameof(format), format, "Unknown vertex format."),
 	};
 
@@ -26,6 +27,7 @@ public static class VertexFormatExtensions
 		VertexFormat.UInt4 => 4,
 		VertexFormat.Half4 => 4,
 		VertexFormat.UNorm4 => 1, // one packed 32-bit word, unpacked to four channels by the input assembler
+		VertexFormat.UInt => 1,
 		_ => throw new ArgumentOutOfRangeException(nameof(format), format, "Unknown vertex format."),
 	};
 }

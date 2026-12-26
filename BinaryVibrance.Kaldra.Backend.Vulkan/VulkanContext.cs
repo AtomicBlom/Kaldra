@@ -73,6 +73,15 @@ public sealed unsafe class VulkanContext : IDisposable
 	/// <summary>Whether a 32-bit float image can be sampled with a linear filter on this device.</summary>
 	public bool Float32Filterable { get; private set; }
 
+	/// <summary>The longest side of a 2D image or a cube's face, whichever the device allows less of.</summary>
+	public uint MaxTextureSize { get; private set; }
+
+	/// <summary>The device's <c>maxImageArrayLayers</c> limit.</summary>
+	public uint MaxTextureLayers { get; private set; }
+
+	/// <summary>The device's <c>maxImageDimension3D</c> limit.</summary>
+	public uint MaxVolumeSize { get; private set; }
+
 	/// <summary>
 	/// True if <c>VK_EXT_swapchain_colorspace</c> was enabled at instance creation — without it the surface
 	/// only reports the SDR sRGB colour space, so HDR swapchain colour spaces are unavailable. The
@@ -453,6 +462,9 @@ public sealed unsafe class VulkanContext : IDisposable
 				FramebufferSampleCounts = props.Limits.FramebufferColorSampleCounts & props.Limits.FramebufferDepthSampleCounts;
 				MaxColorAttachments = props.Limits.MaxColorAttachments;
 				MinUniformBufferOffsetAlignment = props.Limits.MinUniformBufferOffsetAlignment;
+				MaxTextureSize = Math.Min(props.Limits.MaxImageDimension2D, props.Limits.MaxImageDimensionCube);
+				MaxTextureLayers = props.Limits.MaxImageArrayLayers;
+				MaxVolumeSize = props.Limits.MaxImageDimension3D;
 				chosenIsDiscrete = discrete;
 				found = true;
 			}

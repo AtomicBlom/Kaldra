@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Numerics;
@@ -161,9 +162,10 @@ public abstract class EngineBase : IEngine
 		if (descriptor.HasListPush && descriptor.SampleCompare is not null)
 			throw new InvalidOperationException($"Technique '{name}' is a draw-list technique (HasListPush) and names SampleCompare; a draw list samples colour textures, which no backend can compare.");
 		var shape = BakeTechnique(name, descriptor);
+		SampledShapes.CheckFillable(name, shape);
 		// Recording what the shader expects of a material is what lets a mismatch be caught at *definition* — and
 		// because a hot reload replays this, at reload too, against every material already built for the name.
-		Materials.RegisterTechnique(name, shape.Material);
+		Materials.RegisterTechnique(name, shape.Material, shape.Samplers);
 		Techniques.Register(name, descriptor, shape);
 		_reload.Record(name, descriptor);
 	}
@@ -864,16 +866,17 @@ public abstract class EngineBase : IEngine
 	public Texture CreateTexture(TextureData data)
 	{
 		ThrowIfRecording(nameof(CreateTexture));
+		ArgumentNullException.ThrowIfNull(data);
+		TextureLimits.Check(data.Descriptor, Capabilities);
 		return UploadTexture(data);
 	}
 
 	/// <inheritdoc/>
-	public Texture CreateTexture(int width, int height, TextureFormat format)
+	public Texture CreateTexture(in TextureDescriptor descriptor)
 	{
 		ThrowIfRecording(nameof(CreateTexture));
-		ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
-		ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
-		return MakeBlankTexture(width, height, format);
+		TextureLimits.Check(descriptor, Capabilities);
+		return MakeBlankTexture(descriptor);
 	}
 
 	/// <inheritdoc/>
@@ -886,14 +889,52 @@ public abstract class EngineBase : IEngine
 	}
 
 	/// <inheritdoc/>
-	public void UpdateTexture(Texture texture, ReadOnlySpan<byte> texels) => UpdateTexture(texture, new TextureRegion(0, 0, texture.Width, texture.Height), texels);
+	public void UpdateTexture(Texture texture, ReadOnlySpan<byte> texels) => UpdateTexture(texture, TextureRegion.All(texture), texels);
 
 	/// <inheritdoc/>
 	public void UpdateTexture(Texture texture, TextureRegion region, ReadOnlySpan<byte> texels)
 	{
 		AssertRenderThread(nameof(UpdateTexture));
 		ThrowIfRecording(nameof(UpdateTexture));
-		WriteTexels(texture, region, texels);
+		var descriptor = DescriptorOf(texture);
+		TextureUpdates.Check(texture.Id, descriptor, region, texels.Length);
+		WriteTexels(texture, level: 0, region, texels);
+		if (descriptor.MipLevels > 1)
+			WriteMips(texture, descriptor, region, texels);
+	}
+
+	/// <summary>
+	/// Make the smaller levels of the images an update wrote from the texels it wrote, one image at a time and each level
+	/// from the one above it, and write them too. They are made in one borrowed buffer the size of the first, each level over
+	/// the one it is made from, so an update costs a quarter of an image in memory however many levels it has, and one made
+	/// every frame allocates nothing.
+	/// </summary>
+	private void WriteMips(Texture texture, in TextureDescriptor descriptor, in TextureRegion region, ReadOnlySpan<byte> texels)
+	{
+		// A volume is one image as deep as it is; an array's layers and a cube's faces are an image each
+		var isVolume = descriptor.Shape == TextureShape.Volume;
+		var images = isVolume ? 1 : region.Depth;
+		var imageBytes = texels.Length / images;
+		var second = descriptor.SizeAt(1);
+		var buffer = ArrayPool<byte>.Shared.Rent(second.Width * second.Height * second.Depth * descriptor.Format.BytesPerTexel);
+		try
+		{
+			for (var image = 0; image < images; image++)
+			{
+				var above = texels.Slice(image * imageBytes, imageBytes);
+				for (var mip = 1; mip < descriptor.MipLevels; mip++)
+				{
+					var (width, height, depth) = descriptor.SizeAt(mip);
+					var written = MipFilter.Halve(descriptor.Format, descriptor.SizeAt(mip - 1), above, buffer);
+					above = buffer.AsSpan(0, written);
+					WriteTexels(texture, mip, new TextureRegion(0, 0, width, height, isVolume ? 0 : region.Z + image, depth), above);
+				}
+			}
+		}
+		finally
+		{
+			ArrayPool<byte>.Shared.Return(buffer);
+		}
 	}
 
 	/// <summary>Upload canonical-layout geometry and mint its handle — the backend half of <see cref="CreateMesh(ReadOnlySpan{Vertex}, ReadOnlySpan{uint})"/>.</summary>
@@ -909,11 +950,17 @@ public abstract class EngineBase : IEngine
 	protected abstract Texture UploadTexture(TextureData data);
 
 	/// <summary>
-	/// Make a texture of one level with every channel 0 and mint its handle — the backend half of
-	/// <see cref="CreateTexture(int, int, TextureFormat)"/>. An API that doesn't promise new memory is zeroed has to have it
-	/// cleared.
+	/// Make a texture with every channel of every level 0 and mint its handle — the backend half of
+	/// <see cref="CreateTexture(in TextureDescriptor)"/>, called once it is known to be within the device's limits. An API
+	/// that doesn't promise new memory is zeroed has to have it cleared.
 	/// </summary>
-	protected abstract Texture MakeBlankTexture(int width, int height, TextureFormat format);
+	protected abstract Texture MakeBlankTexture(in TextureDescriptor descriptor);
+
+	/// <summary>
+	/// What a live texture was created as, from the backend's own store rather than the handle, so that an update is held to
+	/// the image that is there. Throws for a handle that was released or never made, as a draw with it does.
+	/// </summary>
+	protected abstract TextureDescriptor DescriptorOf(Texture texture);
 
 	/// <summary>
 	/// Kill a mesh's handle at once and free its buffers once no frame in flight can read them — the backend half of
@@ -930,13 +977,15 @@ public abstract class EngineBase : IEngine
 	protected abstract void RetireTexture(Texture texture);
 
 	/// <summary>
-	/// Copy new texels into part of a texture's existing image ahead of the next frame — the backend half of
-	/// <see cref="UpdateTexture(Texture, TextureRegion, ReadOnlySpan{byte})"/>, and of the update of a whole texture, whose region
-	/// is all of it. Called between frames. The copy must be ordered after every frame already submitted that may sample the
-	/// image and after every update before it, and the same updates made every frame must come to allocate nothing. Every
-	/// backend holds the texture to the same shape first, through <see cref="TextureUpdates.Check"/>.
+	/// Copy new texels into part of one level of a texture's existing image ahead of the next frame — the backend half of
+	/// <see cref="UpdateTexture(Texture, TextureRegion, ReadOnlySpan{byte})"/>. Called between frames, with a region already
+	/// known to lie inside that level and texels that fill it exactly (<see cref="TextureUpdates.Check"/>); its
+	/// <see cref="TextureRegion.Z"/> and <see cref="TextureRegion.Depth"/> are layers, faces or slices, whichever the texture
+	/// has. The texels must be taken before this returns. The copy must be ordered after every frame already submitted that
+	/// may sample the image and after every update before it, and the same updates made every frame must come to allocate
+	/// nothing.
 	/// </summary>
-	protected abstract void WriteTexels(Texture texture, in TextureRegion region, ReadOnlySpan<byte> texels);
+	protected abstract void WriteTexels(Texture texture, int level, in TextureRegion region, ReadOnlySpan<byte> texels);
 
 	// The pass whose callback is running, or null between passes and between frames. Set by RecordFrame; read by
 	// ThrowIfRecording on the render thread only, so it needs no synchronisation.

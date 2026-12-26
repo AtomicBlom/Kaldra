@@ -1,6 +1,7 @@
 using BinaryVibrance.Kaldra.Core.Geometry;
 using BinaryVibrance.Kaldra.Core.Graph;
 using BinaryVibrance.Kaldra.Core.Hosting;
+using BinaryVibrance.Kaldra.Core.Materials;
 
 namespace BinaryVibrance.Kaldra.Graph;
 
@@ -71,6 +72,7 @@ public sealed class RecordValidator(bool enabled, TechniqueRegistry techniques, 
 	public void FullScreen(string technique, ReadOnlySpan<ResourceHandle> inputs)
 	{
 		RequireFilterable(technique, inputs);
+		RequireShapes(technique, inputs);
 		RequireDeclared(technique, inputs, AccessKind.Sample, ".Samples");
 	}
 
@@ -78,6 +80,7 @@ public sealed class RecordValidator(bool enabled, TechniqueRegistry techniques, 
 	public void Dispatch(string technique, ReadOnlySpan<ResourceHandle> sampled, ReadOnlySpan<ResourceHandle> storage)
 	{
 		RequireFilterable(technique, sampled);
+		RequireShapes(technique, sampled);
 		RequireDeclared(technique, sampled, AccessKind.Sample, ".Samples");
 		RequireDeclared(technique, storage, AccessKind.ReadWrite, ".ReadWrites");
 	}
@@ -86,6 +89,9 @@ public sealed class RecordValidator(bool enabled, TechniqueRegistry techniques, 
 	public void Draw(in DrawCall call)
 	{
 		RequireFilterable(call.Technique, call.Sampled);
+		// A draw with a material samples the material's textures, which are held to the shader where materials are
+		if (call.Material is null)
+			RequireShapes(call.Technique, call.Sampled);
 		if (!Enabled)
 			return;
 
@@ -149,9 +155,22 @@ public sealed class RecordValidator(bool enabled, TechniqueRegistry techniques, 
 	/// bind whatever the new graph has under that id. The check is a scan of the pass's declarations per graph texture,
 	/// and engine textures need none of it: they are not graph resources and are always sampleable.
 	/// </para>
+	/// <para>
+	/// An engine texture must be flat, and so must the technique's sampler: a list's vertices carry two texture coordinates,
+	/// and nothing in a list says which layer of an array or which slice of a volume it would mean.
+	/// </para>
 	/// </summary>
 	public void DrawList(string technique, in DrawListIdentity identity, ReadOnlySpan<TextureRef> textures)
 	{
+		var samplers = techniques.Find(technique)?.Shape.Samplers ?? default;
+		if (!samplers.IsDefaultOrEmpty && samplers[0].Shape is { } shape && shape != TextureShape.Flat)
+		{
+			throw new TechniqueMismatchException(
+				$"Pass '{PassName}': a draw list on technique '{technique}', whose shader declares '{samplers[0].Name}' as " +
+				$"Sampler{samplers[0].Dimension}. A draw list samples flat textures only: declare it Sampler2D, or draw instances of a quad.",
+				technique);
+		}
+
 		if (identity.IsStable && !streams.IsMinted(identity.Stream))
 		{
 			throw new InvalidDrawCallException(
@@ -165,7 +184,18 @@ public sealed class RecordValidator(bool enabled, TechniqueRegistry techniques, 
 		for (var i = 0; i < textures.Length; i++)
 		{
 			if (textures[i].Resource is not { } resource)
+			{
+				var texture = textures[i].Texture;
+				if (texture.Shape != TextureShape.Flat)
+				{
+					throw new InvalidDrawCallException(
+						PassName,
+						technique,
+						$"a draw list on technique '{technique}' names texture {texture.Id}, which is {SampledShapes.Describe(texture)}, " +
+						"and a draw list samples flat textures only. Draw instances of a quad instead, each with its layer.");
+				}
 				continue;
+			}
 			if (!resource.Format.IsFilterableFloat)
 			{
 				throw new InvalidDrawCallException(
@@ -198,6 +228,26 @@ public sealed class RecordValidator(bool enabled, TechniqueRegistry techniques, 
 				$"technique '{technique}' samples '{resource.Name}' ({resource.Format}) with a linear filter, and this device " +
 				"cannot filter a 32-bit float texture (EngineCapabilities.Float32Filterable is false; WebGPU needs " +
 				"float32-filterable). Sample it with a technique without LinearFilter, which reads the same texels.");
+		}
+	}
+
+	// A graph's targets are flat, or a cube's six faces, and the shader has to declare the sampler for which. Checked with
+	// validation off too: one bound to the wrong kind of sampler reads undefined texels without a word.
+	private void RequireShapes(string technique, ReadOnlySpan<ResourceHandle> sampled)
+	{
+		if (sampled.IsEmpty || techniques.Find(technique) is not { } record || record.Shape.Samplers.IsDefaultOrEmpty)
+			return;
+		var samplers = record.Shape.Samplers;
+		for (var i = 0; i < sampled.Length && i < samplers.Length; i++)
+		{
+			var shape = sampled[i].IsCube ? TextureShape.Cube : TextureShape.Flat;
+			if (samplers[i].Shape is not { } declared || declared == shape)
+				continue;
+			throw new PassBindingException(
+				PassName,
+				sampled[i].Name,
+				$"technique '{technique}' declares '{samplers[i].Name}' as Sampler{samplers[i].Dimension}, and '{sampled[i].Name}', its sampled " +
+				$"input {i}, is a {(shape == TextureShape.Cube ? "cube" : "flat")} target. {SampledShapes.Remedy(shape)}");
 		}
 	}
 

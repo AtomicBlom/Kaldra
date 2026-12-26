@@ -58,4 +58,23 @@ public sealed record EngineCapabilities
 	/// which filter a technique uses is not known when the graph is set — a rule there would reject working graphs.
 	/// </summary>
 	public required bool Float32Filterable { get; init; }
+
+	/// <summary>
+	/// The longest side, in texels, of a flat texture, an array's layers or a cube's faces. A larger texture is refused when
+	/// it is created. 8192 is what WebGPU promises, so what to keep within in an app that also runs there; desktop GPUs have
+	/// 16384.
+	/// </summary>
+	public required int MaxTextureSize { get; init; }
+
+	/// <summary>
+	/// The most layers one array texture has. An array with more is refused when it is created: make two, or put several
+	/// pictures on each layer. 256 is all that can be counted on everywhere; desktop GPUs have 2048.
+	/// </summary>
+	public required int MaxTextureLayers { get; init; }
+
+	/// <summary>
+	/// The longest side of a volume texture, in texels, its depth included. A larger one is refused when it is created. It
+	/// is 2048 or more on most devices, though 2048 a side is 32 GB: memory is the limit met first.
+	/// </summary>
+	public required int MaxVolumeSize { get; init; }
 }

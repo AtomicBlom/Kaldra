@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using BinaryVibrance.Kaldra.Core.Hosting;
 using BinaryVibrance.Kaldra.Core.Materials;
 
@@ -19,6 +20,9 @@ public sealed class MaterialStore
 	private sealed class Entry
 	{
 		public required int[] Textures { get; init; }
+
+		// The handles those ids came from, for what shape each is
+		public required Texture[] Handles { get; init; }
 		public required byte[] Parameters { get; set; }
 		public string? Technique { get; init; }
 
@@ -28,7 +32,14 @@ public sealed class MaterialStore
 	}
 
 	private readonly List<Entry> _materials = [];
-	private readonly Dictionary<string, MaterialLayout> _layouts = [];
+	private readonly Dictionary<string, Contract> _contracts = [];
+
+	// What a technique expects of a material: how much, and what shape each texture has to be
+	private readonly record struct Contract(MaterialLayout Layout, ImmutableArray<ShaderBinding> Samplers)
+	{
+		public bool IsSameAs(in Contract other) =>
+			Layout == other.Layout && Samplers.AsSpan().SequenceEqual(other.Samplers.AsSpan());
+	}
 
 	// The first material to bundle each texture id, so a release of a texture a material holds can name the material.
 	// Materials live as long as the engine, so an entry is never removed.
@@ -48,15 +59,15 @@ public sealed class MaterialStore
 		for (var i = 0; i < textures.Length; i++)
 			ids[i] = textures[i].Id;
 
-		var entry = new Entry { Textures = ids, Parameters = parameters.ToArray(), Technique = technique };
+		var entry = new Entry { Textures = ids, Handles = textures.ToArray(), Parameters = parameters.ToArray(), Technique = technique };
 		var id = _materials.Count;
 		_materials.Add(entry);
 		foreach (var texture in ids)
 			_holders.TryAdd(texture, id);
 		var material = new Material(id);
 
-		if (technique is not null && _layouts.TryGetValue(technique, out var layout))
-			Validate(material, technique, layout, entry);
+		if (technique is not null && _contracts.TryGetValue(technique, out var contract))
+			Validate(material, technique, contract, entry);
 		return material;
 	}
 
@@ -105,10 +116,14 @@ public sealed class MaterialStore
 	/// different layout revalidates every material built for it, so a shader edit that changes the contract is
 	/// reported at the reload instead of shading from a stale binding.
 	/// </summary>
-	public void RegisterTechnique(string technique, MaterialLayout layout)
+	/// <param name="technique">The technique's name.</param>
+	/// <param name="layout">How many textures and how many bytes of parameters it reads.</param>
+	/// <param name="samplers">The samplers its shader declares, in slot order (<see cref="TechniqueShape.Samplers"/>).</param>
+	public void RegisterTechnique(string technique, MaterialLayout layout, ImmutableArray<ShaderBinding> samplers = default)
 	{
-		var changed = !_layouts.TryGetValue(technique, out var previous) || previous != layout;
-		_layouts[technique] = layout;
+		var contract = new Contract(layout, samplers.IsDefault ? [] : samplers);
+		var changed = !_contracts.TryGetValue(technique, out var previous) || !previous.IsSameAs(contract);
+		_contracts[technique] = contract;
 		if (!changed)
 			return;
 
@@ -117,12 +132,12 @@ public sealed class MaterialStore
 			var entry = _materials[id];
 			entry.Validated.Remove(technique);
 			if (entry.Technique == technique)
-				Validate(new Material(id), technique, layout, entry);
+				Validate(new Material(id), technique, contract, entry);
 		}
 	}
 
 	/// <summary>What a technique expects a material to supply, or null when the technique is not registered.</summary>
-	public MaterialLayout? LayoutOf(string technique) => _layouts.TryGetValue(technique, out var layout) ? layout : null;
+	public MaterialLayout? LayoutOf(string technique) => _contracts.TryGetValue(technique, out var contract) ? contract.Layout : null;
 
 	/// <summary>
 	/// Check that <paramref name="material"/> can drive <paramref name="technique"/>, memoized per pair so a repeated
@@ -135,16 +150,18 @@ public sealed class MaterialStore
 		var entry = _materials[material.Id];
 		if (entry.Validated.Contains(technique))
 			return;
-		if (_layouts.TryGetValue(technique, out var layout))
-			Validate(material, technique, layout, entry);
+		if (_contracts.TryGetValue(technique, out var contract))
+			Validate(material, technique, contract, entry);
 		else
 			entry.Validated.Add(technique); // this technique registered no layout, so there is no contract to check against
 	}
 
-	private static void Validate(Material material, string technique, MaterialLayout layout, Entry entry)
+	private static void Validate(Material material, string technique, in Contract contract, Entry entry)
 	{
+		var layout = contract.Layout;
 		if (layout.Accepts(entry.Textures.Length, entry.Parameters.Length))
 		{
+			ValidateShapes(material, technique, contract.Samplers, entry.Handles);
 			entry.Validated.Add(technique);
 			return;
 		}
@@ -164,5 +181,20 @@ public sealed class MaterialStore
 			? $" The shader declares a '{ShaderReflection.MaterialParameterName}' block, so build the material with CreateMaterial<T>(\"{technique}\", in parameters, textures)."
 			: " A technique's expectations come from its shader's reflection, so this is a disagreement between the shader and the material built for it.";
 		throw new TechniqueMismatchException($"Material {material.Id} cannot drive technique '{technique}': it {problem}.{hint}", technique);
+	}
+
+	// Each texture must have the shape its slot's sampler was declared for. One that doesn't is undefined to sample, and in
+	// practice draws black, with nothing said unless the API's own validation is on.
+	private static void ValidateShapes(Material material, string technique, ImmutableArray<ShaderBinding> samplers, Texture[] textures)
+	{
+		for (var i = 0; i < samplers.Length && i < textures.Length; i++)
+		{
+			if (samplers[i].Shape is not { } shape || shape == textures[i].Shape)
+				continue;
+			throw new TechniqueMismatchException(
+				$"Material {material.Id} cannot drive technique '{technique}': its shader declares '{samplers[i].Name}' as " +
+				$"Sampler{samplers[i].Dimension}, and texture {textures[i].Id}, the material's texture {i}, is {SampledShapes.Describe(textures[i])}. " +
+				$"{SampledShapes.Remedy(textures[i].Shape)}", technique);
+		}
 	}
 }
