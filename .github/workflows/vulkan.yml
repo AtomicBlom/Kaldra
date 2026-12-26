@@ -74,7 +74,7 @@ jobs:
         run: dotnet build BinaryVibrance.Kaldra.Tests -c Release -p:KaldraEmitDxil=false
 
       # The GPU tests skip themselves where there is no Vulkan, and pass with the layer missing or its checks off, so all
-      # three are settled first: this test fails if a missing barrier goes unreported, and strict makes its skipping fail.
+      # three are settled first: these tests fail if a missing barrier goes unreported, and strict makes their skipping fail.
       - name: Check that a missing barrier is reported here
         run: >
           dotnet run --project BinaryVibrance.Kaldra.Tests -c Release --no-build --
