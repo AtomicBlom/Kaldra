@@ -135,7 +135,7 @@ public sealed unsafe partial class DirectX12Engine : EngineBase
 		// timeout returns at once and leaves it that way.
 		WaitForSingleObject(_fenceEvent, 0);
 
-		_pipelineBlobs = new DirectX12PipelineBlobCache(_ctx, settings.PersistentPipelineCache);
+		_pipelineBlobs = new DirectX12PipelineBlobCache(_ctx, settings.PersistentPipelineCache, settings.PipelineCachePath);
 		_techniques = new DirectX12TechniqueCache(_ctx, _pipelineBlobs);
 		// Starting sizes, not budgets — the heap grows when a scene wants more. The persistent region holds one table
 		// per (material, technique) and the transient region a frame's per-pass SRVs plus the resource viewer's debug SRVs.

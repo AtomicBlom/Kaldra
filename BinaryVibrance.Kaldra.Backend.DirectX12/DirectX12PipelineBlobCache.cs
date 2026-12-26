@@ -29,7 +29,7 @@ internal sealed unsafe class DirectX12PipelineBlobCache
 	private readonly Dictionary<string, byte[]> _blobs = [];
 	private bool _dirty;
 
-	public DirectX12PipelineBlobCache(DirectX12Context ctx, bool persist)
+	public DirectX12PipelineBlobCache(DirectX12Context ctx, bool persist, string? path = null)
 	{
 		if (!persist)
 			return;
@@ -38,7 +38,7 @@ internal sealed unsafe class DirectX12PipelineBlobCache
 		// versions — nothing portable does — but a blob from an older driver is rejected by D3D12 on use, which is
 		// the check that actually matters.
 		var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(ctx.DeviceName)))[..16];
-		_path = PipelineCacheFile.PathFor("directx12", key);
+		_path = path ?? PipelineCacheFile.PathFor("directx12", key);
 		if (_path is not null)
 			Load(_path);
 	}

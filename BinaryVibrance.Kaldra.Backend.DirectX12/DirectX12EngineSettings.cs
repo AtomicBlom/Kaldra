@@ -40,4 +40,10 @@ public sealed class DirectX12EngineSettings : EngineSettings
 	/// A shader whose DXIL or reflection sidecar cannot be resolved throws; there is no substitute shader.
 	/// </summary>
 	public string ShaderDirectory { get; set; } = Path.Combine(AppContext.BaseDirectory, "shaders");
+
+	/// <summary>
+	/// The file <see cref="EngineSettings.PersistentPipelineCache"/> keeps compiled pipelines in, or null for this user's own,
+	/// which every app on the device shares. For a test, which has to know what is in it.
+	/// </summary>
+	internal string? PipelineCachePath { get; set; }
 }
