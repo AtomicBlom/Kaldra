@@ -81,10 +81,21 @@ internal sealed unsafe class DirectX12TextureStore : IDisposable
 		return Keep(texture);
 	}
 
-	/// <summary>Make a texture of one level with nothing in it, and return its handle. D3D12 zeroes a committed resource
-	/// unless it is asked not to, so there is nothing to clear.</summary>
-	public Texture CreateBlank(int width, int height, TextureFormat format) =>
-		Keep(MakeResource(width, height, format, mipLevels: 1, layers: 1, ResourceStates.PixelShaderResource));
+	/// <summary>Make a texture of one level with nothing in it, and return its handle. D3D12 zeroes new committed memory
+	/// "almost always", which isn't a promise, so the texture is cleared: only a render target or an unordered-access texture
+	/// has a clear of its own, so zeros are staged once and copied over all of it.</summary>
+	public Texture CreateBlank(int width, int height, TextureFormat format)
+	{
+		var texture = MakeResource(width, height, format, mipLevels: 1, layers: 1, ResourceStates.CopyDest);
+		var pitch = PitchOf(width * texture.BytesPerTexel);
+		var most = Math.Min(height, StagingBlocks<DirectX12StagingBlock>.BlockBytes / pitch);
+		_uploads.Stage(most * pitch, out var nothing, out var offset).Clear();
+		// No more is staged until every copy out of it is recorded, so all of them are in the batch that holds it.
+		for (var row = 0; row < height; row += most)
+			CopyPiece(texture, subresource: 0, new TextureRegion(0, row, width, Math.Min(most, height - row)), nothing, offset, pitch);
+		Transition(_uploads.Recorder(), texture.Resource, ResourceStates.CopyDest, ResourceStates.PixelShaderResource);
+		return Keep(texture);
+	}
 
 	// A DEFAULT-heap committed texture with the full mip chain. A cube map is six array slices viewed as a TextureCube.
 	private StoredTexture MakeResource(int width, int height, TextureFormat textureFormat, int mipLevels, int layers, ResourceStates state)
@@ -145,9 +156,8 @@ internal sealed unsafe class DirectX12TextureStore : IDisposable
 	// in one piece, each padded to the row pitch D3D12 copies by.
 	private void CopyRows(in StoredTexture texture, uint subresource, in TextureRegion region, ReadOnlySpan<byte> texels)
 	{
-		const int pitchAlignment = 256; // D3D12_TEXTURE_DATA_PITCH_ALIGNMENT
 		var rowBytes = texels.Length / region.Height;
-		var pitch = (rowBytes + pitchAlignment - 1) & ~(pitchAlignment - 1);
+		var pitch = PitchOf(rowBytes);
 		var most = StagingBlocks<DirectX12StagingBlock>.BlockBytes / pitch;
 		for (var row = 0; row < region.Height; row += most)
 		{
@@ -155,29 +165,37 @@ internal sealed unsafe class DirectX12TextureStore : IDisposable
 			var staged = _uploads.Stage(rows * pitch, out var buffer, out var offset);
 			for (var i = 0; i < rows; i++)
 				texels.Slice((row + i) * rowBytes, rowBytes).CopyTo(staged[(i * pitch)..]);
-
-			var to = new TextureCopyLocation
-			{
-				PResource = texture.Resource.Handle,
-				Type = TextureCopyType.SubresourceIndex,
-				Anonymous = new TextureCopyLocationUnion { SubresourceIndex = subresource },
-			};
-			var from = new TextureCopyLocation
-			{
-				PResource = buffer.Handle,
-				Type = TextureCopyType.PlacedFootprint,
-				Anonymous = new TextureCopyLocationUnion
-				{
-					PlacedFootprint = new PlacedSubresourceFootprint
-					{
-						Offset = offset,
-						Footprint = new SubresourceFootprint { Format = texture.Format, Width = (uint)region.Width, Height = (uint)rows, Depth = 1, RowPitch = (uint)pitch },
-					},
-				},
-			};
-			_uploads.Recorder().CopyTextureRegion(&to, (uint)region.X, (uint)(region.Y + row), 0, &from, (Box*)null);
+			CopyPiece(texture, subresource, region with { Y = region.Y + row, Height = rows }, buffer, offset, pitch);
 		}
 	}
+
+	// Record the copy of one staged piece into the part of a subresource it fills.
+	private void CopyPiece(in StoredTexture texture, uint subresource, in TextureRegion part, ComPtr<ID3D12Resource> staging, ulong offset, int pitch)
+	{
+		var to = new TextureCopyLocation
+		{
+			PResource = texture.Resource.Handle,
+			Type = TextureCopyType.SubresourceIndex,
+			Anonymous = new TextureCopyLocationUnion { SubresourceIndex = subresource },
+		};
+		var from = new TextureCopyLocation
+		{
+			PResource = staging.Handle,
+			Type = TextureCopyType.PlacedFootprint,
+			Anonymous = new TextureCopyLocationUnion
+			{
+				PlacedFootprint = new PlacedSubresourceFootprint
+				{
+					Offset = offset,
+					Footprint = new SubresourceFootprint { Format = texture.Format, Width = (uint)part.Width, Height = (uint)part.Height, Depth = 1, RowPitch = (uint)pitch },
+				},
+			},
+		};
+		_uploads.Recorder().CopyTextureRegion(&to, (uint)part.X, (uint)part.Y, 0, &from, (Box*)null);
+	}
+
+	// A row of that many bytes, padded to what D3D12 copies by (D3D12_TEXTURE_DATA_PITCH_ALIGNMENT).
+	private static int PitchOf(int rowBytes) => (rowBytes + 255) & ~255;
 
 	/// <summary>The texture resource a material binding creates an SRV over.</summary>
 	public ComPtr<ID3D12Resource> Resource(int textureId) => _textures[Slot(textureId)].Resource;
