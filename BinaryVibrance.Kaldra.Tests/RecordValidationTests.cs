@@ -27,7 +27,7 @@ public class RecordValidationTests
 
 	private static RecordValidator ValidatorOn(GraphPass pass, TechniqueRegistry? techniques = null, bool enabled = true, DrawListStreams? streams = null)
 	{
-		var validator = new RecordValidator(enabled, techniques ?? new TechniqueRegistry(), streams ?? new DrawListStreams());
+		var validator = new RecordValidator(enabled, techniques ?? new TechniqueRegistry(), streams ?? new DrawListStreams(), new LiveTextures());
 		validator.BeginPass(pass);
 		return validator;
 	}

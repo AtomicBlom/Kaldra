@@ -24,12 +24,12 @@ public static class RenderContextDispatch
 		/// <param name="over">The image whose size the dispatch covers: a colour, depth or persistent target, or the backbuffer.</param>
 		/// <param name="groupSize">The threads in one group, as the shader's <c>numthreads</c> declares them (X and Y; Z is 1).</param>
 		/// <param name="push">The up-to-sixteen-float scalar block, as for <see cref="IRenderContext.Dispatch"/>.</param>
-		/// <param name="sampled">The technique's sampled inputs (the pass's <c>.Samples</c>).</param>
+		/// <param name="sampled">The textures for the samplers the technique declares, as for <see cref="IRenderContext.Dispatch"/>: targets the pass <c>.Samples</c>, and uploaded textures.</param>
 		/// <param name="storage">The technique's read-write inputs (the pass's <c>.ReadWrites</c>).</param>
 		/// <exception cref="ArgumentOutOfRangeException">A group size of zero.</exception>
 		/// <exception cref="ArgumentException"><paramref name="over"/> is a buffer, which has no pixel size.</exception>
 		public void Dispatch(string technique, ResourceHandle over, (uint X, uint Y) groupSize,
-			ReadOnlySpan<float> push, ReadOnlySpan<ResourceHandle> sampled, ReadOnlySpan<ResourceHandle> storage)
+			ReadOnlySpan<float> push, SampledTextures sampled, ReadOnlySpan<ResourceHandle> storage)
 		{
 			ArgumentNullException.ThrowIfNull(over);
 			if (groupSize.X == 0 || groupSize.Y == 0)

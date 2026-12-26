@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using BinaryVibrance.Kaldra.Core.Geometry;
 using BinaryVibrance.Kaldra.Core.Graph;
 using BinaryVibrance.Kaldra.Core.Hosting;
@@ -30,7 +31,7 @@ namespace BinaryVibrance.Kaldra.Graph;
 /// on a <em>rule</em> rather than on an API call, the rule moves here instead of the code moving anywhere.
 /// </para>
 /// </summary>
-public sealed class RecordValidator(bool enabled, TechniqueRegistry techniques, DrawListStreams streams)
+public sealed class RecordValidator(bool enabled, TechniqueRegistry techniques, DrawListStreams streams, LiveTextures textures)
 {
 	private GraphPass? _pass;
 
@@ -68,34 +69,35 @@ public sealed class RecordValidator(bool enabled, TechniqueRegistry techniques, 
 	/// </summary>
 	public void BeginPass(GraphPass pass) => _pass = pass;
 
-	/// <summary>Validate a fullscreen pass's sampled inputs against the pass's <c>.Samples</c> declarations.</summary>
-	public void FullScreen(string technique, ReadOnlySpan<ResourceHandle> inputs)
-	{
-		RequireFilterable(technique, inputs);
-		RequireShapes(technique, inputs);
-		RequireDeclared(technique, inputs, AccessKind.Sample, ".Samples");
-	}
+	/// <summary>
+	/// Validate a fullscreen pass's inputs: one texture for each sampler its shader declares, of the shape it declares, with
+	/// the graph's own among them declared by the pass's <c>.Samples</c>.
+	/// </summary>
+	public void FullScreen(string technique, SampledTextures inputs) => RequireSampled(technique, inputs);
 
-	/// <summary>Validate a compute dispatch's sampled inputs and read-write storage against the pass's declarations.</summary>
-	public void Dispatch(string technique, ReadOnlySpan<ResourceHandle> sampled, ReadOnlySpan<ResourceHandle> storage)
+	/// <summary>Validate a compute dispatch's sampled textures, as a fullscreen pass's, and its read-write storage against the pass's declarations.</summary>
+	public void Dispatch(string technique, SampledTextures sampled, ReadOnlySpan<ResourceHandle> storage)
 	{
-		RequireFilterable(technique, sampled);
-		RequireShapes(technique, sampled);
-		RequireDeclared(technique, sampled, AccessKind.Sample, ".Samples");
+		RequireSampled(technique, sampled);
 		RequireDeclared(technique, storage, AccessKind.ReadWrite, ".ReadWrites");
 	}
 
 	/// <summary>Validate a draw: its sampled inputs, its geometry source, and that it agrees with the technique's shape.</summary>
 	public void Draw(in DrawCall call)
 	{
-		RequireFilterable(call.Technique, call.Sampled);
 		// A draw with a material samples the material's textures, which are held to the shader where materials are
 		if (call.Material is null)
-			RequireShapes(call.Technique, call.Sampled);
+			RequireSampled(call.Technique, call.Sampled);
+		else if (!call.Sampled.IsEmpty)
+			throw new InvalidDrawCallException(
+				PassName,
+				call.Technique,
+				$"the draw on technique '{call.Technique}' has a Material and names {call.Sampled.Length} texture(s) in Sampled too, " +
+				"and a draw takes its textures from one or the other. Name them all in Sampled, the material's among them, and " +
+				"put its parameters in Uniforms.");
 		if (!Enabled)
 			return;
 
-		RequireDeclared(call.Technique, call.Sampled, AccessKind.Sample, ".Samples");
 		if (call.SkinnedVertices is { } skinned)
 			RequireDeclared(call.Technique, skinned, AccessKind.ReadVertex, ".ReadsVertex");
 		if (call.Instances.GpuBuffer is { } instances)
@@ -209,46 +211,105 @@ public sealed class RecordValidator(bool enabled, TechniqueRegistry techniques, 
 		}
 	}
 
-	// A linear technique can't sample a 32-bit float on a device that doesn't filter one (Float32Filterable). Free where the
-	// device does, which is every desktop GPU; elsewhere one registry lookup and a scan of the sampled inputs.
-	private void RequireFilterable(string technique, ReadOnlySpan<ResourceHandle> sampled)
+	// Everything the textures of a draw or dispatch are held to. All of it but the declaration check runs with validation off
+	// too: a sampler left unfilled, or filled with something it can't read, samples undefined texels without a word. It is
+	// one comparison of two counts, then a few for each texture.
+	private void RequireSampled(string technique, SampledTextures sampled)
 	{
-		if (Float32Filterable || sampled.IsEmpty)
-			return;
-		if (techniques.Find(technique) is not { Descriptor.LinearFilter: true })
-			return;
+		var record = techniques.Find(technique);
+		var samplers = record?.Shape.Samplers ?? default;
+		if (!samplers.IsDefault && sampled.Length != samplers.Length)
+			throw WrongCount(technique, samplers, sampled.Length);
 		for (var i = 0; i < sampled.Length; i++)
 		{
-			var resource = sampled[i];
-			if (!resource.Format.IsFloat32)
-				continue;
-			throw new PassBindingException(
-				PassName,
-				resource.Name,
-				$"technique '{technique}' samples '{resource.Name}' ({resource.Format}) with a linear filter, and this device " +
-				"cannot filter a 32-bit float texture (EngineCapabilities.Float32Filterable is false; WebGPU needs " +
-				"float32-filterable). Sample it with a technique without LinearFilter, which reads the same texels.");
+			var texture = sampled[i];
+			if (texture.Resource is { } target)
+			{
+				RequireFilterable(technique, record, target);
+				RequireShape(technique, samplers, i, target);
+				RequireDeclared(technique, target, AccessKind.Sample, ".Samples");
+			}
+			else
+			{
+				RequireUploaded(technique, record, i, texture.Texture);
+			}
 		}
 	}
 
-	// A graph's targets are flat, or a cube's six faces, and the shader has to declare the sampler for which. Checked with
-	// validation off too: one bound to the wrong kind of sampler reads undefined texels without a word.
-	private void RequireShapes(string technique, ReadOnlySpan<ResourceHandle> sampled)
+	private TechniqueMismatchException WrongCount(string technique, ImmutableArray<ShaderBinding> samplers, int given)
 	{
-		if (sampled.IsEmpty || techniques.Find(technique) is not { } record || record.Shape.Samplers.IsDefaultOrEmpty)
-			return;
-		var samplers = record.Shape.Samplers;
-		for (var i = 0; i < sampled.Length && i < samplers.Length; i++)
+		var problem = given < samplers.Length
+			? $"which leaves {SamplerName(samplers, given)} with none"
+			: "which is more than it reads";
+		var hint = given == 0 ? " A mesh draw may take them from a Material instead." : "";
+		return new TechniqueMismatchException(
+			$"Pass '{PassName}': the shader of technique '{technique}' declares {samplers.Length} sampler(s) and is given {given} " +
+			$"texture(s), {problem}. Name one for each sampler, in the order the shader declares them: a target the pass " +
+			$".Samples, or a texture the app uploaded.{hint}",
+			technique);
+	}
+
+	// A texture the app uploaded has to be one this engine still has, of the shape its sampler was declared for. It is a
+	// colour format, whatever its shape, so it can't be for a sampler that compares depth.
+	private void RequireUploaded(string technique, TechniqueRecord? record, int slot, Texture texture)
+	{
+		var samplers = record?.Shape.Samplers ?? default;
+		if (!textures.Contains(texture))
 		{
-			var shape = sampled[i].IsCube ? TextureShape.Cube : TextureShape.Flat;
-			if (samplers[i].Shape is not { } declared || declared == shape)
-				continue;
-			throw new PassBindingException(
-				PassName,
-				sampled[i].Name,
-				$"technique '{technique}' declares '{samplers[i].Name}' as Sampler{samplers[i].Dimension}, and '{sampled[i].Name}', its sampled " +
-				$"input {i}, is a {(shape == TextureShape.Cube ? "cube" : "flat")} target. {SampledShapes.Remedy(shape)}");
+			throw new InvalidDrawCallException(PassName, technique, texture.Id == 0
+				? $"technique '{technique}' is given nothing for {SamplerName(samplers, slot)}: the texture named there is an " +
+					"unassigned handle (default). Upload one with IEngine.CreateTexture first."
+				: $"technique '{technique}' is given texture {texture.Id} for {SamplerName(samplers, slot)}, which this engine does " +
+					"not have: either IEngine.ReleaseTexture released it, or another engine made it.");
 		}
+		if (samplers.IsDefaultOrEmpty)
+			return;
+		if (record!.Shape.IsCompared(slot))
+		{
+			throw new TechniqueMismatchException(
+				$"Pass '{PassName}': the shader of technique '{technique}' reads {SamplerName(samplers, slot)}, by comparison, and is " +
+				$"given texture {texture.Id}, which the app uploaded. An uploaded texture is a colour format, and only depth can be " +
+				"compared: give it a depth target the pass .Samples.",
+				technique);
+		}
+		if (samplers[slot].Shape is not { } declared || declared == texture.Shape)
+			return;
+		throw new TechniqueMismatchException(
+			$"Pass '{PassName}': the shader of technique '{technique}' declares '{samplers[slot].Name}' as Sampler{samplers[slot].Dimension}, " +
+			$"and texture {texture.Id}, which it is given for its sampler {slot}, is {SampledShapes.Describe(texture)}. {SampledShapes.Remedy(texture.Shape)}",
+			technique);
+	}
+
+	private static string SamplerName(ImmutableArray<ShaderBinding> samplers, int slot) =>
+		samplers.IsDefaultOrEmpty ? $"its sampler {slot}" : $"'{samplers[slot].Name}', its sampler {slot}";
+
+	// A linear technique can't sample a 32-bit float on a device that doesn't filter one (Float32Filterable). Free where the
+	// device does, which is every desktop GPU. An uploaded texture is never 32-bit float.
+	private void RequireFilterable(string technique, TechniqueRecord? record, ResourceHandle target)
+	{
+		if (Float32Filterable || !target.Format.IsFloat32 || record is not { Descriptor.LinearFilter: true })
+			return;
+		throw new PassBindingException(
+			PassName,
+			target.Name,
+			$"technique '{technique}' samples '{target.Name}' ({target.Format}) with a linear filter, and this device " +
+			"cannot filter a 32-bit float texture (EngineCapabilities.Float32Filterable is false; WebGPU needs " +
+			"float32-filterable). Sample it with a technique without LinearFilter, which reads the same texels.");
+	}
+
+	// A graph's target is flat, or a cube's six faces, and the shader has to declare the sampler for which
+	private void RequireShape(string technique, ImmutableArray<ShaderBinding> samplers, int slot, ResourceHandle target)
+	{
+		if (samplers.IsDefaultOrEmpty)
+			return;
+		var shape = target.IsCube ? TextureShape.Cube : TextureShape.Flat;
+		if (samplers[slot].Shape is not { } declared || declared == shape)
+			return;
+		throw new PassBindingException(
+			PassName,
+			target.Name,
+			$"technique '{technique}' declares '{samplers[slot].Name}' as Sampler{samplers[slot].Dimension}, and '{target.Name}', its sampled " +
+			$"input {slot}, is a {(shape == TextureShape.Cube ? "cube" : "flat")} target. {SampledShapes.Remedy(shape)}");
 	}
 
 	/// <summary>

@@ -114,7 +114,7 @@ public abstract class EngineBase : IEngine
 	{
 		ArgumentNullException.ThrowIfNull(settings);
 		Settings = settings;
-		Validation = new RecordValidator(settings.ValidateRecording, Techniques, _drawListStreams);
+		Validation = new RecordValidator(settings.ValidateRecording, Techniques, _drawListStreams, _liveTextures);
 		_defineTechniqueDelegate = DefineTechnique;
 		_waitIdleDelegate = WaitIdle;
 		_resetPipelineCachesDelegate = ResetPipelineCaches;
@@ -916,7 +916,7 @@ public abstract class EngineBase : IEngine
 		ThrowIfRecording(nameof(CreateTexture));
 		ArgumentNullException.ThrowIfNull(data);
 		TextureLimits.Check(data.Descriptor, Capabilities);
-		return UploadTexture(data);
+		return Track(UploadTexture(data));
 	}
 
 	/// <inheritdoc/>
@@ -924,7 +924,7 @@ public abstract class EngineBase : IEngine
 	{
 		ThrowIfRecording(nameof(CreateTexture));
 		TextureLimits.Check(descriptor, Capabilities);
-		return MakeBlankTexture(descriptor);
+		return Track(MakeBlankTexture(descriptor));
 	}
 
 	/// <inheritdoc/>
@@ -934,6 +934,7 @@ public abstract class EngineBase : IEngine
 		ThrowIfRecording(nameof(ReleaseTexture));
 		Materials.ThrowIfHeld(texture);
 		RetireTexture(texture);
+		_liveTextures.Remove(texture);
 	}
 
 	/// <inheritdoc/>
@@ -1061,6 +1062,15 @@ public abstract class EngineBase : IEngine
 
 	// Mints and checks the stream ids stable draw lists are kept under; shared with the record validator.
 	private readonly DrawListStreams _drawListStreams = new();
+
+	// The uploaded textures not yet released; shared with the record validator, which refuses a draw that samples another
+	private readonly LiveTextures _liveTextures = new();
+
+	private Texture Track(Texture texture)
+	{
+		_liveTextures.Add(texture);
+		return texture;
+	}
 
 	/// <inheritdoc/>
 	public int AllocateDrawListStream() => _drawListStreams.Allocate();

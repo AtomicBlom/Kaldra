@@ -63,7 +63,7 @@ public class FloatTargetTests
 		var registry = new TechniqueRegistry();
 		registry.Register("linear", new TechniqueDescriptor("linear", LinearFilter: true), default);
 		registry.Register("nearest", new TechniqueDescriptor("nearest"), default);
-		var validator = new RecordValidator(enabled, registry, new DrawListStreams());
+		var validator = new RecordValidator(enabled, registry, new DrawListStreams(), new LiveTextures());
 		validator.BeginPass(graph.Passes.Single(p => p.Name == "p"));
 		return (validator, sampled);
 	}

@@ -259,10 +259,10 @@ internal sealed unsafe partial class DirectX12RenderContext : IRenderContext, ID
 			_cmd.SetGraphicsRootShaderResourceView((uint)(baked.InputBufferBaseParam + s), _transients!.Resource(_slot, _activeStorageIds[s]).GetGPUVirtualAddress());
 	}
 
-	public void FullScreen(string technique, params ReadOnlySpan<ResourceHandle> inputs) =>
+	public void FullScreen(string technique, params SampledTextures inputs) =>
 		FullScreen(technique, default, inputs);
 
-	public void FullScreen(string technique, ReadOnlySpan<float> push, params ReadOnlySpan<ResourceHandle> inputs)
+	public void FullScreen(string technique, ReadOnlySpan<float> push, params SampledTextures inputs)
 	{
 		var baked = _techniques.GetOrBake(technique, _colorFormats.AsSpan(0, _colorCount), _depthFormat, _depthReadOnly, _samples);
 		_validate.FullScreen(technique, inputs);

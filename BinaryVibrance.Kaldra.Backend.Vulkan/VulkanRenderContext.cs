@@ -302,10 +302,10 @@ internal sealed unsafe partial class VulkanRenderContext : IRenderContext, IDisp
 		_scopeArea = area;
 	}
 
-	public void FullScreen(string technique, params ReadOnlySpan<ResourceHandle> inputs) =>
+	public void FullScreen(string technique, params SampledTextures inputs) =>
 		FullScreen(technique, default, inputs);
 
-	public void FullScreen(string technique, ReadOnlySpan<float> push, params ReadOnlySpan<ResourceHandle> inputs)
+	public void FullScreen(string technique, ReadOnlySpan<float> push, params SampledTextures inputs)
 	{
 		var baked = Bake(technique);
 		var template = _registry[technique];
@@ -355,7 +355,7 @@ internal sealed unsafe partial class VulkanRenderContext : IRenderContext, IDisp
 		var storageCount = PassStorage(storageBuffers, template.Bindings, technique);
 
 		if (inputs.Length > 0 || storageCount > 0 || uboCount > 0)
-			BindSampledInputs(baked, template.Bindings, inputs, template.LinearFilter, storageBuffers[..storageCount], ubos[..uboCount], template.SampleCompare);
+			BindSampledInputs(baked, template, inputs, storageBuffers[..storageCount], ubos[..uboCount]);
 
 		_vk.CmdDraw(_cmd, 3, 1, 0, 0); // 3 fabricated verts cover the target; no vertex buffer
 	}

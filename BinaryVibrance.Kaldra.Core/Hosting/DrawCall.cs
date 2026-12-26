@@ -58,7 +58,8 @@ public ref struct DrawCall
 
 	/// <summary>
 	/// Material whose textures fill the technique's reflected sampler slots in order. <c>null</c> for
-	/// untextured techniques (depth-only, shadow, wire overlay).
+	/// untextured techniques (depth-only, shadow, wire overlay), and for a draw that names its textures in
+	/// <see cref="Sampled"/>: a draw has one or the other.
 	/// </summary>
 	public Material? Material;
 
@@ -72,10 +73,13 @@ public ref struct DrawCall
 	public ReadOnlySpan<byte> Uniforms;
 
 	/// <summary>
-	/// Graph resources bound as sampled inputs 0..N-1, in the same order as <c>FullScreen</c> supplies them.
-	/// Each must be declared via <c>.Samples</c>; the graph derives the read dependency and shader-read transition.
+	/// The textures this draw samples, one for each sampler its shader declares, in that order: graph targets the pass
+	/// declared with <c>.Samples</c> and textures the app uploaded, mixed as the shader needs, as a <c>FullScreen</c> draw's
+	/// inputs are. A mesh that wants its own albedo and a pass's shadow map names both here:
+	/// <c>Sampled = [albedo, shadowMap]</c>. A draw with a <see cref="Material"/> samples the material's textures instead,
+	/// and giving it both throws <see cref="InvalidDrawCallException"/>.
 	/// </summary>
-	public ReadOnlySpan<ResourceHandle> Sampled;
+	public SampledTextures Sampled;
 
 	/// <summary>Short form for the common single-mesh, no-material, primary-view draw.</summary>
 	public static DrawCall Create(Mesh mesh, string technique) => new() { Mesh = mesh, Technique = technique };

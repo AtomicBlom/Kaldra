@@ -380,7 +380,8 @@ public sealed unsafe partial class DirectX12Engine : EngineBase
 			reflection.UniformBufferBytes,
 			descriptor.HasFragmentPush ? DirectX12Technique.ScalarPushSize : 0,
 			descriptor.HasListPush ? DirectX12Technique.ListPushSize : 0,
-			compared.SampledTextures);
+			compared.SampledTextures,
+			compared.ComparedTextures);
 	}
 
 

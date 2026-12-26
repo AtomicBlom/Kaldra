@@ -280,7 +280,8 @@ internal sealed unsafe partial class VulkanEngine : EngineBase, IReattachableSur
 			reflection.UniformBufferBytes,
 			descriptor.HasFragmentPush ? VulkanTechnique.FragmentPushSize : 0,
 			descriptor.HasListPush ? VulkanTechnique.ListPushSize : 0,
-			bindings.SampledTextures);
+			bindings.SampledTextures,
+			bindings.ComparedTextures);
 	}
 
 	// Evict the baked pipelines after a hot-reload so the next bake rebuilds from the re-registered templates.

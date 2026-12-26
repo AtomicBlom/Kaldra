@@ -37,14 +37,17 @@ public interface IRenderContext
 	long Frame { get; }
 
 	/// <summary>
-	/// Draw a fullscreen triangle with the named technique, sampling zero or more <paramref name="inputs"/>
-	/// (each bound, in the order given, as the technique's 0..N-1 sampled input — the backend maps that ordinal
-	/// to its own binding model). With no inputs it's a from-scratch pass (a gradient); with
-	/// one it's the engine's blit/upscale (a fullscreen sample, not a copy); with several it's deferred lighting and the like. Every input must be a resource the
-	/// pass declared with <c>.Samples</c>, so the graph derives the read dependency and shader-read transition.
+	/// Draw a fullscreen triangle with the named technique, sampling zero or more <paramref name="inputs"/>: the k-th fills
+	/// the k-th sampler its shader declares. With no inputs it's a from-scratch pass (a gradient); with one it's the engine's
+	/// blit/upscale (a fullscreen sample, not a copy); with several it's deferred lighting and the like.
+	/// <para>
+	/// An input is a target the pass declared with <c>.Samples</c>, from which the graph derives the read dependency and
+	/// shader-read transition, or a <see cref="Texture"/> the app uploaded, which is declared nowhere: a colour-grading
+	/// table, blue noise, a dirt mask. The two mix in any order (<see cref="SampledTextures"/>).
+	/// </para>
 	/// The render target is the pass's declared <c>.Writes</c> target.
 	/// </summary>
-	void FullScreen(string technique, params ReadOnlySpan<ResourceHandle> inputs);
+	void FullScreen(string technique, params SampledTextures inputs);
 
 	/// <summary>
 	/// As the input-only <c>FullScreen</c> overload, but also supplies a small inline block of
@@ -53,17 +56,18 @@ public interface IRenderContext
 	/// outline's width/glow — without a full resource binding. The technique must be registered as taking a
 	/// fragment-stage constant block (the backend reserves the range in its pipeline layout).
 	/// </summary>
-	void FullScreen(string technique, ReadOnlySpan<float> push, params ReadOnlySpan<ResourceHandle> inputs);
+	void FullScreen(string technique, ReadOnlySpan<float> push, params SampledTextures inputs);
 
 	/// <summary>
-	/// Dispatch a compute technique over a grid of <paramref name="groups"/> workgroups. <paramref name="sampled"/> resources are the technique's 0..S-1 sampled inputs
-	/// (the pass's <c>.Samples</c>); <paramref name="storage"/> resources are its S..S+T-1 read-write inputs
+	/// Dispatch a compute technique over a grid of <paramref name="groups"/> workgroups. <paramref name="sampled"/> fills the
+	/// samplers its shader declares, in order, with targets the pass declared with <c>.Samples</c> and textures the app
+	/// uploaded, as a <c>FullScreen</c> draw's inputs do; <paramref name="storage"/> resources are its read-write inputs
 	/// (the pass's <c>.ReadWrites</c>) — the graph derives the read-write storage transitions and the
 	/// compute↔consumer barriers, and the backend maps the ordinals to its binding model. <paramref name="push"/>
 	/// is the same up-to-sixteen-float scalar channel as the fullscreen overload, delivered to the compute stage.
 	/// Used by the auto-exposure reduction.
 	/// </summary>
-	void Dispatch(string technique, (uint X, uint Y, uint Z) groups, ReadOnlySpan<float> push, ReadOnlySpan<ResourceHandle> sampled, ReadOnlySpan<ResourceHandle> storage);
+	void Dispatch(string technique, (uint X, uint Y, uint Z) groups, ReadOnlySpan<float> push, SampledTextures sampled, ReadOnlySpan<ResourceHandle> storage);
 
 	/// <summary>
 	/// The size in pixels of an image resource this frame — a colour, depth or persistent target (a cube target's: one
@@ -78,9 +82,9 @@ public interface IRenderContext
 	/// <summary>
 	/// Submit a single raster draw command described by <paramref name="call"/>. Handles every combination of
 	/// geometry source (mesh / skinned override / procedural), instancing (none / CPU span / GPU buffer),
-	/// material, view, and extra inputs (uniforms or sampled graph resources). The common case is terse:
+	/// material, view, and extra inputs (uniforms or sampled textures). The common case is terse:
 	/// <c>ctx.Draw(DrawCall.Create(cube, "gbuffer"))</c>; richer combinations use an object initializer.
-	/// Keep-separate verbs: <see cref="FullScreen(string, ReadOnlySpan{ResourceHandle})"/>, <see cref="Dispatch"/>, <see cref="DispatchSkin"/>, and
+	/// Keep-separate verbs: <see cref="FullScreen(string, SampledTextures)"/>, <see cref="Dispatch"/>, <see cref="DispatchSkin"/>, and
 	/// <see cref="DrawList{TVertex}"/> are conceptually distinct and remain their own methods.
 	/// </summary>
 	void Draw(in DrawCall call);

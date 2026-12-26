@@ -10,18 +10,17 @@ namespace BinaryVibrance.Kaldra.Backend.WebGPU;
 [SupportedOSPlatform("browser")]
 internal sealed partial class WebGpuRenderContext
 {
-	public void FullScreen(string technique, params ReadOnlySpan<ResourceHandle> inputs) =>
+	public void FullScreen(string technique, params SampledTextures inputs) =>
 		FullScreen(technique, default, inputs);
 
-	public void FullScreen(string technique, ReadOnlySpan<float> push, params ReadOnlySpan<ResourceHandle> inputs)
+	public void FullScreen(string technique, ReadOnlySpan<float> push, params SampledTextures inputs)
 	{
 		var baked = Bake(technique);
 		_validate.FullScreen(technique, inputs);
-		var transients = _engine.Transients;
 
 		Span<int> views = stackalloc int[inputs.Length];
 		for (var i = 0; i < inputs.Length; i++)
-			views[i] = transients.SampledViewHandle(inputs[i].Id);
+			views[i] = SampledView(inputs[i].BindingId);
 
 		_engine.Writer.SetRenderPipeline(baked.Pipeline);
 		// The float span fills the technique's per-draw block. A KALDRA_PUSH_CONSTANT block (≤16 floats) is filled
@@ -39,7 +38,7 @@ internal sealed partial class WebGpuRenderContext
 		_validate.Draw(call);
 		_engine.Writer.SetRenderPipeline(baked.Pipeline);
 
-		// Sampled inputs come from a material's textures or the pass's sampled graph resources (mutually exclusive).
+		// What the draw samples is a material's textures or the ones it names itself (mutually exclusive).
 		var sampleCount = template.SampleCount;
 		Span<int> views = stackalloc int[sampleCount];
 		if (call.Material is { } material)
@@ -57,9 +56,8 @@ internal sealed partial class WebGpuRenderContext
 		}
 		else
 		{
-			var transients = _engine.Transients;
 			for (var i = 0; i < sampleCount && i < call.Sampled.Length; i++)
-				views[i] = transients.SampledViewHandle(call.Sampled[i].Id);
+				views[i] = SampledView(call.Sampled[i].BindingId);
 		}
 
 		BindAndSet(baked, call.Technique, views, call.Uniforms, default,
@@ -67,7 +65,7 @@ internal sealed partial class WebGpuRenderContext
 		RecordGeometry(call, template.Instance?.Stride ?? 0);
 	}
 
-	public void Dispatch(string technique, (uint X, uint Y, uint Z) groups, ReadOnlySpan<float> push, ReadOnlySpan<ResourceHandle> sampled, ReadOnlySpan<ResourceHandle> storage)
+	public void Dispatch(string technique, (uint X, uint Y, uint Z) groups, ReadOnlySpan<float> push, SampledTextures sampled, ReadOnlySpan<ResourceHandle> storage)
 	{
 		var baked = BakeCompute(technique);
 		var bindings = baked.Template.Bindings;
@@ -88,7 +86,7 @@ internal sealed partial class WebGpuRenderContext
 				var slotSampler = i < bindings.SampledCompared.Length && bindings.SampledCompared[i]
 					? _engine.Samplers.GetComparison(baked.Template.SampleCompare!.Value)
 					: sampler;
-				AddEntry(entries, ref e, bindings.SampledTextureBindings[i], EntryView, transients.SampledViewHandle(sampled[i].Id), 0, 0);
+				AddEntry(entries, ref e, bindings.SampledTextureBindings[i], EntryView, SampledView(sampled[i].BindingId), 0, 0);
 				AddEntry(entries, ref e, bindings.SampledSamplerBindings[i], EntrySampler, slotSampler, 0, 0);
 			}
 
