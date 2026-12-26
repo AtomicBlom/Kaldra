@@ -380,9 +380,6 @@ public class UploadedTextureInPassTests
 
 		public Scene(IRenderBackend backend, EngineSettings settings)
 		{
-			// Baked afresh: a DirectX 12 pipeline some drivers load from the cache samples as another does that differs only in
-			// its sampler, and the tiled techniques differ in nothing else
-			settings.PersistentPipelineCache = false;
 			Engine = backend.Create(Surface.Offscreen(W, H), W, H, settings);
 			Square = Engine.CreateMesh<Vector2>([new(0, 0), new(1, 0), new(0, 1), new(1, 1)], Corner, [0, 1, 2, 2, 1, 3]);
 			Engine.DefineTechnique("frame", new TechniqueDescriptor("colour_ramp"));

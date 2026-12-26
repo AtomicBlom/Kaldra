@@ -24,6 +24,7 @@ internal sealed unsafe partial class VulkanRenderContext
 		SamplerAddress.MirrorClampToEdge => template.LinearFilter ? _mirrorEdgeLinearSampler : _mirrorEdgeNearestSampler,
 		_ => throw new VulkanException($"SamplerAddress '{template.Address}' is not mapped to a sampler."),
 	};
+
 	// Bind what a draw samples as combined image samplers, with the storage buffers and uniforms beside it — the path
 	// FullScreen and a draw without a material share. An input is a graph resource, which the graph put in ShaderReadOnly
 	// before this pass, or an uploaded texture, which is always there. Every destination slot comes from the technique's
