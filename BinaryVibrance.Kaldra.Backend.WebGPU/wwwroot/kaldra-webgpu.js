@@ -5,7 +5,7 @@
 // (see WebGpuCommandWriter.cs) replayed here into a single command encoder. So the WASM↔JS boundary is
 // crossed once per frame, not once per draw.
 
-const PROTOCOL_VERSION = 4;
+const PROTOCOL_VERSION = 5;
 const MAGIC = 0x4C574742; // 'LWGB'
 
 // ── Handle tables (order must match WebGpuHandleAllocator's table ids) ──
