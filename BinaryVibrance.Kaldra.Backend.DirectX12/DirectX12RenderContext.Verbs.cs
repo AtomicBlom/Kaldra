@@ -174,7 +174,7 @@ internal sealed unsafe partial class DirectX12RenderContext
 			var (cpu, gpu) = _descriptors.Allocate((uint)sampled.Length);
 			for (var i = 0; i < sampled.Length; i++)
 				WriteSrv(sampled[i].Id, _descriptors.Offset(cpu, (uint)i));
-			_cmd.SetComputeRootDescriptorTable((uint)baked.TableParam, gpu);
+			BindComputeTextures(baked, gpu);
 		}
 
 		// Storage (the graph put each resource in UNORDERED_ACCESS first), bound in declaration order to match the

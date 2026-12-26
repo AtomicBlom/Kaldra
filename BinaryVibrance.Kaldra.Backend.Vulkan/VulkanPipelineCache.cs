@@ -30,7 +30,7 @@ internal sealed unsafe class VulkanPipelineCache : IDisposable
 	private readonly string? _path;
 	private PipelineCache _cache;
 
-	public VulkanPipelineCache(VulkanContext ctx, bool persist)
+	public VulkanPipelineCache(VulkanContext ctx, bool persist, string? path = null)
 	{
 		_ctx = ctx;
 		_vk = ctx.Vk;
@@ -40,7 +40,7 @@ internal sealed unsafe class VulkanPipelineCache : IDisposable
 		for (var i = 0; i < UuidSize; i++)
 			uuid[i] = properties.PipelineCacheUuid[i];
 
-		_path = persist ? PipelineCacheFile.PathFor("vulkan", Convert.ToHexString(uuid)) : null;
+		_path = persist ? path ?? PipelineCacheFile.PathFor("vulkan", Convert.ToHexString(uuid)) : null;
 		var initial = _path is null ? null : Load(_path, properties, uuid);
 
 		fixed (byte* pInitial = initial)
