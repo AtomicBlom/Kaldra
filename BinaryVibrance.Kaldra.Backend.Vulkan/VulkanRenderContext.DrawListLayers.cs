@@ -59,15 +59,7 @@ internal sealed unsafe partial class VulkanRenderContext
 		for (var i = 0; i < pushLen; i++)
 			block[i] = push[i];
 
-		var sampler = template.Address switch
-		{
-			SamplerAddress.Clamp => template.LinearFilter ? _linearSampler : _nearestSampler,
-			SamplerAddress.Repeat => template.LinearFilter ? _repeatLinearSampler : _repeatNearestSampler,
-			SamplerAddress.MirrorRepeat => template.LinearFilter ? _mirrorLinearSampler : _mirrorNearestSampler,
-			SamplerAddress.ClampToBorder => template.LinearFilter ? _borderLinearSampler : _borderNearestSampler,
-			SamplerAddress.MirrorClampToEdge => template.LinearFilter ? _mirrorEdgeLinearSampler : _mirrorEdgeNearestSampler,
-			_ => throw new VulkanException($"SamplerAddress '{template.Address}' is not mapped to a sampler.")
-		};
+		var sampler = SamplerFor(template);
 
 		// Group-opacity layers are only meaningful on an overlay-vertex list (the only producer of the markers); a
 		// scope to suspend; and a surface-pixel→clip push to size the composite quad. Without all three, markers fold
@@ -145,12 +137,7 @@ internal sealed unsafe partial class VulkanRenderContext
 
 			if (walker.TextureChanged)
 			{
-				// An id offset by DebugTextureBase is a graph resource — a TextureRef the pass declared with .Samples, or
-				// an inspectable one (the resource viewer): sample this frame's live image instead of a loaded
-				// texture-store entry. The graph has already put a declared one in ShaderReadOnlyOptimal for this pass.
-				var view = walker.TextureId >= InspectableResource.DebugTextureBase
-					? _resources.Get(_frameSlot, walker.TextureId - InspectableResource.DebugTextureBase).SampledView
-					: _textures.View(walker.TextureId);
+				var view = SampledView(walker.TextureId);
 				var set = _descriptors.Allocate(drawing.DescriptorSetLayout);
 				var imageInfo = new DescriptorImageInfo { Sampler = sampler, ImageView = view, ImageLayout = ImageLayout.ShaderReadOnlyOptimal };
 				var write = new WriteDescriptorSet

@@ -24,12 +24,14 @@ namespace BinaryVibrance.Kaldra.Graph;
 /// </param>
 /// <param name="ListPushBytes">Capacity of the draw-list push block, which also carries a trailing tag slot. 0 when the technique is not a draw-list technique.</param>
 /// <param name="Samplers">Each sampled texture the shader declares, in the order a draw fills them: what the shape of the texture bound to each is held to. <c>default</c> when the technique reflected no sidecar.</param>
+/// <param name="ComparedSamplers">Which of <paramref name="Samplers"/> the shader reads by comparison (a shadow sampler), one for one.</param>
 public readonly record struct TechniqueShape(
 	MaterialLayout Material,
 	ImmutableArray<int> UniformBufferBytes,
 	int ScalarPushBytes,
 	int ListPushBytes,
-	ImmutableArray<ShaderBinding> Samplers = default)
+	ImmutableArray<ShaderBinding> Samplers = default,
+	ImmutableArray<bool> ComparedSamplers = default)
 {
 	/// <summary>
 	/// The declared size of the constant buffer at <paramref name="slot"/>, or 0 when there is no such slot or the
@@ -37,4 +39,7 @@ public readonly record struct TechniqueShape(
 	/// </summary>
 	public int UniformSlotBytes(int slot) =>
 		!UniformBufferBytes.IsDefaultOrEmpty && (uint)slot < (uint)UniformBufferBytes.Length ? UniformBufferBytes[slot] : 0;
+
+	/// <summary>Whether the shader reads its sampler number <paramref name="slot"/> by comparison, so that only a depth texture can fill it. False when that is unknown.</summary>
+	public bool IsCompared(int slot) => !ComparedSamplers.IsDefaultOrEmpty && (uint)slot < (uint)ComparedSamplers.Length && ComparedSamplers[slot];
 }

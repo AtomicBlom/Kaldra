@@ -137,7 +137,7 @@ internal sealed unsafe partial class DirectX12RenderContext
 				if (walker.TextureChanged)
 				{
 					var (cpu, gpu) = _descriptors.Allocate(1);
-					WriteListTextureSrv(walker.TextureId, cpu);
+					WriteSampledSrv(walker.TextureId, cpu);
 					listTable = gpu;
 				}
 				BindTextures(drawing, listTable);

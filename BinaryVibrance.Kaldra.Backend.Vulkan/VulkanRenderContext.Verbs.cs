@@ -28,7 +28,7 @@ internal sealed unsafe partial class VulkanRenderContext
 		Span<Silk.NET.Vulkan.Buffer> storageBuffers = stackalloc Silk.NET.Vulkan.Buffer[MaxStorageBuffers];
 		var storageCount = PassStorage(storageBuffers, template.Bindings, call.Technique);
 
-		// Material textures (+ those UBOs) or sampled graph resources (+ those UBOs and storage buffers) — mutually
+		// A material's textures (+ those UBOs) or the ones the draw names (+ those UBOs and storage buffers) — mutually
 		// exclusive texture source. An empty combination leaves the draw unbound (the depth-only path with no constants).
 		if (call.Material is { } material)
 		{
@@ -39,7 +39,7 @@ internal sealed unsafe partial class VulkanRenderContext
 		}
 		else if (!call.Sampled.IsEmpty || uboCount > 0 || storageCount > 0)
 		{
-			BindSampledInputs(baked, template.Bindings, call.Sampled, template.LinearFilter, storageBuffers[..storageCount], ubos[..uboCount], template.SampleCompare);
+			BindSampledInputs(baked, template, call.Sampled, storageBuffers[..storageCount], ubos[..uboCount]);
 		}
 
 		if (call.Instances.IndirectBuffer is { } args)
@@ -99,7 +99,7 @@ internal sealed unsafe partial class VulkanRenderContext
 		}
 	}
 
-	public void Dispatch(string technique, (uint X, uint Y, uint Z) groups, ReadOnlySpan<float> push, ReadOnlySpan<ResourceHandle> sampled, ReadOnlySpan<ResourceHandle> storage)
+	public void Dispatch(string technique, (uint X, uint Y, uint Z) groups, ReadOnlySpan<float> push, SampledTextures sampled, ReadOnlySpan<ResourceHandle> storage)
 	{
 		var baked = Bake(technique);
 		_validate.Dispatch(technique, sampled, storage);
@@ -135,10 +135,9 @@ internal sealed unsafe partial class VulkanRenderContext
 		var total = sampled.Length + storage.Length + readOnly + uniforms;
 		if (total > 0)
 		{
-			// Sampled inputs use the technique's declared filter (matching the Draw/FullScreen path and DirectX12's
-			// sampler) — not a hardcoded nearest, which silently diverged from DirectX12 for a LinearFilter pass —
-			// and a slot the shader reads by comparison takes the technique's comparison sampler, as a draw's does.
-			var sampler = template.LinearFilter ? _linearSampler : _nearestSampler;
+			// Sampled inputs are read through the technique's own filter and address mode, and a slot the shader reads by
+			// comparison through its comparison sampler, as a draw's are.
+			var sampler = SamplerFor(template);
 			// Each descriptor's slot and its type come from the same reflected binding, so they cannot disagree.
 			// They could before: the slot was this loop's index while the type was chosen from the runtime handle's
 			// kind, and the layout groups every storage image ahead of every storage buffer — so a pass that supplied
@@ -153,9 +152,8 @@ internal sealed unsafe partial class VulkanRenderContext
 				new() { SType = StructureType.WriteDescriptorSet, DstSet = set, DescriptorCount = 1, DstBinding = binding, DescriptorType = type };
 			for (var i = 0; i < sampled.Length; i++, count++)
 			{
-				ref var image = ref _resources.Get(_frameSlot, sampled[i].Id);
 				var slotSampler = map.ComparedTextures[i] ? CompareSampler(template.SampleCompare!.Value) : sampler;
-				imageInfos[count] = new DescriptorImageInfo { Sampler = slotSampler, ImageView = image.SampledView, ImageLayout = ImageLayout.ShaderReadOnlyOptimal };
+				imageInfos[count] = new DescriptorImageInfo { Sampler = slotSampler, ImageView = SampledView(sampled[i].BindingId), ImageLayout = ImageLayout.ShaderReadOnlyOptimal };
 				writes[count] = Write((uint)map.SampledTextures[i].Index, DescriptorType.CombinedImageSampler);
 				writes[count].PImageInfo = &imageInfos[count];
 			}

@@ -25,9 +25,9 @@ public class RecordValidationTests
 		return graph.Passes.Single(p => p.Name == name);
 	}
 
-	private static RecordValidator ValidatorOn(GraphPass pass, TechniqueRegistry? techniques = null, bool enabled = true, DrawListStreams? streams = null)
+	private static RecordValidator ValidatorOn(GraphPass pass, TechniqueRegistry? techniques = null, bool enabled = true, DrawListStreams? streams = null, LiveTextures? textures = null)
 	{
-		var validator = new RecordValidator(enabled, techniques ?? new TechniqueRegistry(), streams ?? new DrawListStreams());
+		var validator = new RecordValidator(enabled, techniques ?? new TechniqueRegistry(), streams ?? new DrawListStreams(), textures ?? new LiveTextures());
 		validator.BeginPass(pass);
 		return validator;
 	}
@@ -439,6 +439,110 @@ public class RecordValidationTests
 			Should.NotThrow(() => flat.Dispatch("t", [declared], []));
 			Should.NotThrow(() => flat.Draw(new DrawCall { Technique = "t", VertexCount = 3, Sampled = [declared] }));
 		}
+	}
+
+	// A frame and a table of colours, and a depth map read by comparison
+	private static readonly TechniqueRegistry Grading = RegistryWith("grade", new TechniqueDescriptor("grade", SampleCompare: DepthCompare.LessOrEqual),
+		new TechniqueShape(new MaterialLayout(3, 0), [], ScalarPushBytes: 0, ListPushBytes: 0,
+			Samplers:
+			[
+				new ShaderBinding("frame", 0, ShaderBindingKind.SampledTexture, Dimension: "2D"),
+				new ShaderBinding("table", 1, ShaderBindingKind.SampledTexture, Dimension: "3D"),
+				new ShaderBinding("depthMap", 2, ShaderBindingKind.SampledTexture, Dimension: "2D"),
+			],
+			ComparedSamplers: [false, false, true]));
+
+	private static readonly Texture Table = new(1, TextureDescriptor.Volume(4, 4, 4, TextureFormat.Rgba8Unorm));
+	private static readonly Texture Flat = new(2, 4, 4);
+
+	[Test]
+	[Arguments(true)]
+	[Arguments(false)]
+	public void Targets_and_uploaded_textures_are_held_to_their_samplers_in_order(bool enabled)
+	{
+		ColorHandle frame = null!;
+		DepthHandle depth = null!;
+		var pass = PassOf(g =>
+		{
+			frame = g.Screen.Color("lit", Format.Rgba8Srgb);
+			depth = g.Screen.Depth("shadows", Format.Depth32F);
+			g.Pass("seed").Writes(frame).WritesDepth(depth);
+			g.Pass("p").Samples(frame, depth).Writes(g.Backbuffer);
+		});
+		var live = new LiveTextures();
+		live.Add(Table);
+		live.Add(Flat);
+		var validator = ValidatorOn(pass, Grading, enabled, textures: live);
+
+		Accepts([frame, Table, depth]);
+		Accepts([Flat, Table, depth]); // the app's own picture graded, which is no business of the graph's
+
+		Refuses<TechniqueMismatchException>([frame, Flat, depth], "'table' as Sampler3D", "a flat texture");
+		Refuses<TechniqueMismatchException>([Table, frame, depth], "'frame' as Sampler2D", "a volume 4 texels deep");
+		Refuses<PassBindingException>([frame, frame, depth], "'table' as Sampler3D", "'lit'");
+		Refuses<TechniqueMismatchException>([frame, Table, Flat], "'depthMap'", "by comparison", "texture 2");
+		Refuses<TechniqueMismatchException>([], "3 sampler(s)", "given 0", "'frame'");
+		Refuses<TechniqueMismatchException>([frame, Table], "3 sampler(s)", "given 2", "'depthMap'");
+		Refuses<TechniqueMismatchException>([frame, Table, depth, Flat], "3 sampler(s)", "given 4", "more than it reads");
+		Refuses<InvalidDrawCallException>([frame, default, depth], "'table'", "unassigned");
+		Refuses<InvalidDrawCallException>([(ColorHandle)null!, Table, depth], "'frame'", "null target");
+		Refuses<InvalidDrawCallException>([frame, new Texture(9, TextureDescriptor.Volume(4, 4, 4, TextureFormat.Rgba8Unorm)), depth], "texture 9", "'table'", "another engine");
+
+		live.Remove(Table);
+		Refuses<InvalidDrawCallException>([frame, Table, depth], "texture 1", "'table'", "ReleaseTexture");
+
+		void Accepts(TextureRef[] textures)
+		{
+			Should.NotThrow(() => validator.FullScreen("grade", textures));
+			Should.NotThrow(() => validator.Dispatch("grade", textures, []));
+			Should.NotThrow(() => validator.Draw(new DrawCall { Technique = "grade", VertexCount = 3, Sampled = textures }));
+		}
+
+		void Refuses<TException>(TextureRef[] textures, params string[] says) where TException : Exception
+		{
+			TException[] refused =
+			[
+				Should.Throw<TException>(() => validator.FullScreen("grade", textures)),
+				Should.Throw<TException>(() => validator.Dispatch("grade", textures, [])),
+				Should.Throw<TException>(() => validator.Draw(new DrawCall { Technique = "grade", VertexCount = 3, Sampled = textures })),
+			];
+			foreach (var one in refused)
+			{
+				foreach (var said in (string[])["'p'", "'grade'", .. says])
+					one.Message.ShouldContain(said);
+			}
+		}
+	}
+
+	[Test]
+	public void A_target_beside_an_uploaded_texture_is_still_declared()
+	{
+		var (pass, declared, undeclared) = SamplingPass();
+		var live = new LiveTextures();
+		live.Add(Table);
+		var registry = RegistryWith("grade", new TechniqueDescriptor("grade"), new TechniqueShape(new MaterialLayout(2, 0), [], ScalarPushBytes: 0, ListPushBytes: 0));
+		var validator = ValidatorOn(pass, registry, textures: live);
+
+		Should.NotThrow(() => validator.FullScreen("grade", (TextureRef[])[declared, Table]));
+		Should.Throw<PassBindingException>(() => validator.FullScreen("grade", (TextureRef[])[Table, undeclared])).Resource.ShouldBe("undeclared");
+
+		// A technique nothing is known of the samplers of still can't be given a texture that is gone
+		live.Remove(Table);
+		Should.Throw<InvalidDrawCallException>(() => validator.FullScreen("grade", (TextureRef[])[declared, Table])).Message.ShouldContain("its sampler 1");
+	}
+
+	[Test]
+	[Arguments(true)]
+	[Arguments(false)]
+	public void A_draw_takes_its_textures_from_a_material_or_from_the_call(bool enabled)
+	{
+		var (pass, declared, _) = SamplingPass();
+		var validator = ValidatorOn(pass, Sampling("t", "2D"), enabled);
+
+		Should.NotThrow(() => validator.Draw(new DrawCall { Technique = "t", VertexCount = 3, Material = new Material(1) }));
+		var both = Should.Throw<InvalidDrawCallException>(() => validator.Draw(new DrawCall { Technique = "t", VertexCount = 3, Material = new Material(1), Sampled = [declared] }));
+		both.Message.ShouldContain("Material");
+		both.Message.ShouldContain("Sampled");
 	}
 
 	[Test]

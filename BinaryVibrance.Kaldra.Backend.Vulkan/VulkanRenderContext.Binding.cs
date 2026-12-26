@@ -8,19 +8,36 @@ namespace BinaryVibrance.Kaldra.Backend.Vulkan;
 
 internal sealed unsafe partial class VulkanRenderContext
 {
-	// Bind sampled graph resources (transients) as combined image samplers — the path FullScreen and the instanced
-	// light volumes share. The graph put each in ShaderReadOnly before this pass. Every destination slot comes from
-	// the technique's reflected bindings, so the k-th supplied input lands on the k-th sampler slot the shader
-	// declared whatever number that is. (The slots used to be counted out here as 0..N-1, then the storage buffers
-	// and UBOs offset past `inputs.Length` — the count the *pass* supplied, not the count the *shader* declares, so
-	// a pass supplying fewer inputs than the shader reflects shifted every following descriptor onto a wrong slot.)
-	private void BindSampledInputs(VulkanTechnique baked, in ShaderBindingMap map, ReadOnlySpan<ResourceHandle> inputs, bool linear, ReadOnlySpan<Silk.NET.Vulkan.Buffer> storageBuffers = default, ReadOnlySpan<UniformBinding> ubos = default, DepthCompare? compare = null)
+	// The view a TextureRef.BindingId names: an uploaded texture's, or this frame's live image of a graph resource (its
+	// resolve, where it is multisampled). The graph has put a resource the pass .Samples in ShaderReadOnly for it.
+	private ImageView SampledView(int bindingId) => bindingId >= InspectableResource.DebugTextureBase
+		? _resources.Get(_frameSlot, bindingId - InspectableResource.DebugTextureBase).SampledView
+		: _textures.View(bindingId);
+
+	// The sampler that every texture a technique doesn't compare is read through: its filter and its address mode.
+	private Sampler SamplerFor(in VulkanTechniqueTemplate template) => template.Address switch
 	{
-		var sampler = linear ? _linearSampler : _nearestSampler;
+		SamplerAddress.Clamp => template.LinearFilter ? _linearSampler : _nearestSampler,
+		SamplerAddress.Repeat => template.LinearFilter ? _repeatLinearSampler : _repeatNearestSampler,
+		SamplerAddress.MirrorRepeat => template.LinearFilter ? _mirrorLinearSampler : _mirrorNearestSampler,
+		SamplerAddress.ClampToBorder => template.LinearFilter ? _borderLinearSampler : _borderNearestSampler,
+		SamplerAddress.MirrorClampToEdge => template.LinearFilter ? _mirrorEdgeLinearSampler : _mirrorEdgeNearestSampler,
+		_ => throw new VulkanException($"SamplerAddress '{template.Address}' is not mapped to a sampler."),
+	};
+
+	// Bind what a draw samples as combined image samplers, with the storage buffers and uniforms beside it — the path
+	// FullScreen and a draw without a material share. An input is a graph resource, which the graph put in ShaderReadOnly
+	// before this pass, or an uploaded texture, which is always there. Every destination slot comes from the technique's
+	// reflected bindings, so the k-th input lands on the k-th sampler slot the shader declared whatever number that is, and
+	// the storage buffers and uniforms after them on theirs whatever the inputs number.
+	private void BindSampledInputs(VulkanTechnique baked, in VulkanTechniqueTemplate template, SampledTextures inputs, ReadOnlySpan<Silk.NET.Vulkan.Buffer> storageBuffers = default, ReadOnlySpan<UniformBinding> ubos = default)
+	{
+		var map = template.Bindings;
+		var sampler = SamplerFor(template);
 		// A slot the shader reads by comparison takes a comparison sampler, filtered (the hardware's 2×2 PCF). Which
 		// slots compare is fixed by the shader, and so by the layout; the compare function is the technique's, so the key
 		// names that sampler too.
-		var compareSampler = map.ComparedCount > 0 ? CompareSampler(compare!.Value) : default;
+		var compareSampler = map.ComparedCount > 0 ? CompareSampler(template.SampleCompare!.Value) : default;
 		var count = inputs.Length + storageBuffers.Length + ubos.Length;
 		var imageInfos = stackalloc DescriptorImageInfo[inputs.Length];
 		var bufferInfos = stackalloc DescriptorBufferInfo[storageBuffers.Length + ubos.Length];
@@ -29,11 +46,11 @@ internal sealed unsafe partial class VulkanRenderContext
 		var w = 0;
 		for (var i = 0; i < inputs.Length; i++)
 		{
-			ref var image = ref _resources.Get(_frameSlot, inputs[i].Id);
+			var view = SampledView(inputs[i].BindingId);
 			imageInfos[i] = new DescriptorImageInfo
 			{
 				Sampler = map.ComparedTextures[i] ? compareSampler : sampler,
-				ImageView = image.SampledView,
+				ImageView = view,
 				ImageLayout = ImageLayout.ShaderReadOnlyOptimal,
 			};
 			writes[w++] = new WriteDescriptorSet
@@ -44,7 +61,7 @@ internal sealed unsafe partial class VulkanRenderContext
 				DescriptorType = DescriptorType.CombinedImageSampler,
 				PImageInfo = &imageInfos[i],
 			};
-			key.Add(map.SampledTextures[i].Index, BoundObject.View, image.SampledView.Handle);
+			key.Add(map.SampledTextures[i].Index, BoundObject.View, view.Handle);
 		}
 		// Read-only storage buffers (SSBOs), at the slots the shader gave them.
 		for (var s = 0; s < storageBuffers.Length; s++)
@@ -91,15 +108,7 @@ internal sealed unsafe partial class VulkanRenderContext
 		_materials.ValidateAgainst(material, technique);
 		var textures = _materials.TexturesOf(material.Id);
 
-		var sampler = template.Address switch
-		{
-			SamplerAddress.Clamp => template.LinearFilter ? _linearSampler : _nearestSampler,
-			SamplerAddress.Repeat => template.LinearFilter ? _repeatLinearSampler : _repeatNearestSampler,
-			SamplerAddress.MirrorRepeat => template.LinearFilter ? _mirrorLinearSampler : _mirrorNearestSampler,
-			SamplerAddress.ClampToBorder => template.LinearFilter ? _borderLinearSampler : _borderNearestSampler,
-			SamplerAddress.MirrorClampToEdge => template.LinearFilter ? _mirrorEdgeLinearSampler : _mirrorEdgeNearestSampler,
-			_ => throw new VulkanException($"SamplerAddress '{template.Address}' is not mapped to a sampler."),
-		};
+		var sampler = SamplerFor(template);
 		var count = template.SampleCount + ubos.Length;
 		var imageInfos = stackalloc DescriptorImageInfo[template.SampleCount];
 		var bufferInfos = stackalloc DescriptorBufferInfo[ubos.Length];
@@ -202,9 +211,9 @@ internal sealed unsafe partial class VulkanRenderContext
 	/// waits for, since a frame in flight may still bind the set. Called before the object is destroyed, while the
 	/// handle is still its own: once the driver reuses it, a key still naming it would match the next object to get it.
 	/// <para>
-	/// Usually there is nothing to drop. A material holds its textures for its whole life, and the draw-list and skinning
-	/// paths write per-frame sets, so a released object reaches this cache only through a path that caches what it
-	/// binds without pinning it — but such a path is one edit away, and this is what keeps it correct.
+	/// What there is to drop is the sets of draws that named the texture themselves (<c>DrawCall.Sampled</c>, a
+	/// <c>FullScreen</c> draw's inputs), since nothing holds one of those. A material holds its textures for its whole life,
+	/// and the draw-list, dispatch and skinning paths write per-frame sets, so neither puts a releasable object here.
 	/// </para>
 	/// </summary>
 	public void EvictBindings(BoundObject kind, ulong handle, ulong lastReadingFrame)

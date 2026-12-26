@@ -6,9 +6,9 @@ namespace BinaryVibrance.Kaldra.Core.Materials;
 /// How a technique's sampler treats texture coordinates outside <c>[0,1]</c> — technique state the backend
 /// bakes into its sampler (Vulkan <c>VkSamplerAddressMode</c>, D3D12 <c>D3D12_TEXTURE_ADDRESS_MODE</c>). Like
 /// <see cref="BlendMode"/> and <see cref="TechniqueDescriptor.LinearFilter"/>, it is fixed-function intent
-/// reflection can't infer, so the technique states it. The post passes keep the default <see cref="Clamp"/>
-/// (a fullscreen sample never leaves the unit square); material techniques that tile a texture across geometry
-/// use <see cref="Repeat"/>.
+/// reflection can't infer, so the technique states it. The default <see cref="Clamp"/> suits a post pass, whose
+/// fullscreen sample never leaves the unit square; a technique that tiles a texture, across geometry or over a
+/// frame, uses <see cref="Repeat"/>. It goes for every texture the technique samples.
 /// </summary>
 public enum SamplerAddress
 {

@@ -104,7 +104,7 @@ internal sealed partial class WebGpuRenderContext
 			// Bound unconditionally, so walker.TextureChanged has nothing to save here: the push block carries this
 			// command's tag at a fresh dynamic offset, so the bind group has to be set either way — and the group itself
 			// is already cached by the resources it names, which is what the desktop backends' memoisation buys them.
-			BindCommand(drawing, sampler, ListTextureView(walker.TextureId), push, walker.Tag);
+			BindCommand(drawing, sampler, SampledView(walker.TextureId), push, walker.Tag);
 
 			var (clipX, clipY, clipW, clipH) = walker.Scissor;
 			writer.SetScissor(clipX, clipY, clipW, clipH);
@@ -127,10 +127,11 @@ internal sealed partial class WebGpuRenderContext
 	// Index-buffer format id understood by the shim's OP_SET_INDEX_BUFFER: 0 = uint16.
 	private const int IndexFormatUint16 = 0;
 
-	// The view a draw-list texture id names: a loaded texture's, or — offset by DebugTextureBase — a graph resource's
-	// live view, for a TextureRef the pass declared with .Samples (the graph made it sampleable for this pass). The
-	// bind-group cache keys on the view handle, and graph views are dropped from it whenever they are recreated.
-	private int ListTextureView(int textureId) => textureId >= InspectableResource.DebugTextureBase
+	// The view a TextureRef.BindingId names: a loaded texture's, or — offset by DebugTextureBase — a graph resource's live
+	// view, for one the pass declared with .Samples (the graph made it sampleable for this pass). The bind-group cache
+	// keys on the view handle: graph views are dropped from it whenever they are recreated, and a loaded texture's when
+	// the app releases it.
+	private int SampledView(int textureId) => textureId >= InspectableResource.DebugTextureBase
 		? _engine.Transients.SampledViewHandle(textureId - InspectableResource.DebugTextureBase)
 		: _engine.TextureView(textureId);
 

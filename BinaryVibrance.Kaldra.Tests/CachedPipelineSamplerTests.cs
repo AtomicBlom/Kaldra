@@ -36,12 +36,12 @@ public class CachedPipelineSamplerTests
 			   $"draw, {(linear ? "linear" : "nearest")}, {address}",
 			   new TechniqueDescriptor("level_probe", HasVertexInput: true, LinearFilter: linear, Address: address),
 			   [.. Places.Select(place => Read(place, linear, address))]),
-		// Clamped only: Vulkan clamps a dispatch's inputs whatever its technique says
-		.. from linear in new[] { false, true }
+		.. from address in Enum.GetValues<SamplerAddress>()
+		   from linear in new[] { false, true }
 		   select new Probe(
-			   $"dispatch, {(linear ? "linear" : "nearest")}",
-			   TechniqueDescriptor.Compute("sampler_probe_compute") with { LinearFilter = linear },
-			   [.. Places.Select(place => Read(place, linear, SamplerAddress.Clamp))]),
+			   $"dispatch, {(linear ? "linear" : "nearest")}, {address}",
+			   TechniqueDescriptor.Compute("sampler_probe_compute") with { LinearFilter = linear, Address = address },
+			   [.. Places.Select(place => Read(place, linear, address))]),
 		// The ramp is 0.25 then 0.75, compared with 0.5
 		new Probe("compare, LessOrEqual", new TechniqueDescriptor("compare_probe", SampleCompare: DepthCompare.LessOrEqual), [0f, 1f]),
 		new Probe("compare, GreaterOrEqual", new TechniqueDescriptor("compare_probe", SampleCompare: DepthCompare.GreaterOrEqual), [1f, 0f]),
@@ -60,7 +60,7 @@ public class CachedPipelineSamplerTests
 				Check(backend, settings(file), Probes, "compiled");
 				new FileInfo(file).Length.ShouldBeGreaterThan(0, $"{backend.Name}: the first run should leave its pipelines for the next.");
 				Check(backend, settings(file), [.. Probes.Reverse()], "from the cache, in the opposite order");
-				foreach (var alone in Probes.Where(probe => probe.Name is "draw, linear, MirrorRepeat" or "dispatch, linear"))
+				foreach (var alone in Probes.Where(probe => probe.Name is "draw, linear, MirrorRepeat" or "dispatch, linear, Repeat"))
 					Check(backend, settings(file), [alone], "from the cache, with no other");
 			}
 			finally

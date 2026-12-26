@@ -79,7 +79,7 @@ internal sealed partial class MetalRenderContext
 			var (clipX, clipY, clipW, clipH) = walker.Scissor;
 			if (clipW <= 0 || clipH <= 0)
 				continue;
-			BindTexture(template.Bindings.SampledTextures[0], ListTexture(walker.TextureId));
+			BindTexture(template.Bindings.SampledTextures[0], SampledTexture(walker.TextureId));
 			BindSampler(template.Bindings.SampledSamplers[0], sampler);
 			BindPush(template, technique, push[..Math.Min(push.Length, DrawListGeometry.MaxListPushFloats)], walker.Tag);
 			_encoder.SetScissor(new Mtl.ScissorRect((nuint)clipX, (nuint)clipY, (nuint)clipW, (nuint)clipH));
@@ -135,8 +135,8 @@ internal sealed partial class MetalRenderContext
 		SetPipeline(technique, template);
 	}
 
-	// The texture a list's id names: an app texture, or, offset by DebugTextureBase, a graph resource the pass samples.
-	private nint ListTexture(int textureId) => textureId >= InspectableResource.DebugTextureBase
+	// The texture a TextureRef.BindingId names: an app texture, or, offset by DebugTextureBase, a graph resource the pass samples.
+	private nint SampledTexture(int textureId) => textureId >= InspectableResource.DebugTextureBase
 		? engine.Transients.SampledTexture(textureId - InspectableResource.DebugTextureBase)
 		: engine.TextureHandle(textureId);
 

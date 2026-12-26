@@ -129,9 +129,9 @@ public ref struct DrawListWalker
 	public uint Tag { get; private set; }
 
 	/// <summary>
-	/// The texture id a draw step samples, already resolved through the submission's texture span by
-	/// <see cref="Resolve"/>: an engine texture is its own <see cref="Texture.Id"/>, and a graph texture is its resource
-	/// id offset by <see cref="InspectableResource.DebugTextureBase"/>.
+	/// The texture a draw step samples, already looked up in the submission's texture span, as its
+	/// <see cref="TextureRef.BindingId"/>: an engine texture is its own <see cref="Texture.Id"/>, and a graph texture is its
+	/// resource id offset by <see cref="InspectableResource.DebugTextureBase"/>.
 	/// </summary>
 	public int TextureId { get; private set; }
 
@@ -231,7 +231,7 @@ public ref struct DrawListWalker
 			IndexCount = c.IndexCount;
 			VertexOffset = c.VertexOffset;
 			Tag = c.Tag;
-			TextureId = Resolve(_textures[Math.Clamp(c.TextureIndex, 0, _textures.Length - 1)]);
+			TextureId = _textures[Math.Clamp(c.TextureIndex, 0, _textures.Length - 1)].BindingId;
 			TextureChanged = TextureId != _boundTextureId;
 			_boundTextureId = TextureId;
 			Step = DrawListStep.Draw;
@@ -240,15 +240,6 @@ public ref struct DrawListWalker
 
 		return false;
 	}
-
-	/// <summary>
-	/// The id a backend binds for <paramref name="texture"/>. A graph texture takes the encoding
-	/// <see cref="IRenderContext.ResolveInspectable"/> already hands out, so a backend resolves every live graph image
-	/// through one branch, and the memoisation compares one integer whichever kind a command names. Texture stores never
-	/// mint an id that reaches the base, so the two ranges cannot overlap.
-	/// </summary>
-	public static int Resolve(in TextureRef texture) =>
-		texture.Resource is { } resource ? InspectableResource.DebugTextureBase + resource.Id : texture.Texture.Id;
 
 	/// <summary>
 	/// Pop one still-open layer for the defensive unwind, reporting the depth being abandoned; false once none are
