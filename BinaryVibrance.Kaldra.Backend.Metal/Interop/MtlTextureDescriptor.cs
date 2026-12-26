@@ -8,6 +8,7 @@ internal readonly struct MtlTextureDescriptor(nint handle)
 	private static readonly nint SelSetPixelFormat = ObjC.Selector("setPixelFormat:");
 	private static readonly nint SelSetWidth = ObjC.Selector("setWidth:");
 	private static readonly nint SelSetHeight = ObjC.Selector("setHeight:");
+	private static readonly nint SelSetDepth = ObjC.Selector("setDepth:");
 	private static readonly nint SelSetMipmapLevelCount = ObjC.Selector("setMipmapLevelCount:");
 	private static readonly nint SelSetSampleCount = ObjC.Selector("setSampleCount:");
 	private static readonly nint SelSetArrayLength = ObjC.Selector("setArrayLength:");
@@ -33,6 +34,8 @@ internal readonly struct MtlTextureDescriptor(nint handle)
 	public void SetSampleCount(int count) => ObjC.SendVoid(Handle, SelSetSampleCount, (nuint)count);
 
 	public void SetArrayLength(int length) => ObjC.SendVoid(Handle, SelSetArrayLength, (nuint)length);
+
+	public void SetDepth(int depth) => ObjC.SendVoid(Handle, SelSetDepth, (nuint)depth);
 
 	public void Release() => ObjC.Release(Handle);
 }

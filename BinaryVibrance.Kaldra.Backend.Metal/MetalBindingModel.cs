@@ -149,7 +149,7 @@ internal sealed partial class MetalBindingModel
 					compared.Add(isCompared);
 					if (isCompared)
 						comparedBindings.Add(ordinal);
-					neutral.Add(new ShaderBinding(name, ordinal++, ShaderBindingKind.SampledTexture));
+					neutral.Add(new ShaderBinding(name, ordinal++, ShaderBindingKind.SampledTexture, Dimension: SampledShapes.DimensionOf(type)));
 				}
 			}
 		}

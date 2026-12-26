@@ -189,6 +189,7 @@ internal sealed class WebGpuTechnique : IDisposable
 		VertexFormat.Float3 => "float32x3",
 		VertexFormat.Float4 => "float32x4",
 		VertexFormat.UInt4 => "uint32x4",
+		VertexFormat.UInt => "uint32",
 		VertexFormat.Half4 => "float16x4",
 		VertexFormat.UNorm4 => "unorm8x4",
 		_ => throw new WebGpuException($"No WebGPU vertex format mapping for {format}."),

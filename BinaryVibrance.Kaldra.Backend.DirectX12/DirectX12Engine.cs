@@ -164,6 +164,9 @@ public sealed unsafe partial class DirectX12Engine : EngineBase
 			MaxColorAttachments = DirectX12Context.MaxColorAttachments,
 			MinUniformBufferOffsetAlignment = DirectX12Context.ConstantBufferOffsetAlignment,
 			Float32Filterable = _ctx.Float32Filterable,
+			MaxTextureSize = DirectX12Context.MaxTextureSize,
+			MaxTextureLayers = DirectX12Context.MaxTextureLayers,
+			MaxVolumeSize = DirectX12Context.MaxVolumeSize,
 		};
 
 		KaldraLog.Info($"DirectX12 backend up on {_ctx.DeviceName} ({BufferCount} buffers, {(settings.VSync ? "vsync" : "no-vsync")}).");
@@ -379,7 +382,8 @@ public sealed unsafe partial class DirectX12Engine : EngineBase
 			new MaterialLayout(inputCount, reflection.MaterialParameterBytes, compared.ComparedCount),
 			reflection.UniformBufferBytes,
 			descriptor.HasFragmentPush ? DirectX12Technique.ScalarPushSize : 0,
-			descriptor.HasListPush ? DirectX12Technique.ListPushSize : 0);
+			descriptor.HasListPush ? DirectX12Technique.ListPushSize : 0,
+			compared.SampledTextures);
 	}
 
 
@@ -519,7 +523,9 @@ public sealed unsafe partial class DirectX12Engine : EngineBase
 
 	protected override Texture UploadTexture(TextureData data) => _textures.Create(data);
 
-	protected override Texture MakeBlankTexture(int width, int height, TextureFormat format) => _textures.CreateBlank(width, height, format);
+	protected override Texture MakeBlankTexture(in TextureDescriptor descriptor) => _textures.CreateBlank(descriptor);
+
+	protected override TextureDescriptor DescriptorOf(Texture texture) => _textures.DescriptorOf(texture.Id);
 
 	// Unlike a mesh, a texture may still have a copy pending: its upload is recorded into a batch that executes ahead of
 	// the next frame. So it waits for the next value the frame fence signals — after the next frame, which follows the
@@ -530,7 +536,8 @@ public sealed unsafe partial class DirectX12Engine : EngineBase
 
 	// Recorded into the upload batch, which executes ahead of the next frame, as a new texture's upload does. A release
 	// that follows still waits for the next fence value, which covers the batch.
-	protected override void WriteTexels(Texture texture, in TextureRegion region, ReadOnlySpan<byte> texels) => _textures.Write(texture.Id, region, texels);
+	protected override void WriteTexels(Texture texture, int level, in TextureRegion region, ReadOnlySpan<byte> texels) =>
+		_textures.Write(texture.Id, level, region, texels);
 
 	[DllImport("kernel32", SetLastError = true)]
 	private static extern nint CreateEventW(nint lpEventAttributes, int bManualReset, int bInitialState, nint lpName);

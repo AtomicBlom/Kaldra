@@ -13,11 +13,12 @@ internal readonly unsafe struct MtlBlitEncoder(nint handle)
 
 	public nint Handle { get; } = handle;
 
-	/// <summary>Copy rows from a buffer into part of a 2D texture level.</summary>
-	public void CopyToTexture(nint buffer, int offset, int bytesPerRow, in TextureRegion region, nint texture, int slice, int level)
+	/// <summary>Copy rows from a buffer into part of one image of a texture: <paramref name="slice"/> is its array layer or cube
+	/// face, <paramref name="z"/> how deep into a volume it is.</summary>
+	public void CopyToTexture(nint buffer, int offset, int bytesPerRow, in TextureRegion region, nint texture, int slice, int z, int level)
 	{
 		var size = new Mtl.Size((nuint)region.Width, (nuint)region.Height, 1);
-		var origin = new Mtl.Size((nuint)region.X, (nuint)region.Y, 0);
+		var origin = new Mtl.Size((nuint)region.X, (nuint)region.Y, (nuint)z);
 		((delegate* unmanaged<nint, nint, nint, nuint, nuint, nuint, Mtl.Size, nint, nuint, nuint, Mtl.Size, void>)ObjC.MsgSend)(
 			Handle, SelCopyBufferToTexture, buffer, (nuint)offset, (nuint)bytesPerRow, (nuint)(bytesPerRow * region.Height), size, texture, (nuint)slice, (nuint)level, origin);
 	}

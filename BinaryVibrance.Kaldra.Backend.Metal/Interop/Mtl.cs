@@ -75,6 +75,7 @@ internal static class Mtl
 		Type2DArray = 3,
 		Type2DMultisample = 4,
 		TypeCube = 5,
+		Type3D = 7,
 	}
 
 	public enum PrimitiveType : ulong
@@ -158,6 +159,7 @@ internal static class Mtl
 	// MTLGPUFamily, an NSInteger enum: the families the backend asks a device about.
 	public enum GpuFamily : long
 	{
+		Apple3 = 1003,
 		Apple7 = 1007,
 		Mac2 = 2002,
 	}
@@ -181,6 +183,7 @@ internal static class Mtl
 		Float2 = 29,
 		Float3 = 30,
 		Float4 = 31,
+		UInt = 36,
 		UInt4 = 39,
 	}
 

@@ -12,6 +12,10 @@ namespace BinaryVibrance.Kaldra.Assets;
 /// separately (no graphics-API type, no upload). An optional half-texel <c>inset</c> pulls each rect in from the
 /// cell edge so nearest/linear sampling never bleeds a neighbouring cell at the seam.
 /// </para>
+/// <para>
+/// When every cell is one size, <see cref="BinaryVibrance.Kaldra.Core.Materials.TextureData.FromSheet"/> cuts the same sheet
+/// into an array texture instead: its layers are numbered as the cells are here, and need no inset, because layers never bleed.
+/// </para>
 /// </summary>
 public sealed class SpriteSheet
 {

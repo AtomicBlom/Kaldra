@@ -10,7 +10,7 @@ namespace BinaryVibrance.Kaldra.Backend.DirectX12;
 
 /// <summary>
 /// Owns GPU-resident textures — the DirectX12 counterpart of the Vulkan backend's <c>VulkanTextureStore</c>.
-/// Each texture is a DEFAULT-heap committed <c>Texture2D</c> with a full mip chain,
+/// Each texture is a DEFAULT-heap committed <c>Texture2D</c> (or <c>Texture3D</c>, for a volume) with a full mip chain,
 /// uploaded once from an UPLOAD-heap staging buffer via per-subresource <c>CopyTextureRegion</c>, then left in
 /// <c>PixelShaderResource</c>. Mip levels arrive pre-built on the CPU in <see cref="TextureData"/>, so the
 /// store just lays each level into the staging buffer at the footprint <c>GetCopyableFootprints</c> reports.
@@ -24,12 +24,10 @@ internal sealed unsafe class DirectX12TextureStore : IDisposable
 	{
 		public ComPtr<ID3D12Resource> Resource;
 		public DxgiFormat Format;
-		public uint MipLevels;
-		public bool IsCube;
 		public bool Released; // the id's slot after IEngine.ReleaseTexture: no resource, and Slot refuses it
 
-		// Its shape, which an update is held to (TextureUpdates.Check).
-		public int Width, Height, BytesPerTexel;
+		// What it was created as, which its SRVs follow and an update is held to
+		public TextureDescriptor Descriptor;
 	}
 
 	private readonly DirectX12Context _ctx;
@@ -70,35 +68,42 @@ internal sealed unsafe class DirectX12TextureStore : IDisposable
 	{
 		// Created ready to receive the copies, which are recorded into the shared upload batch rather than a list of their
 		// own. The batch executes before the frame that samples the texture, so nothing has to wait here.
-		var texture = MakeResource(data.Width, data.Height, data.Format, data.MipsPerFace, data.LayerCount, ResourceStates.CopyDest);
+		var texture = MakeResource(data.Descriptor, ResourceStates.CopyDest);
 		for (var i = 0; i < data.Levels.Count; i++)
 		{
-			// The levels are face-major, which is the order D3D12 counts subresources in.
-			var level = data.Levels[i];
-			CopyRows(texture, (uint)i, new TextureRegion(0, 0, level.Width, level.Height), level.Pixels);
+			var (level, region) = TextureUpdates.PlaceOf(data.Descriptor, i);
+			CopyImages(texture, level, region, data.Levels[i].Pixels);
 		}
 		Transition(_uploads.Recorder(), texture.Resource, ResourceStates.CopyDest, ResourceStates.PixelShaderResource);
 		return Keep(texture);
 	}
 
-	/// <summary>Make a texture of one level with nothing in it, and return its handle. D3D12 zeroes new committed memory
-	/// "almost always", which isn't a promise, so the texture is cleared: only a render target or an unordered-access texture
-	/// has a clear of its own, so zeros are staged once and copied over all of it.</summary>
-	public Texture CreateBlank(int width, int height, TextureFormat format)
+	/// <summary>Make a texture with nothing in it, and return its handle. D3D12 zeroes new committed memory "almost always",
+	/// which isn't a promise, so every level of it is cleared: only a render target or an unordered-access texture has a clear
+	/// of its own, so zeros are staged once and copied over all of it.</summary>
+	public Texture CreateBlank(in TextureDescriptor descriptor)
 	{
-		var texture = MakeResource(width, height, format, mipLevels: 1, layers: 1, ResourceStates.CopyDest);
-		var pitch = PitchOf(width * texture.BytesPerTexel);
-		var most = Math.Min(height, StagingBlocks<DirectX12StagingBlock>.BlockBytes / pitch);
-		_uploads.Stage(most * pitch, out var nothing, out var offset).Clear();
+		var texture = MakeResource(descriptor, ResourceStates.CopyDest);
+		// The largest level's rows are the longest, so what clears it clears the rest
+		var texelBytes = descriptor.Format.BytesPerTexel;
+		var most = Math.Min(descriptor.Height, StagingBlocks<DirectX12StagingBlock>.BlockBytes / PitchOf(descriptor.Width * texelBytes));
+		_uploads.Stage(most * PitchOf(descriptor.Width * texelBytes), out var nothing, out var offset).Clear();
 		// No more is staged until every copy out of it is recorded, so all of them are in the batch that holds it.
-		for (var row = 0; row < height; row += most)
-			CopyPiece(texture, subresource: 0, new TextureRegion(0, row, width, Math.Min(most, height - row)), nothing, offset, pitch);
+		for (var level = 0; level < descriptor.MipLevels; level++)
+		{
+			var (width, height, depth) = descriptor.SizeAt(level);
+			// A volume has one layer and the rest one slice, so this is every image of the level
+			for (var z = 0; z < depth * descriptor.Layers; z++)
+				for (var row = 0; row < height; row += most)
+					CopyPiece(texture, level, new TextureRegion(0, row, width, Math.Min(most, height - row), z), nothing, offset, PitchOf(width * texelBytes));
+		}
 		Transition(_uploads.Recorder(), texture.Resource, ResourceStates.CopyDest, ResourceStates.PixelShaderResource);
 		return Keep(texture);
 	}
 
-	// A DEFAULT-heap committed texture with the full mip chain. A cube map is six array slices viewed as a TextureCube.
-	private StoredTexture MakeResource(int width, int height, TextureFormat textureFormat, int mipLevels, int layers, ResourceStates state)
+	// A DEFAULT-heap committed texture with the full mip chain. An array's layers and a cube's faces are array slices, and
+	// only the SRV tells them apart; a volume is a resource of its own kind.
+	private StoredTexture MakeResource(in TextureDescriptor descriptor, ResourceStates state)
 	{
 		// Ids are never reused, and from DebugTextureBase up they name graph resources instead; refuse before allocating.
 		if (_textures.Count + 1 >= InspectableResource.DebugTextureBase)
@@ -109,22 +114,22 @@ internal sealed unsafe class DirectX12TextureStore : IDisposable
 				"up name graph resources for the resource viewer.");
 		}
 
-		var format = textureFormat switch
+		var format = descriptor.Format switch
 		{
 			TextureFormat.Rgba8Srgb => DxgiFormat.FormatR8G8B8A8UnormSrgb,
 			TextureFormat.Rgba8Unorm => DxgiFormat.FormatR8G8B8A8Unorm,
 			TextureFormat.Rgba16F => DxgiFormat.FormatR16G16B16A16Float,
-			_ => throw new NotSupportedException($"No DirectX12 texture format mapping for {textureFormat}."),
+			_ => throw new NotSupportedException($"No DirectX12 texture format mapping for {descriptor.Format}."),
 		};
 		var defaultHeap = new HeapProperties { Type = HeapType.Default, CPUPageProperty = CpuPageProperty.Unknown, MemoryPoolPreference = MemoryPool.Unknown, CreationNodeMask = 1, VisibleNodeMask = 1 };
 		var desc = new ResourceDesc
 		{
-			Dimension = ResourceDimension.Texture2D,
+			Dimension = descriptor.Shape == TextureShape.Volume ? ResourceDimension.Texture3D : ResourceDimension.Texture2D,
 			Alignment = 0,
-			Width = (ulong)width,
-			Height = (uint)height,
-			DepthOrArraySize = (ushort)layers,
-			MipLevels = (ushort)mipLevels,
+			Width = (ulong)descriptor.Width,
+			Height = (uint)descriptor.Height,
+			DepthOrArraySize = (ushort)(descriptor.Shape == TextureShape.Volume ? descriptor.Depth : descriptor.Layers),
+			MipLevels = (ushort)descriptor.MipLevels,
 			Format = format,
 			SampleDesc = new Silk.NET.DXGI.SampleDesc { Count = 1, Quality = 0 },
 			Layout = TextureLayout.LayoutUnknown,
@@ -138,23 +143,30 @@ internal sealed unsafe class DirectX12TextureStore : IDisposable
 		{
 			Resource = resource,
 			Format = format,
-			MipLevels = (uint)mipLevels,
-			IsCube = layers == 6,
-			Width = width,
-			Height = height,
-			BytesPerTexel = textureFormat.BytesPerTexel,
+			Descriptor = descriptor,
 		};
 	}
 
 	private Texture Keep(in StoredTexture texture)
 	{
 		_textures.Add(texture);
-		return new Texture(_textures.Count, texture.Width, texture.Height);
+		return new Texture(_textures.Count, texture.Descriptor);
 	}
 
-	// Copy tightly packed texels into part of one subresource that is open to copies, as many rows at a time as are staged
-	// in one piece, each padded to the row pitch D3D12 copies by.
-	private void CopyRows(in StoredTexture texture, uint subresource, in TextureRegion region, ReadOnlySpan<byte> texels)
+	// D3D12 numbers a texture's subresources layer by layer, each layer's levels together. A volume's slices are all in one.
+	private static uint SubresourceOf(in TextureDescriptor texture, int level, int layer) =>
+		(uint)(texture.Shape == TextureShape.Volume ? level : layer * texture.MipLevels + level);
+
+	// Copy tightly packed texels into part of one level of a texture that is open to copies, a layer or a slice at a time.
+	private void CopyImages(in StoredTexture texture, int level, in TextureRegion region, ReadOnlySpan<byte> texels)
+	{
+		var imageBytes = texels.Length / region.Depth;
+		for (var i = 0; i < region.Depth; i++)
+			CopyRows(texture, level, region with { Z = region.Z + i, Depth = 1 }, texels.Slice(i * imageBytes, imageBytes));
+	}
+
+	// Copy one image, as many rows at a time as are staged in one piece, each padded to the row pitch D3D12 copies by.
+	private void CopyRows(in StoredTexture texture, int level, in TextureRegion region, ReadOnlySpan<byte> texels)
 	{
 		var rowBytes = texels.Length / region.Height;
 		var pitch = PitchOf(rowBytes);
@@ -165,18 +177,18 @@ internal sealed unsafe class DirectX12TextureStore : IDisposable
 			var staged = _uploads.Stage(rows * pitch, out var buffer, out var offset);
 			for (var i = 0; i < rows; i++)
 				texels.Slice((row + i) * rowBytes, rowBytes).CopyTo(staged[(i * pitch)..]);
-			CopyPiece(texture, subresource, region with { Y = region.Y + row, Height = rows }, buffer, offset, pitch);
+			CopyPiece(texture, level, region with { Y = region.Y + row, Height = rows }, buffer, offset, pitch);
 		}
 	}
 
-	// Record the copy of one staged piece into the part of a subresource it fills.
-	private void CopyPiece(in StoredTexture texture, uint subresource, in TextureRegion part, ComPtr<ID3D12Resource> staging, ulong offset, int pitch)
+	// Record the copy of one staged piece into the part of one image it fills. A volume's slices are depths in one subresource.
+	private void CopyPiece(in StoredTexture texture, int level, in TextureRegion part, ComPtr<ID3D12Resource> staging, ulong offset, int pitch)
 	{
 		var to = new TextureCopyLocation
 		{
 			PResource = texture.Resource.Handle,
 			Type = TextureCopyType.SubresourceIndex,
-			Anonymous = new TextureCopyLocationUnion { SubresourceIndex = subresource },
+			Anonymous = new TextureCopyLocationUnion { SubresourceIndex = SubresourceOf(texture.Descriptor, level, part.Z) },
 		};
 		var from = new TextureCopyLocation
 		{
@@ -191,7 +203,8 @@ internal sealed unsafe class DirectX12TextureStore : IDisposable
 				},
 			},
 		};
-		_uploads.Recorder().CopyTextureRegion(&to, (uint)part.X, (uint)part.Y, 0, &from, (Box*)null);
+		var slice = texture.Descriptor.Shape == TextureShape.Volume ? (uint)part.Z : 0;
+		_uploads.Recorder().CopyTextureRegion(&to, (uint)part.X, (uint)part.Y, slice, &from, (Box*)null);
 	}
 
 	// A row of that many bytes, padded to what D3D12 copies by (D3D12_TEXTURE_DATA_PITCH_ALIGNMENT).
@@ -203,32 +216,38 @@ internal sealed unsafe class DirectX12TextureStore : IDisposable
 	/// <summary>The DXGI format an SRV over this texture uses.</summary>
 	public DxgiFormat SrvFormat(int textureId) => _textures[Slot(textureId)].Format;
 
-	/// <summary>The texture's mip-level count (so the SRV exposes the whole chain, not just mip 0).</summary>
-	public uint MipLevels(int textureId) => _textures[Slot(textureId)].MipLevels;
-
-	/// <summary>True when the texture is a cube map (six array slices), so the SRV is created as a <c>TextureCube</c>.</summary>
-	public bool IsCube(int textureId) => _textures[Slot(textureId)].IsCube;
+	/// <summary>What a live texture was created as: its shape decides the SRV's dimension, and its mip count what the SRV exposes.</summary>
+	public TextureDescriptor DescriptorOf(int textureId) => _textures[Slot(textureId)].Descriptor;
 
 	/// <summary>
-	/// Copy <paramref name="texels"/> into part of a texture's resource in place, through the upload batch, ahead of the next
-	/// frame. The resource is not replaced, so the SRVs naming it stay.
+	/// Copy <paramref name="texels"/> into part of one level of a texture's resource in place, through the upload batch, ahead
+	/// of the next frame. The resource is not replaced, so the SRVs naming it stay. Only the subresources written change
+	/// state, so filling a large array a layer at a time costs each time what that layer does.
 	/// <para>
 	/// Frames already executed may still sample the texture, and an update before this one may still be writing it. Queue
 	/// order answers both rather than a wait: the copy is bracketed by transitions out of and back into
 	/// <c>PixelShaderResource</c>, and a transition waits for the queue's earlier work on the resource.
 	/// </para>
 	/// </summary>
-	public void Write(int textureId, in TextureRegion region, ReadOnlySpan<byte> texels)
+	public void Write(int textureId, int level, in TextureRegion region, ReadOnlySpan<byte> texels)
 	{
 		var texture = _textures[Slot(textureId)];
-		TextureUpdates.Check(textureId, texture.Width, texture.Height, texture.BytesPerTexel, (int)texture.MipLevels, texture.IsCube ? 6 : 1, region, texels.Length);
-
-		Transition(_uploads.Recorder(), texture.Resource, ResourceStates.PixelShaderResource, ResourceStates.CopyDest);
-		CopyRows(texture, subresource: 0, region, texels);
-		Transition(_uploads.Recorder(), texture.Resource, ResourceStates.CopyDest, ResourceStates.PixelShaderResource);
+		TransitionWritten(texture, level, region, ResourceStates.PixelShaderResource, ResourceStates.CopyDest);
+		CopyImages(texture, level, region, texels);
+		TransitionWritten(texture, level, region, ResourceStates.CopyDest, ResourceStates.PixelShaderResource);
 	}
 
-	private static void Transition(ComPtr<ID3D12GraphicsCommandList> cmd, ComPtr<ID3D12Resource> resource, ResourceStates before, ResourceStates after)
+	// A barrier names one subresource or all of them, so several layers of one level are a barrier each
+	private void TransitionWritten(in StoredTexture texture, int level, in TextureRegion region, ResourceStates before, ResourceStates after)
+	{
+		var images = texture.Descriptor.Shape == TextureShape.Volume ? 1 : region.Depth;
+		for (var i = 0; i < images; i++)
+			Transition(_uploads.Recorder(), texture.Resource, before, after, SubresourceOf(texture.Descriptor, level, region.Z + i));
+	}
+
+	private const uint AllSubresources = 0xffffffff;
+
+	private static void Transition(ComPtr<ID3D12GraphicsCommandList> cmd, ComPtr<ID3D12Resource> resource, ResourceStates before, ResourceStates after, uint subresource = AllSubresources)
 	{
 		var barrier = new ResourceBarrier
 		{
@@ -239,7 +258,7 @@ internal sealed unsafe class DirectX12TextureStore : IDisposable
 				Transition = new ResourceTransitionBarrier
 				{
 					PResource = resource.Handle,
-					Subresource = 0xffffffff, // all subresources
+					Subresource = subresource,
 					StateBefore = before,
 					StateAfter = after,
 				},

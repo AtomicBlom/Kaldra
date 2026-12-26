@@ -51,6 +51,16 @@ internal sealed unsafe class DirectX12Context : IDisposable
 	/// (<c>D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT</c>).</summary>
 	public const int MaxColorAttachments = 8;
 
+	/// <summary>The longest side of a 2D texture or a cube's face, which feature level 11 and up all have
+	/// (<c>D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION</c>).</summary>
+	public const int MaxTextureSize = 16384;
+
+	/// <summary>The most layers of an array (<c>D3D12_REQ_TEXTURE2D_ARRAY_AXIS_DIMENSION</c>).</summary>
+	public const int MaxTextureLayers = 2048;
+
+	/// <summary>The longest side of a volume (<c>D3D12_REQ_TEXTURE3D_U_V_OR_W_DIMENSION</c>).</summary>
+	public const int MaxVolumeSize = 2048;
+
 	/// <summary>The alignment a constant-buffer view's offset must satisfy. Fixed by the API rather than probed
 	/// (<c>D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT</c>).</summary>
 	public const int ConstantBufferOffsetAlignment = 256;

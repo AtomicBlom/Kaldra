@@ -23,11 +23,13 @@ namespace BinaryVibrance.Kaldra.Graph;
 /// technique declares none, which means a push has nowhere to go unless a uniform slot is free.
 /// </param>
 /// <param name="ListPushBytes">Capacity of the draw-list push block, which also carries a trailing tag slot. 0 when the technique is not a draw-list technique.</param>
+/// <param name="Samplers">Each sampled texture the shader declares, in the order a draw fills them: what the shape of the texture bound to each is held to. <c>default</c> when the technique reflected no sidecar.</param>
 public readonly record struct TechniqueShape(
 	MaterialLayout Material,
 	ImmutableArray<int> UniformBufferBytes,
 	int ScalarPushBytes,
-	int ListPushBytes)
+	int ListPushBytes,
+	ImmutableArray<ShaderBinding> Samplers = default)
 {
 	/// <summary>
 	/// The declared size of the constant buffer at <paramref name="slot"/>, or 0 when there is no such slot or the

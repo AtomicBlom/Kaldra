@@ -123,10 +123,10 @@ internal sealed class WebGpuLayerTargets : IDisposable
 	{
 		var texture = _handles.Allocate(WebGpuHandleAllocator.Textures);
 		var label = $"ui.layer#{depth}@{size.Width}x{size.Height}";
-		WebGpuInterop.CreateTexture(texture, size.Width, size.Height, 1, size.FormatId,
+		WebGpuInterop.CreateTexture(texture, isVolume: false, size.Width, size.Height, depthOrLayers: 1, mipCount: 1, size.FormatId,
 			WebGpuStateMapping.RenderAttachment | WebGpuStateMapping.TextureBinding, 1, label);
 		var view = _handles.Allocate(WebGpuHandleAllocator.Views);
-		WebGpuInterop.CreateTextureView(view, texture, size.FormatId, 0, 1, label + ".view");
+		WebGpuInterop.CreateTextureView(view, texture, size.FormatId, WebGpuBindingModel.ViewDimensionFlat, baseMip: 0, mipCount: 1, label + ".view");
 		return new Target(texture, view);
 	}
 

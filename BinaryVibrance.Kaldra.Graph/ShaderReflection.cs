@@ -206,7 +206,7 @@ public readonly record struct ShaderReflection
 				else
 				{
 					var textureKind = readWrite ? ShaderBindingKind.StorageImage : ShaderBindingKind.SampledTexture;
-					bindings.Add(new ShaderBinding(name, index, textureKind, slotCount));
+					bindings.Add(new ShaderBinding(name, index, textureKind, slotCount, Dimension: readWrite ? null : SampledShapes.DimensionOf(type)));
 				}
 			}
 		}

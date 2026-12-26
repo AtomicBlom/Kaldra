@@ -139,16 +139,16 @@ internal sealed class WebGpuTransientResources : IDisposable
 			throw new WebGpuException($"'{resource.Name}' is a multisampled depth target and a pass samples it; only a multisampled colour target is resolved for sampling.");
 		// Multisampled and sampled: drawn into here, resolved out of it into a texture a shader can sample
 		var usage = resolves ? WebGpuStateMapping.RenderAttachment : tex.Usage;
-		WebGpuInterop.CreateTexture(tex.TextureHandle, w, h, mipCount: 1, formatId, usage, sampleCount: samples, resource.Name);
+		WebGpuInterop.CreateTexture(tex.TextureHandle, isVolume: false, w, h, depthOrLayers: 1, mipCount: 1, formatId, usage, sampleCount: samples, resource.Name);
 		tex.ViewHandle = _handles.Allocate(WebGpuHandleAllocator.Views);
-		WebGpuInterop.CreateTextureView(tex.ViewHandle, tex.TextureHandle, formatId, baseMip: 0, mipCount: 1, resource.Name);
+		WebGpuInterop.CreateTextureView(tex.ViewHandle, tex.TextureHandle, formatId, WebGpuBindingModel.ViewDimensionFlat, baseMip: 0, mipCount: 1, resource.Name);
 		if (!resolves)
 			return;
 		tex.ResolveTexture = _handles.Allocate(WebGpuHandleAllocator.Textures);
-		WebGpuInterop.CreateTexture(tex.ResolveTexture, w, h, mipCount: 1, formatId, WebGpuStateMapping.RenderAttachment | WebGpuStateMapping.TextureBinding,
+		WebGpuInterop.CreateTexture(tex.ResolveTexture, isVolume: false, w, h, depthOrLayers: 1, mipCount: 1, formatId, WebGpuStateMapping.RenderAttachment | WebGpuStateMapping.TextureBinding,
 			sampleCount: 1, resource.Name + ".resolve");
 		tex.ResolveView = _handles.Allocate(WebGpuHandleAllocator.Views);
-		WebGpuInterop.CreateTextureView(tex.ResolveView, tex.ResolveTexture, formatId, baseMip: 0, mipCount: 1, resource.Name + ".resolve");
+		WebGpuInterop.CreateTextureView(tex.ResolveView, tex.ResolveTexture, formatId, WebGpuBindingModel.ViewDimensionFlat, baseMip: 0, mipCount: 1, resource.Name + ".resolve");
 	}
 
 	// A cube target: one six-layer texture, a cube view over all six for sampling (VIEW_DIMENSIONS "cube" in the shim),
@@ -160,20 +160,16 @@ internal sealed class WebGpuTransientResources : IDisposable
 		tex.Height = h;
 		tex.TextureHandle = _handles.Allocate(WebGpuHandleAllocator.Textures);
 		var formatId = WebGpuFormatMapping.ToWebGpu(resource.Format);
-		WebGpuInterop.CreateLayeredTexture(tex.TextureHandle, w, h, resource.Layers, formatId, tex.Usage, resource.Name);
+		WebGpuInterop.CreateTexture(tex.TextureHandle, isVolume: false, w, h, resource.Layers, mipCount: 1, formatId, tex.Usage, sampleCount: 1, resource.Name);
 		tex.ViewHandle = _handles.Allocate(WebGpuHandleAllocator.Views);
-		WebGpuInterop.CreateLayerView(tex.ViewHandle, tex.TextureHandle, formatId, CubeDimension, baseLayer: 0, layerCount: resource.Layers, resource.Name);
+		WebGpuInterop.CreateLayerView(tex.ViewHandle, tex.TextureHandle, formatId, WebGpuBindingModel.ViewDimensionCube, baseLayer: 0, layerCount: resource.Layers, resource.Name);
 		tex.FaceViews = new int[resource.Layers];
 		for (var face = 0; face < resource.Layers; face++)
 		{
 			tex.FaceViews[face] = _handles.Allocate(WebGpuHandleAllocator.Views);
-			WebGpuInterop.CreateLayerView(tex.FaceViews[face], tex.TextureHandle, formatId, FlatDimension, baseLayer: face, layerCount: 1, $"{resource.Name}[{(CubeFace)face}]");
+			WebGpuInterop.CreateLayerView(tex.FaceViews[face], tex.TextureHandle, formatId, WebGpuBindingModel.ViewDimensionFlat, baseLayer: face, layerCount: 1, $"{resource.Name}[{(CubeFace)face}]");
 		}
 	}
-
-	// Dimension ids for WebGpuInterop.CreateLayerView (VIEW_DIMENSIONS in the shim).
-	private const int FlatDimension = 0;
-	private const int CubeDimension = WebGpuBindingModel.ViewDimensionCube;
 
 	private int CreateBuffer(int byteSize, int usage, string label)
 	{

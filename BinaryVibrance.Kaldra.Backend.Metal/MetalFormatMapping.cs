@@ -47,6 +47,7 @@ internal static class MetalFormatMapping
 		VertexFormat.Float3 => Mtl.VertexFormat.Float3,
 		VertexFormat.Float4 => Mtl.VertexFormat.Float4,
 		VertexFormat.UInt4 => Mtl.VertexFormat.UInt4,
+		VertexFormat.UInt => Mtl.VertexFormat.UInt,
 		VertexFormat.Half4 => Mtl.VertexFormat.Half4,
 		VertexFormat.UNorm4 => Mtl.VertexFormat.UChar4Normalized,
 		_ => throw new MetalException($"No Metal vertex format for {format}."),
