@@ -329,8 +329,8 @@ public sealed class GraphBuilder
 	/// This overload declares a bag of bytes and nothing about what fills it. Prefer
 	/// <see cref="Buffer{T}(string,int)"/> or <see cref="Buffer(string,int,VertexLayout)"/> whenever the buffer holds
 	/// elements: the element stride reaches the handle instead of being multiplied away, so the draw path can check
-	/// the technique's per-instance stream against it rather than corrupting memory silently. Reach for the byte
-	/// overload only for a genuinely unstructured block.
+	/// the technique's per-vertex or per-instance stream against it rather than corrupting memory silently. Reach for
+	/// the byte overload only for a genuinely unstructured block.
 	/// </para>
 	/// </summary>
 	public BufferHandle Buffer(string name, int byteSize)
@@ -352,9 +352,10 @@ public sealed class GraphBuilder
 	/// <summary>
 	/// Declare a GPU storage buffer holding <paramref name="count"/> elements laid out as
 	/// <paramref name="layout"/> — the spelling for a buffer a compute pass fills and a draw then consumes as a
-	/// per-instance vertex stream (the GPU-particle path). Naming the <em>same</em> <see cref="VertexLayout"/> the
-	/// technique names as its <c>Instance</c> stream makes the buffer and the shader that walks it share one source
-	/// of truth, and lets the draw path reject a mismatch instead of stepping through the buffer at the wrong stride.
+	/// per-instance stream (the GPU-particle path) or as its vertices (the pre-skin path). Naming the <em>same</em>
+	/// <see cref="VertexLayout"/> the technique names as its <c>Instance</c> or its <c>Layout</c> makes the buffer and
+	/// the shader that walks it share one source of truth, and lets the draw path reject a mismatch instead of stepping
+	/// through the buffer at the wrong stride.
 	/// </summary>
 	public BufferHandle Buffer(string name, int count, VertexLayout layout)
 	{

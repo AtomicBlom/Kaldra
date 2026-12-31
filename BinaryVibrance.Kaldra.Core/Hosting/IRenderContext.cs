@@ -92,13 +92,13 @@ public interface IRenderContext
 	/// <summary>
 	/// Compute-skin <paramref name="skinnedMesh"/>'s bind-pose vertices by <paramref name="palette"/> (the
 	/// per-frame bone matrices) into <paramref name="output"/> — the GPU pre-skin pass: one dispatch transforms
-	/// position/normal/tangent by each vertex's blended bone matrices and writes a plain
-	/// <see cref="VertexLayout.MeshStandard"/>-shaped buffer, so the depth/g-buffer/shadow passes draw the skinned
-	/// result with their existing techniques. <paramref name="output"/> is a buffer the pass declared with
-	/// <c>.ReadWrites</c> (so the graph derives the compute→vertex-input barrier to each skinned
-	/// <see cref="Draw(in DrawCall)"/> reader). <paramref name="palette"/> is uploaded to a per-frame buffer
-	/// the compute reads; it is a method argument, pulled from app state refreshed before <c>Render</c> (not
-	/// captured), so the graph stays frame-independent.
+	/// position/normal/tangent by each vertex's blended bone matrices and writes them in the
+	/// <c>Layout</c> of the techniques that draw them: in plain <see cref="VertexLayout.MeshStandard"/>, the
+	/// depth/g-buffer/shadow passes draw the skinned result with their existing techniques.
+	/// <paramref name="output"/> is a buffer the pass declared with <c>.ReadWrites</c> (so the graph derives the
+	/// compute→vertex-input barrier to each skinned <see cref="Draw(in DrawCall)"/> reader).
+	/// <paramref name="palette"/> is uploaded to a per-frame buffer the compute reads; it is a method argument,
+	/// pulled from app state refreshed before <c>Render</c> (not captured), so the graph stays frame-independent.
 	/// </summary>
 	void DispatchSkin(string technique, Mesh skinnedMesh, ReadOnlySpan<System.Numerics.Matrix4x4> palette, BufferHandle output, int vertexCount);
 

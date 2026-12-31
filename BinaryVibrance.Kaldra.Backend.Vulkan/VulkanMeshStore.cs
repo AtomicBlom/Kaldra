@@ -167,8 +167,8 @@ internal sealed unsafe class VulkanMeshStore : IDisposable
 
 	/// <summary>
 	/// Draw a mesh's index buffer with its per-vertex stream sourced from <paramref name="vertexBuffer"/> instead
-	/// of the mesh's own vertex buffer (the skinned draw: the compute pre-skin pass wrote a MeshStandard-shaped
-	/// output buffer). The mesh contributes only its index buffer + count.
+	/// of the mesh's own vertex buffer (the skinned draw, reading what the compute pre-skin pass wrote). The mesh
+	/// contributes only its index buffer + count.
 	/// </summary>
 	public void DrawSkinned(CommandBuffer cmd, int meshId, Buffer vertexBuffer)
 	{
