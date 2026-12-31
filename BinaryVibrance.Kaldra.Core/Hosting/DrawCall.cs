@@ -32,7 +32,8 @@ public ref struct DrawCall
 
 	/// <summary>
 	/// When set, overrides the vertex source with this pre-skinned buffer while the mesh supplies its index
-	/// buffer (the compute pre-skin path). The buffer must be declared with <c>.ReadsVertex</c>.
+	/// buffer (the compute pre-skin path). The buffer must be declared with <c>.ReadsVertex</c>, and holds vertices as
+	/// the technique's <c>Layout</c> has them, which needn't be how the mesh's own are laid out.
 	/// </summary>
 	public BufferHandle? SkinnedVertices;
 

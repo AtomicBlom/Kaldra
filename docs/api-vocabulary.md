@@ -313,7 +313,7 @@ Viewport `MinDepth`/`MaxDepth` stay `0`/`1` — the reversal lives in the projec
 | `DrawCall.Create(mesh, technique)` | The terse single-mesh, no-material case. |
 | `Technique` (required `string`) | The technique that selects the pipeline. |
 | `Mesh` (`Mesh?`) | The mesh to draw; `null` for procedural draws (set `VertexCount`). |
-| `SkinnedVertices` (`BufferHandle?`) | A pre-skinned vertex buffer override (the mesh still supplies its indices); must be a `.ReadsVertex` buffer. |
+| `SkinnedVertices` (`BufferHandle?`) | A pre-skinned vertex buffer override (the mesh still supplies its indices); must be a `.ReadsVertex` buffer, holding vertices in the technique's `Layout`. One declared with elements of another size throws `TechniqueMismatchException`. |
 | `VertexCount` (`int`) | Vertices per instance for procedural draws (when `Mesh` is null). |
 | `Instances` (`InstanceSource`) | Per-instance data — empty (default) = single draw. |
 | `Indices` (`IndexRange`) | Which sub-range of the mesh to draw; empty (default) = the whole mesh. |
