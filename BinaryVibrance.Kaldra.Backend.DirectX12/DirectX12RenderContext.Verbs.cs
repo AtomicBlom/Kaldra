@@ -56,7 +56,7 @@ internal sealed unsafe partial class DirectX12RenderContext
 			{
 				if (_transients is null)
 					throw new InvalidOperationException("DirectX12: skinned draw requires an active graph (SetGraph).");
-				_meshes.DrawSkinned(_cmd, _validate.RequireMesh(call).Id, SkinnedView(sv));
+				_meshes.DrawSkinned(_cmd, _validate.RequireMesh(call).Id, SkinnedView(sv, baked));
 			}
 			else
 			{
@@ -258,11 +258,11 @@ internal sealed unsafe partial class DirectX12RenderContext
 	}
 
 
-	// The compute pre-skin output as a per-vertex stream: a MeshStandard-strided view over the transient buffer.
-	private VertexBufferView SkinnedView(BufferHandle skinnedVertices) => new()
+	// The compute pre-skin output as a per-vertex stream, laid out as the technique that draws it says.
+	private VertexBufferView SkinnedView(BufferHandle skinnedVertices, DirectX12Technique technique) => new()
 	{
 		BufferLocation = _transients!.Resource(_slot, skinnedVertices.Id).GetGPUVirtualAddress(),
 		SizeInBytes = _transients.ByteSize(skinnedVertices.Id),
-		StrideInBytes = (uint)VertexLayout.MeshStandard.Stride,
+		StrideInBytes = (uint)technique.VertexStride,
 	};
 }

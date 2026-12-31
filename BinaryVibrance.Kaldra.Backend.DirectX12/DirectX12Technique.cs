@@ -65,6 +65,10 @@ internal sealed unsafe class DirectX12Technique : IDisposable
 	/// <summary>Element stride (bytes) of a structured-buffer storage resource, for building its UAV descriptor's <c>StructureByteStride</c>/<c>NumElements</c>; 0 for a texture or raw buffer.</summary>
 	public int StorageBufferStride { get; private set; }
 
+	/// <summary>Per-vertex stride (bytes) from the technique's declared layout — the stride a pre-skinned vertex buffer is
+	/// read at, as a shader may write more of a vertex than the mesh had; 0 when the technique has no per-vertex stream.</summary>
+	public int VertexStride { get; }
+
 	/// <summary>Per-instance vertex stride (bytes) from the technique's declared instance layout — the authoritative
 	/// stride for binding a GPU-filled instance buffer (instanced mesh data or a particle stream); 0 when the
 	/// technique has no per-instance stream.</summary>
@@ -143,6 +147,7 @@ internal sealed unsafe class DirectX12Technique : IDisposable
 		InputCount = template.InputCount;
 		InputBufferCount = template.InputBufferCount;
 		UniformBufferCount = template.UniformBufferCount;
+		VertexStride = template.Layout?.Stride ?? 0;
 		InstanceStride = template.Instance?.Stride ?? 0;
 		MaterialUniformSlot = template.MaterialUniformSlot;
 		Bindings = template.Bindings;

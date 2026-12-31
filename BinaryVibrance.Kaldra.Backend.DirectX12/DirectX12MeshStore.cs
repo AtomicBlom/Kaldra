@@ -167,7 +167,7 @@ internal sealed unsafe class DirectX12MeshStore : IDisposable
 
 	/// <summary>
 	/// Draw a mesh's index buffer with its per-vertex stream sourced from <paramref name="vertexView"/> instead of
-	/// the mesh's own vertex buffer (the skinned draw, reading the compute pre-skin pass's MeshStandard-shaped
+	/// the mesh's own vertex buffer (the skinned draw, reading the compute pre-skin pass's
 	/// output). The mesh contributes only its index buffer + count.
 	/// </summary>
 	public void DrawSkinned(ComPtr<ID3D12GraphicsCommandList> cmd, int meshId, VertexBufferView vertexView)
