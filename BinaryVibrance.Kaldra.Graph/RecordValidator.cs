@@ -118,6 +118,16 @@ public sealed class RecordValidator(bool enabled, TechniqueRegistry techniques, 
 				call.Technique);
 		}
 
+		if (call.SkinnedVertices is { Stride: > 0 } written && record.TakesVertices && written.Stride != record.VertexStride)
+		{
+			throw new TechniqueMismatchException(
+				$"Pass '{PassName}': technique '{call.Technique}' reads {record.VertexStride} bytes to a vertex, but '{written.Name}', the " +
+				$"draw's SkinnedVertices, was declared with {written.Stride}-byte elements, so every vertex past the first would be read " +
+				"from the wrong place. Declare the buffer with the technique's Layout, or give the technique the layout the " +
+				"compute pass writes.",
+				call.Technique);
+		}
+
 		if (call.Mesh is null && call.VertexCount <= 0 && call.Instances.IsEmpty)
 		{
 			throw new InvalidDrawCallException(

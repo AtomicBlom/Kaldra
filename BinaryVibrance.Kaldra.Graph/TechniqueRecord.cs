@@ -1,3 +1,4 @@
+using BinaryVibrance.Kaldra.Core.Geometry;
 using BinaryVibrance.Kaldra.Core.Materials;
 
 namespace BinaryVibrance.Kaldra.Graph;
@@ -28,6 +29,12 @@ public sealed class TechniqueRecord(string name, TechniqueDescriptor descriptor,
 	/// </para>
 	/// </summary>
 	public bool TakesVertices => Descriptor.HasVertexInput || Descriptor.Layout is not null;
+
+	/// <summary>
+	/// Bytes from one vertex to the next as the technique reads them: those of its layout, or of
+	/// <see cref="VertexLayout.MeshStandard"/> where it reads vertices and names none; 0 if it takes no vertices.
+	/// </summary>
+	public int VertexStride => TakesVertices ? (Descriptor.Layout ?? VertexLayout.MeshStandard).Stride : 0;
 
 	/// <summary>Whether the technique declares a per-instance stream, and so can be handed an instance source.</summary>
 	public bool TakesInstances => Descriptor.Instance is not null;

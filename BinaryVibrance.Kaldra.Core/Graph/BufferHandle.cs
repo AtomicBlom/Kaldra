@@ -9,8 +9,8 @@ namespace BinaryVibrance.Kaldra.Core.Graph;
 /// Declaring it in terms of what it holds — <see cref="GraphBuilder.Buffer{T}"/> or
 /// <see cref="GraphBuilder.Buffer(string,int,VertexLayout)"/> — carries the element
 /// <see cref="ResourceHandle.Stride"/> and <see cref="ResourceHandle.ElementCount"/> onto the handle, which is what
-/// <see cref="CheckInstanceStride"/> and the instance-count guard in <c>DrawCall.Gpu</c> check the draw against.
-/// The byte-size overload declares no such contract and neither guard fires.
+/// <see cref="CheckInstanceStride"/>, the instance-count guard in <c>DrawCall.Gpu</c> and record validation of a draw's
+/// <c>SkinnedVertices</c> check the draw against. The byte-size overload declares no such contract and none of them fires.
 /// </para>
 /// </summary>
 public sealed class BufferHandle : ResourceHandle, IStorageHandle

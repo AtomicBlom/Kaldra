@@ -294,6 +294,40 @@ public class RecordValidationTests
 	}
 
 	[Test]
+	public void Pre_skinned_vertices_of_another_size_than_the_technique_reads_throw()
+	{
+		// The compute pass wrote one layout and the technique steps through another: every vertex past the first would be
+		// read from the wrong place, and no backend reports it.
+		BufferHandle standard = null!, positions = null!, bytes = null!;
+		var position = new VertexLayout(new VertexAttribute("POSITION", VertexFormat.Float3));
+		var pass = PassOf(g =>
+		{
+			standard = g.Buffer("standard", 4, VertexLayout.MeshStandard);
+			positions = g.Buffer("positions", 4, position);
+			bytes = g.Buffer("bytes", 4 * VertexLayout.MeshStandard.Stride);
+			g.Compute("skin").ReadWrites(standard).ReadWrites(positions).ReadWrites(bytes);
+			g.Pass("p").ReadsVertex(standard).ReadsVertex(positions).ReadsVertex(bytes).Writes(g.Domain("world", 64, 64).Color("out", Format.Rgba8Srgb));
+		});
+		var registry = RegistryWith("mesh", new TechniqueDescriptor { Shader = "mesh", HasVertexInput = true }, default);
+		registry.Register("depth", new TechniqueDescriptor { Shader = "depth", Layout = position }, default);
+		var validator = ValidatorOn(pass, registry);
+
+		var ex = Should.Throw<TechniqueMismatchException>(() => Draw("depth", standard));
+		ex.Technique.ShouldBe("depth");
+		ex.Message.ShouldContain("'standard'");
+		ex.Message.ShouldContain("48-byte");
+		Should.Throw<TechniqueMismatchException>(() => Draw("mesh", positions));
+
+		Should.NotThrow(() => Draw("mesh", standard));
+		Should.NotThrow(() => Draw("depth", positions));
+		// A buffer declared as bytes says nothing about what is in it
+		Should.NotThrow(() => Draw("depth", bytes));
+
+		void Draw(string technique, BufferHandle vertices) =>
+			validator.Draw(new DrawCall { Technique = technique, Mesh = new Mesh(1), SkinnedVertices = vertices });
+	}
+
+	[Test]
 	public void A_procedural_draw_with_no_vertex_count_and_no_instances_throws()
 	{
 		var (pass, _, _) = SamplingPass();
