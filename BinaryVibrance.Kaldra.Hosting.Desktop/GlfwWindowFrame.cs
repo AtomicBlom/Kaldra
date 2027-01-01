@@ -1,6 +1,6 @@
-using Silk.NET.Core.Contexts;
 using Silk.NET.GLFW;
 using Silk.NET.Maths;
+using Silk.NET.Windowing;
 
 namespace BinaryVibrance.Kaldra.Hosting.Desktop;
 
@@ -13,19 +13,29 @@ internal sealed unsafe class GlfwWindowFrame : IWindowFrame
 	private readonly Glfw _glfw = GlfwProvider.GLFW.Value;
 	private readonly WindowHandle* _window;
 
+	public event Action? Moved;
+
+	public event Action? ScreensChanged;
+
 	public bool CanBePlaced { get; }
 
-	public GlfwWindowFrame(INativeWindow? window)
+	public GlfwWindowFrame(IWindow window)
 	{
-		_window = (WindowHandle*)(window?.Glfw ?? throw new InvalidOperationException("The desktop host needs a GLFW window, and the windowing platform made another."));
-		CanBePlaced = window.Wayland is null;
+		_window = (WindowHandle*)(window.Native?.Glfw ?? throw new InvalidOperationException("The desktop host needs a GLFW window, and the windowing platform made another."));
+		CanBePlaced = window.Native.Wayland is null;
+		window.Move += _ => Moved?.Invoke();
+		window.Resize += _ => Moved?.Invoke();
+		_glfw.SetMonitorCallback((_, _) => ScreensChanged?.Invoke());
 	}
 
 	public Rectangle<int> Place
 	{
 		get
 		{
-			_glfw.GetWindowPos(_window, out var x, out var y);
+			// Wayland tells no window where it is, and Silk.NET keeps each error that comes of asking
+			var (x, y) = (0, 0);
+			if (CanBePlaced)
+				_glfw.GetWindowPos(_window, out x, out y);
 			_glfw.GetWindowSize(_window, out var width, out var height);
 			return new Rectangle<int>(x, y, width, height);
 		}
@@ -55,8 +65,14 @@ internal sealed unsafe class GlfwWindowFrame : IWindowFrame
 
 	public void SetBorder(bool hasBorder) => _glfw.SetWindowAttrib(_window, WindowAttributeSetter.Decorated, hasBorder);
 
-	public void MoveTo(Rectangle<int> place) =>
+	public void MoveTo(Rectangle<int> place)
+	{
 		_glfw.SetWindowMonitor(_window, null, place.Origin.X, place.Origin.Y, place.Size.X, place.Size.Y, Glfw.DontCare);
+		// On Windows, GLFW leaves a window without a border in the style it had with a screen to itself, which its button on the
+		// taskbar can't minimize. Taking its border off again gives it its own
+		if (!_glfw.GetWindowAttrib(_window, WindowAttributeGetter.Decorated))
+			SetBorder(false);
+	}
 
 	public void TakeScreen(int screen)
 	{

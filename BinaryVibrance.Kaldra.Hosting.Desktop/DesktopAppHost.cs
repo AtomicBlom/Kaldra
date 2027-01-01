@@ -81,7 +81,7 @@ public sealed class DesktopAppHost : IAppHost
 			: WindowOptions.DefaultVulkan with { Size = size, Title = options.Title, FramesPerSecond = fps };
 		var window = Window.Create(windowOptions with { IsEventDriven = eventDriven, IsVisible = false });
 		window.Initialize();
-		var placement = new WindowPlacement(new GlfwWindowFrame(window.Native));
+		var placement = new WindowPlacement(new GlfwWindowFrame(window));
 		placement.Open(options.WindowMode, () => window.IsVisible = true);
 
 		object surface = isDirectX12
