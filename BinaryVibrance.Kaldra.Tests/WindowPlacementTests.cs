@@ -90,6 +90,93 @@ public class WindowPlacementTests
 	}
 
 	[Test]
+	public void A_window_too_large_for_the_screen_that_is_left_has_its_title_bar_on_it()
+	{
+		var frame = new PretendWindow(new Rectangle<int>(100, 100, 2400, 1300));
+		var placement = new WindowPlacement(frame);
+		placement.Set(WindowMode.Borderless);
+
+		frame.Screens = [Beside];
+		placement.Set(WindowMode.Windowed);
+		Beside.Contains(frame.Place).ShouldBeTrue();
+		(frame.Place.Origin.Y - Beside.Origin.Y).ShouldBeGreaterThan(40);
+	}
+
+	[Test]
+	[Arguments(WindowMode.Borderless)]
+	[Arguments(WindowMode.Fullscreen)]
+	public void One_whose_screen_is_unplugged_fills_another_and_still_comes_back(WindowMode mode)
+	{
+		var frame = new PretendWindow(OnBeside);
+		var placement = new WindowPlacement(frame);
+		placement.Set(mode);
+
+		frame.ChangeScreens(Main);
+		placement.Update();
+		(placement.Mode, frame.Place, frame.HasScreen).ShouldBe((mode, Main, mode == WindowMode.Fullscreen));
+
+		placement.Set(WindowMode.Windowed);
+		(frame.Place.Size, frame.HasBorder, frame.HasScreen).ShouldBe((OnBeside.Size, true, false));
+	}
+
+	[Test]
+	public void What_the_app_asked_for_comes_before_filling_a_screen_again()
+	{
+		var frame = new PretendWindow(OnMain);
+		var placement = new WindowPlacement(frame);
+		placement.Set(WindowMode.Fullscreen);
+
+		placement.Ask(WindowMode.Windowed);
+		frame.ChangeScreens(Main);
+		placement.Update();
+		(placement.Mode, frame.Place).ShouldBe((WindowMode.Windowed, OnMain));
+	}
+
+	[Test]
+	public void An_ordinary_window_is_left_alone_as_screens_come_and_go()
+	{
+		var frame = new PretendWindow(OnMain);
+		var placement = new WindowPlacement(frame);
+
+		frame.ChangeScreens(Main);
+		placement.Update();
+		(frame.Place, frame.Moves).ShouldBe((OnMain, 0));
+	}
+
+	[Test]
+	[Arguments(WindowMode.Borderless)]
+	[Arguments(WindowMode.Fullscreen)]
+	public void A_maximized_window_restores_to_where_it_was_on_a_desktop_that_takes_its_time_too(WindowMode mode)
+	{
+		var frame = new PretendWindow(OnMain) { RestoresLater = true };
+		var placement = new WindowPlacement(frame);
+		frame.Maximize();
+
+		placement.Set(mode);
+		frame.Place.ShouldBe(Main);
+
+		placement.Set(WindowMode.Windowed);
+		frame.IsMaximized.ShouldBeTrue();
+		frame.Restore();
+		frame.Settle();
+		frame.Place.ShouldBe(OnMain);
+	}
+
+	[Test]
+	public void A_maximized_window_comes_back_on_the_screen_that_it_filled()
+	{
+		var frame = new PretendWindow(OnMain) { RestoresLater = true };
+		var placement = new WindowPlacement(frame);
+		frame.Maximize(Beside);
+
+		placement.Set(WindowMode.Fullscreen);
+		frame.Place.ShouldBe(Beside);
+
+		placement.Set(WindowMode.Windowed);
+		(frame.IsMaximized, frame.Place).ShouldBe((true, Beside));
+	}
+
+	[Test]
 	public void What_is_asked_for_is_done_between_frames_and_only_the_last_of_it()
 	{
 		var frame = new PretendWindow(OnMain);
@@ -138,10 +225,27 @@ public class WindowPlacementTests
 	private sealed class PretendWindow(Rectangle<int> place) : IWindowFrame
 	{
 		private Rectangle<int> _ordinary = place;
+		private bool _isRestoring;
+
+		// As on Windows, before the call that moved it is over
+		public event Action? Moved;
+
+		public event Action? ScreensChanged;
 
 		public bool CanBePlaced { get; init; } = true;
 
-		public Rectangle<int> Place { get; private set; } = place;
+		/// <summary>Whether a maximized window is restored only as the next thing is done to it, as on X11.</summary>
+		public bool RestoresLater { get; init; }
+
+		public Rectangle<int> Place
+		{
+			get;
+			private set
+			{
+				field = value;
+				Moved?.Invoke();
+			}
+		} = place;
 
 		public IReadOnlyList<Rectangle<int>> Screens { get; set; } = [Main, Beside];
 
@@ -154,18 +258,51 @@ public class WindowPlacementTests
 		/// <summary>How often it has been put anywhere.</summary>
 		public int Moves { get; private set; }
 
-		public void Maximize()
+		public void Maximize() => Maximize(Screens.First(screen => screen.Contains(Place.Origin)));
+
+		public void Maximize(Rectangle<int> over)
 		{
+			Settle();
 			(_ordinary, IsMaximized) = (Place, true);
-			Place = Screens[0];
+			Place = over;
 		}
 
-		public void Restore() => (Place, IsMaximized) = (_ordinary, false);
+		public void Restore()
+		{
+			_isRestoring = true;
+			if (!RestoresLater)
+				Settle();
+		}
+
+		/// <summary>Have the desktop get round to what it was asked for.</summary>
+		public void Settle()
+		{
+			if (!_isRestoring)
+				return;
+			(_isRestoring, IsMaximized) = (false, false);
+			Place = _ordinary;
+		}
 
 		public void SetBorder(bool hasBorder) => HasBorder = hasBorder;
 
-		public void MoveTo(Rectangle<int> to) => (Place, HasScreen, Moves) = (to, false, Moves + 1);
+		public void MoveTo(Rectangle<int> to) => Put(to, false);
 
-		public void TakeScreen(int screen) => (Place, HasScreen, Moves) = (Screens[screen], true, Moves + 1);
+		public void TakeScreen(int screen) => Put(Screens[screen], true);
+
+		/// <summary>Plug screens in or out. A window that had one to itself is left an ordinary one in the corner, as GLFW leaves it.</summary>
+		public void ChangeScreens(params Rectangle<int>[] screens)
+		{
+			Screens = screens;
+			if (HasScreen)
+				(HasScreen, Place) = (false, new Rectangle<int>(default, Place.Size));
+			ScreensChanged?.Invoke();
+		}
+
+		private void Put(Rectangle<int> to, bool hasScreen)
+		{
+			Settle();
+			(HasScreen, Moves) = (hasScreen, Moves + 1);
+			Place = to;
+		}
 	}
 }

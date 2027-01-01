@@ -8,6 +8,13 @@ namespace BinaryVibrance.Kaldra.Hosting.Desktop;
 /// </summary>
 internal interface IWindowFrame
 {
+	/// <summary>The window has moved or been sized, whoever did it. Windows says so while the call that did it is still running.</summary>
+	event Action? Moved;
+
+	/// <summary>A screen has come or gone. A window that had the one that went to itself is an ordinary one by then.</summary>
+	event Action? ScreensChanged;
+
+	/// <summary>Where the window is. Where it can't be placed, it can't be asked where it is either, and only the size is so.</summary>
 	Rectangle<int> Place { get; }
 
 	/// <summary>Where each of the desktop's screens is, the main one first.</summary>
@@ -20,7 +27,7 @@ internal interface IWindowFrame
 
 	void Maximize();
 
-	/// <summary>Have a maximized window be as it was before.</summary>
+	/// <summary>Have a maximized window be as it was before. On Linux that is only asked for here, and happens later.</summary>
 	void Restore();
 
 	void SetBorder(bool hasBorder);

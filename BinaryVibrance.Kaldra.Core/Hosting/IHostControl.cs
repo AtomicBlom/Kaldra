@@ -109,9 +109,10 @@ public interface IHostControl
 	WindowMode WindowMode => IsFullscreen ? WindowMode.Fullscreen : WindowMode.Windowed;
 
 	/// <summary>
-	/// Ask the host to have the app's window stand another way, on the screen that it is on. It does so between two frames, and the
-	/// new size arrives as a resize. An ordinary window comes back where it was, at the size it had. In a browser it must follow soon
-	/// after the user's input that asked for it, as <see cref="SetFullscreen"/>. Returns false for one that isn't among
+	/// Ask the host to have the app's window stand another way, on the screen that it is on (Wayland doesn't tell an app which of
+	/// several that is, so there it can be another). It does so between two frames, and the new size arrives as a resize. An ordinary
+	/// window comes back where it was, at the size it had. One that fills a screen fills another if its own is unplugged. In a browser it
+	/// must follow soon after the user's input that asked for it, as <see cref="SetFullscreen"/>. Returns false for one that isn't among
 	/// <see cref="WindowModes"/>.
 	/// </summary>
 	bool SetWindowMode(WindowMode mode) => WindowModes.Contains(mode) && SetFullscreen(mode == WindowMode.Fullscreen);
