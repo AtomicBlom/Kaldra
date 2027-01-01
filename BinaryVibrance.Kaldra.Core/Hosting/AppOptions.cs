@@ -19,6 +19,13 @@ public sealed class AppOptions
 	public int Height { get; set; } = 720;
 
 	/// <summary>
+	/// How the desktop host's window stands as it opens, such as the way the user chose the last time. The other hosts pay it no
+	/// heed: a browser gives a page fullscreen only when its user asks. An ordinary window, when one is asked for later
+	/// (<see cref="IHostControl.SetWindowMode"/>), has <see cref="Width"/> and <see cref="Height"/>.
+	/// </summary>
+	public WindowMode WindowMode { get; set; } = WindowMode.Windowed;
+
+	/// <summary>
 	/// Engine configuration handed to the backend at device bring-up (<see cref="Hosting.EngineSettings.VSync"/>,
 	/// <see cref="Hosting.EngineSettings.HdrOutput"/>, <see cref="Hosting.EngineSettings.MaxFramesPerSecond"/>,
 	/// <see cref="Hosting.EngineSettings.WatchShaderDirectory"/>, <see cref="Hosting.EngineSettings.EnableValidation"/>) —

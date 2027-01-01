@@ -76,26 +76,47 @@ public interface IHostControl
 	void ShowFileDialog(FileDialog dialog, Action<IReadOnlyList<string>?> done) => done(null);
 
 	/// <summary>
-	/// Whether <see cref="SetFullscreen"/> can have the app fill the screen. The browser host can where the page may ask
-	/// (the Fullscreen API, which a phone's browser offers no menu item for, and an iframe allows only with
-	/// <c>allowfullscreen</c>); the Android host is always fullscreen and the desktop host's window is the app's own, so
-	/// neither offers it. Defaults to false.
+	/// Whether <see cref="SetFullscreen"/> can have the app fill the screen. The desktop host can. The browser host can where the
+	/// page may ask (the Fullscreen API, which a phone's browser offers no menu item for, and an iframe allows only with
+	/// <c>allowfullscreen</c>); the Android host is always fullscreen, so it has nothing to offer. Defaults to false.
 	/// </summary>
 	bool CanFullscreen => false;
 
 	/// <summary>
-	/// Whether the app fills the screen now, as far as the host knows. The user can leave it without the app (Esc, a
-	/// phone's Back gesture), so this is read rather than remembered. Defaults to false.
+	/// Whether the app fills the screen now, as far as the host knows, a borderless window of the desktop's included. The user of
+	/// a browser can leave it without the app (Esc, a phone's Back gesture), so this is read rather than remembered. Defaults to false.
 	/// </summary>
 	bool IsFullscreen => false;
 
 	/// <summary>
 	/// Ask the host to have the app fill the screen, or to stop. The browser asks the page, which must follow soon after
 	/// the user's input that asked for it (as <see cref="SaveFile"/>), and fullscreen arrives a moment later, as a resize;
-	/// on a phone it also lets the app run under the camera cutout, which the safe area then reports. Returns false when
-	/// the host can't (see <see cref="CanFullscreen"/>); defaults to that.
+	/// on a phone it also lets the app run under the camera cutout, which the safe area then reports. An app that offers its user
+	/// a borderless window as well asks with <see cref="SetWindowMode"/>. Returns false when the host can't (see
+	/// <see cref="CanFullscreen"/>); defaults to that.
 	/// </summary>
 	bool SetFullscreen(bool on) => false;
+
+	/// <summary>
+	/// The ways the app's window can stand that <see cref="SetWindowMode"/> takes, for an app to offer its user: all of them on the
+	/// desktop (on Wayland, which doesn't let an app place its window, not <see cref="Hosting.WindowMode.Borderless"/>), an ordinary page
+	/// or fullscreen where a browser lets the page ask, and none where there is nothing to choose, as on a phone. Defaults to what
+	/// <see cref="CanFullscreen"/> comes to.
+	/// </summary>
+	IReadOnlyList<WindowMode> WindowModes => CanFullscreen ? PageModes : [];
+
+	/// <summary>How the app's window stands now, as far as the host knows: read it rather than remembering, as <see cref="IsFullscreen"/>.</summary>
+	WindowMode WindowMode => IsFullscreen ? WindowMode.Fullscreen : WindowMode.Windowed;
+
+	/// <summary>
+	/// Ask the host to have the app's window stand another way, on the screen that it is on. It does so between two frames, and the
+	/// new size arrives as a resize. An ordinary window comes back where it was, at the size it had. In a browser it must follow soon
+	/// after the user's input that asked for it, as <see cref="SetFullscreen"/>. Returns false for one that isn't among
+	/// <see cref="WindowModes"/>.
+	/// </summary>
+	bool SetWindowMode(WindowMode mode) => WindowModes.Contains(mode) && SetFullscreen(mode == WindowMode.Fullscreen);
+
+	private static readonly WindowMode[] PageModes = [WindowMode.Windowed, WindowMode.Fullscreen];
 
 	/// <summary>
 	/// Whether <see cref="SetPointerLocked"/> can lock the mouse pointer to the app: the desktop host can, through its

@@ -6,7 +6,7 @@ namespace BinaryVibrance.Kaldra.Tests;
 
 /// <summary>
 /// What a host tells a <see cref="KaldraApplication"/> besides input and frames, and what the app asks of the host:
-/// suspending and resuming, the safe area and the on-screen keyboard's height, and packaged content. Driven through
+/// suspending and resuming, the safe area and the on-screen keyboard's height, packaged content and how its window stands. Driven through
 /// <see cref="IHostedApplication"/> with a recording host and no engine (none of it renders).
 /// </summary>
 public class HostChannelTests
@@ -114,8 +114,33 @@ public class HostChannelTests
 		app.Dropped.ShouldBe(["C:/music/a.lunelle", "C:/music/b"]);
 	}
 
+	[Test]
+	public void A_host_that_can_only_go_fullscreen_offers_a_page_and_fullscreen_and_one_that_cannot_offers_nothing()
+	{
+		var (app, _, host) = Start();
+		app.Modes.ShouldBe([WindowMode.Windowed, WindowMode.Fullscreen]);
+		app.Mode.ShouldBe(WindowMode.Windowed);
+
+		app.Stand(WindowMode.Borderless).ShouldBeFalse();
+		host.IsFullscreen.ShouldBeFalse();
+		app.Stand(WindowMode.Fullscreen).ShouldBeTrue();
+		app.Mode.ShouldBe(WindowMode.Fullscreen);
+		app.Stand(WindowMode.Windowed).ShouldBeTrue();
+		host.IsFullscreen.ShouldBeFalse();
+
+		var bare = new ProbeApp();
+		((IHostedApplication)bare).ReadOptions();
+		((IHostedApplication)bare).Load(null!, new BareHost());
+		bare.Modes.ShouldBeEmpty();
+		bare.Stand(WindowMode.Windowed).ShouldBeFalse();
+	}
+
 	private sealed class ProbeApp : KaldraApplication
 	{
+		public IReadOnlyList<WindowMode> Modes => WindowModes;
+		public WindowMode Mode => WindowMode;
+		public bool Stand(WindowMode mode) => SetWindowMode(mode);
+
 		public List<string> Dropped { get; } = [];
 		public bool Dialogs => CanShowFileDialogs;
 		public Task<IReadOnlyList<string>?> Show(FileDialog dialog) => ShowFileDialogAsync(dialog);
@@ -142,6 +167,16 @@ public class HostChannelTests
 		public Action<IReadOnlyList<string>?>? Answer { get; private set; }
 
 		public void RequestExit() { }
+
+		public bool CanFullscreen => true;
+
+		public bool IsFullscreen { get; private set; }
+
+		public bool SetFullscreen(bool on)
+		{
+			IsFullscreen = on;
+			return true;
+		}
 
 		public bool CanShowFileDialogs => true;
 

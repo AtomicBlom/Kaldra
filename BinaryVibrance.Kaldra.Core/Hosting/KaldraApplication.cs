@@ -206,8 +206,8 @@ public abstract class KaldraApplication : IHostedApplication
 	protected virtual void OnFilesDropped(IReadOnlyList<string> paths) { }
 
 	/// <summary>
-	/// Whether the host can have the app fill the screen, over the browser's own bars (see
-	/// <see cref="IHostControl.CanFullscreen"/>): only the browser host, so far.
+	/// Whether the host can have the app fill the screen: the desktop host, and the browser host over the browser's own bars (see
+	/// <see cref="IHostControl.CanFullscreen"/>).
 	/// </summary>
 	protected bool CanFullscreen => _host.CanFullscreen;
 
@@ -222,6 +222,21 @@ public abstract class KaldraApplication : IHostedApplication
 	/// asked for it, which the browser requires. False when the host can't.
 	/// </summary>
 	protected bool SetFullscreen(bool on) => _host.SetFullscreen(on);
+
+	/// <summary>
+	/// The ways the app's window can stand, to offer the user (see <see cref="IHostControl.WindowModes"/>): an ordinary window,
+	/// borderless and fullscreen on the desktop, and none where there is nothing to choose.
+	/// </summary>
+	protected IReadOnlyList<WindowMode> WindowModes => _host.WindowModes;
+
+	/// <summary>How the app's window stands now: the user of a browser can leave fullscreen on their own, so read it each time.</summary>
+	protected WindowMode WindowMode => _host.WindowMode;
+
+	/// <summary>
+	/// Ask the host to have the app's window stand another way, on the screen it is on (see <see cref="IHostControl.SetWindowMode"/>). In
+	/// a browser, call it from the input that asked for it. False when the host can't. <see cref="AppOptions.WindowMode"/> is how it opens.
+	/// </summary>
+	protected bool SetWindowMode(WindowMode mode) => _host.SetWindowMode(mode);
 
 	/// <summary>Whether the host can lock the mouse pointer to the app (see <see cref="IHostControl.CanLockPointer"/>).</summary>
 	protected bool CanLockPointer => _host.CanLockPointer;
