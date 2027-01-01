@@ -79,8 +79,10 @@ public sealed class DesktopAppHost : IAppHost
 		var windowOptions = isDirectX12
 			? WindowOptions.Default with { Size = size, Title = options.Title, API = GraphicsAPI.None, FramesPerSecond = fps }
 			: WindowOptions.DefaultVulkan with { Size = size, Title = options.Title, FramesPerSecond = fps };
-		var window = Window.Create(windowOptions with { IsEventDriven = eventDriven });
+		var window = Window.Create(windowOptions with { IsEventDriven = eventDriven, IsVisible = false });
 		window.Initialize();
+		var placement = new WindowPlacement(new GlfwWindowFrame(window.Native));
+		placement.Open(options.WindowMode, () => window.IsVisible = true);
 
 		object surface = isDirectX12
 			? window.Native?.Win32?.Hwnd ?? throw new InvalidOperationException("The DirectX12 backend needs the window's Win32 HWND, which the platform did not expose.")
@@ -108,7 +110,7 @@ public sealed class DesktopAppHost : IAppHost
 		var dialogs = SdlFileDialogs.TryCreate(window.ContinueEvents, out var noDialogs);
 		if (dialogs is null)
 			KaldraLog.Info($"no file dialogs: {noDialogs}");
-		IHostControl host = new WindowHostControl(window, inputContext, window.Native?.Win32?.Hwnd ?? 0, dialogs);
+		IHostControl host = new WindowHostControl(window, placement, inputContext, window.Native?.Win32?.Hwnd ?? 0, dialogs);
 		driver.Load(engine, host);
 		// Files dropped on the window, raised by GLFW as it reads the window's events, on the main thread
 		window.FileDrop += paths => driver.DropFiles(paths);
@@ -197,6 +199,7 @@ public sealed class DesktopAppHost : IAppHost
 			dialogs?.Update();
 			if (minimized)
 				return;
+			placement.Update();
 			total += delta;
 			// Asked off the frame's thread: a DXGI factory and the display configuration take milliseconds, too long for a
 			// frame to wait on. The answer is taken on the next frame after it arrives. A query that
@@ -320,7 +323,7 @@ public sealed class DesktopAppHost : IAppHost
 	// Wraps the Silk.NET window as the app's control channel back to the host — RequestExit closes the window,
 	// which unwinds window.Run() and lets Run's teardown (Unload + WaitIdle) proceed. Made on the thread that runs the
 	// window, which is the only one GLFW lets reach the clipboard.
-	private sealed class WindowHostControl(IWindow window, IInputContext input, nint hwnd, SdlFileDialogs? dialogs) : IHostControl
+	private sealed class WindowHostControl(IWindow window, WindowPlacement placement, IInputContext input, nint hwnd, SdlFileDialogs? dialogs) : IHostControl
 	{
 		private readonly int _mainThreadId = Environment.CurrentManagedThreadId;
 
@@ -358,6 +361,27 @@ public sealed class DesktopAppHost : IAppHost
 			if (input.Keyboards.Count == 0)
 				return false;
 			input.Keyboards[0].ClipboardText = text;
+			return true;
+		}
+
+		public bool CanFullscreen => true;
+
+		public bool IsFullscreen => placement.Mode != WindowMode.Windowed;
+
+		// One that is borderless fills the screen already, and stays as it is
+		public bool SetFullscreen(bool on) => SetWindowMode(!on ? WindowMode.Windowed : IsFullscreen ? placement.Mode : WindowMode.Fullscreen);
+
+		public IReadOnlyList<WindowMode> WindowModes => placement.Modes;
+
+		public WindowMode WindowMode => placement.Mode;
+
+		// Done before the next frame, which a window that sleeps between events has to be woken for
+		public bool SetWindowMode(WindowMode mode)
+		{
+			if (!WindowModes.Contains(mode))
+				return false;
+			placement.Ask(mode);
+			window.ContinueEvents();
 			return true;
 		}
 
